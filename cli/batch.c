@@ -174,7 +174,7 @@ static int plain_execution(batch *b, const cai_app_execution_event *e,
         int quit = cai_cli_command_quit(b->action_prefix);
         if (request == b->plain_quit || quit > 0) {
           b->input_eof = 1;
-          b->force_quit = quit == 2;
+          b->force_quit = quit >= 2;
         } else if (quit < 0)
           rc = cai_cli_plain_feed_notice(
               b->feed, "Usage: /quit [now|force|-f|--force] or /terminate",

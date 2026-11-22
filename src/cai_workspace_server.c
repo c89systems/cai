@@ -24,7 +24,7 @@ typedef struct server_peer {
   cai_workspace_claim_reader claims;
   role_notice notices[ROLE_NOTICES];
   size_t notice_head, notice_count;
-  int greeted, detach, failed, writing, probe, rejected;
+  int greeted, detach, failed, writing, probe, rejected, passive;
   cai_error deferred_error;
 } server_peer;
 /** Owner-thread workspace listener and attachment authority.
@@ -39,7 +39,7 @@ struct cai_workspace_server {
   server_peer peers[CAI_ATTACHMENT_LIMIT];
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
   uint64_t now;
-  int pumping;
+  int pumping, allow_passive;
 };
 /** Enforce the server's opening-thread ownership before touching peer state. */
 static int valid(cai_workspace_server *server, cai_error *error) {
@@ -287,7 +287,7 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
     return CAI_OK;
   }
   if (event->type == CAI_PROTOCOL_COMPLETE) {
-    if (peer->part != (peer->probe ? 7U : 9U))
+    if (peer->part != (peer->probe ? 7U : 10U))
       goto invalid;
     peer->greeted = 1;
     if (peer->probe)
@@ -309,7 +309,7 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
   switch (peer->part) {
   case 0:
     if (token->type != C89CBOR_ARRAY ||
-        token->argument != (peer->probe ? 3U : 4U))
+        token->argument != (peer->probe ? 3U : 5U))
       goto invalid;
     peer->part = 1U;
     break;
@@ -374,9 +374,15 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
       goto invalid;
     break;
   case 8:
+    if (token->type != C89CBOR_BOOL || token->argument > 1U)
+      goto invalid;
+    peer->passive = token->argument != 0U;
+    peer->part = 9U;
+    break;
+  case 9:
     if (token->type != C89CBOR_END || token->argument != C89CBOR_ARRAY)
       goto invalid;
-    peer->part = 9U;
+    peer->part = 10U;
     break;
   default:
     goto invalid;
@@ -527,6 +533,20 @@ static int advance(cai_workspace_server *server, uint64_t now,
                          "workspace server time must not decrease");
   server->now = now;
   return cai_attachment_controller_advance(server->attachments, now, error);
+}
+int cai_workspace_server_allow_passive(cai_workspace_server *server,
+                                       cai_error *error) {
+  cai_attachment_state state;
+  int rc = valid(server, error);
+  if (rc != CAI_OK)
+    return rc;
+  (void)cai_attachment_controller_get_state(server->attachments, &state, NULL);
+  if (state.phase != CAI_ATTACHMENT_STARTING)
+    return cai_set_error(
+        error, CAI_ERR_INVALID,
+        "passive attachments must be enabled before readiness");
+  server->allow_passive = 1;
+  return CAI_OK;
 }
 int cai_workspace_server_ready(cai_workspace_server *server, uint64_t now,
                                cai_error *error) {
@@ -686,8 +706,11 @@ int cai_workspace_server_pump(cai_workspace_server *server, uint64_t now,
     if (rc == CAI_OK && !eof && !peer->detach && peer->greeted &&
         !peer->probe && !peer->rejected && peer->attachment == 0U &&
         state.phase == CAI_ATTACHMENT_READY) {
-      rc = cai_attachment_controller_attach(server->attachments, now,
-                                            &peer->attachment, &local);
+      rc = server->allow_passive && peer->passive
+               ? cai_attachment_controller_attach_passive(
+                     server->attachments, now, &peer->attachment, &local)
+               : cai_attachment_controller_attach(server->attachments, now,
+                                                  &peer->attachment, &local);
       if (rc == CAI_OK) {
         changed = 1;
         rc = welcome(peer, &local);

@@ -149,6 +149,39 @@ static void draining(void) {
   assert(cai_attachment_controller_busy(c, 2, NULL) == CAI_ERR_INVALID);
   cai_attachment_controller_close(c);
 }
+static void passive_lifetime(void) {
+  cai_attachment_controller *controller = NULL;
+  uint64_t browser, terminal, other;
+  assert(cai_attachment_controller_open(NULL, &controller, NULL) == CAI_OK);
+  assert(cai_attachment_controller_ready(controller, 0U, NULL) == CAI_OK);
+  assert(cai_attachment_controller_attach_passive(controller, 1U, &browser,
+                                                  NULL) == CAI_OK);
+  assert(state(controller).deadline_ms == 30000U);
+  assert(cai_attachment_controller_attach(controller, 2U, &terminal, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_attach(controller, 3U, &other, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_busy(controller, 1, NULL) == CAI_OK);
+  assert(cai_attachment_controller_detach(controller, terminal, NULL) ==
+         CAI_OK);
+  assert(state(controller).stop_reason == CAI_ATTACHMENT_NOT_STOPPED);
+  assert(cai_attachment_controller_detach(controller, other, NULL) == CAI_OK);
+  assert(state(controller).phase == CAI_ATTACHMENT_READY &&
+         state(controller).stop_reason == CAI_ATTACHMENT_LAST_DETACHED);
+  assert(cai_attachment_controller_detach(controller, browser, NULL) == CAI_OK);
+  assert(cai_attachment_controller_attach_passive(controller, 4U, &browser,
+                                                  NULL) == CAI_OK);
+  assert(state(controller).stop_reason == CAI_ATTACHMENT_LAST_DETACHED);
+  assert(cai_attachment_controller_attach(controller, 5U, &terminal, NULL) ==
+         CAI_OK);
+  assert(state(controller).stop_reason == CAI_ATTACHMENT_NOT_STOPPED);
+  assert(cai_attachment_controller_detach(controller, terminal, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_busy(controller, 0, NULL) == CAI_OK);
+  assert(state(controller).phase == CAI_ATTACHMENT_STOPPING &&
+         state(controller).count == 1U);
+  cai_attachment_controller_close(controller);
+}
 static void timing(void) {
   cai_attachment_controller *controller = NULL;
   cai_attachment_config config;
@@ -407,6 +440,7 @@ static void admission(void) {
 int main(void) {
   lifetime();
   draining();
+  passive_lifetime();
   timing();
   capacity_and_roles();
   invalid();

@@ -69,6 +69,9 @@ int cai_workspace_server_ready(cai_workspace_server *server, uint64_t now_ms,
  * An incomplete attachment that matched the previous value is rejected. */
 int cai_workspace_server_set_claim(cai_workspace_server *,
                                    const cai_workspace_claim *, cai_error *);
+/** Honor passive lifetime requests. Set before the server starts accepting
+ * attachments. Default lifetime counts every attachment. */
+int cai_workspace_server_allow_passive(cai_workspace_server *, cai_error *);
 /** Borrow poll interests, including POLLOUT only for queued output. Capacity
  * must be CAI_WORKSPACE_SERVER_FDS. deadline is an absolute monotonic time,
  * zero if none. Use it to schedule a single timer; no idle polling required.

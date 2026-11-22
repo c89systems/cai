@@ -27,7 +27,7 @@ struct cai_workspace_client {
   unsigned char expected[CAI_WORKSPACE_INSTANCE_BYTES];
   size_t part, offset;
   int fd, pumping, writing, persistence;
-  int expecting;
+  int expecting, passive;
   cai_attachment_phase server_phase;
 };
 /** Require the opening thread for connection state and codec operations. */
@@ -384,13 +384,13 @@ static int connected(cai_workspace_client *client, cai_error *error) {
       1U + size_of_string(strlen(directory)) +
           size_of_string(strlen(CAI_WORKSPACE_SCHEMA)) +
           (client->config.probe ? 0U
-           : client->expecting  ? 17U
-                                : 1U) +
+           : client->expecting  ? 18U
+                                : 2U) +
           cai_workspace_claim_size(client->requirements,
                                    client->config.requirement_count),
       error);
   if (rc == CAI_OK)
-    rc = token(client, C89CBOR_ARRAY, client->config.probe ? 3U : 4U, NULL, 0U,
+    rc = token(client, C89CBOR_ARRAY, client->config.probe ? 3U : 5U, NULL, 0U,
                error);
   if (rc == CAI_OK)
     rc = string(client, C89CBOR_BYTES, directory, error);
@@ -412,6 +412,9 @@ static int connected(cai_workspace_client *client, cai_error *error) {
   if (rc == CAI_OK)
     rc = cai_workspace_claim_write(client->wire, client->requirements,
                                    client->config.requirement_count, error);
+  if (rc == CAI_OK && !client->config.probe)
+    rc =
+        token(client, C89CBOR_BOOL, (uint64_t)client->passive, NULL, 0U, error);
   if (rc == CAI_OK)
     rc = token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U, error);
   if (rc == CAI_OK)
@@ -422,9 +425,9 @@ void cai_workspace_client_config_init(cai_workspace_client_config *config) {
   if (config != NULL)
     memset(config, 0, sizeof(*config));
 }
-int cai_workspace_client_open(const cai_workspace_client_config *config,
-                              uint64_t now, cai_workspace_client **out,
-                              cai_error *error) {
+static int open_client(const cai_workspace_client_config *config, uint64_t now,
+                       int passive, cai_workspace_client **out,
+                       cai_error *error) {
   cai_workspace_client *client;
   int rc, connecting;
   if (out != NULL)
@@ -438,6 +441,7 @@ int cai_workspace_client_open(const cai_workspace_client_config *config,
     return cai_set_error(error, CAI_ERR_NOMEM, "allocate workspace client");
   memset(client, 0, sizeof(*client));
   client->fd = -1;
+  client->passive = passive;
   client->config = *config;
   client->config.runtime_directory = client->config.workspace = NULL;
   client->config.expected_instance = NULL;
@@ -467,6 +471,16 @@ int cai_workspace_client_open(const cai_workspace_client_config *config,
   else
     cai_workspace_client_close(client);
   return rc;
+}
+int cai_workspace_client_open(const cai_workspace_client_config *config,
+                              uint64_t now, cai_workspace_client **out,
+                              cai_error *error) {
+  return open_client(config, now, 0, out, error);
+}
+int cai_workspace_client_open_passive(const cai_workspace_client_config *config,
+                                      uint64_t now, cai_workspace_client **out,
+                                      cai_error *error) {
+  return open_client(config, now, 1, out, error);
 }
 int cai_workspace_client_prepare(cai_workspace_client *client,
                                  struct pollfd *fd, uint64_t *deadline,

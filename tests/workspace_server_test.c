@@ -132,12 +132,12 @@ static void greeting_kind(test_client *client, const char *workspace,
                                 : 3U) +
                     (uint32_t)s + (s < 24U ? 1U : 2U);
   if (kind == CAI_PROTOCOL_HELLO)
-    ++length;
+    length += 2U;
   memset(&header, 0, sizeof(header));
   header.kind = kind;
   assert(cai_protocol_peer_begin(client->wire, &header, length, NULL) ==
          CAI_OK);
-  token(client, C89CBOR_ARRAY, kind == CAI_PROTOCOL_HELLO ? 4U : 3U, NULL, 0U);
+  token(client, C89CBOR_ARRAY, kind == CAI_PROTOCOL_HELLO ? 5U : 3U, NULL, 0U);
   token(client, C89CBOR_BYTES, n, NULL, 0U);
   token(client, C89CBOR_DATA, 0U, workspace, n);
   token(client, C89CBOR_END, C89CBOR_BYTES, NULL, 0U);
@@ -148,6 +148,8 @@ static void greeting_kind(test_client *client, const char *workspace,
     token(client, C89CBOR_NULL, 0U, NULL, 0U);
   token(client, C89CBOR_ARRAY, 0U, NULL, 0U);
   token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U);
+  if (kind == CAI_PROTOCOL_HELLO)
+    token(client, C89CBOR_BOOL, 0U, NULL, 0U);
   token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U);
   assert(cai_protocol_peer_end(client->wire, NULL) == CAI_OK);
 }

@@ -9,5 +9,6 @@ int cai_cli_headless_run(const cai_app_config *, int argc,
  * including failure. The private socket reports startup; the app listens on
  * the public workspace endpoint for all later attachments. */
 int cai_cli_owner_run(const cai_app_config *, int descriptor, int argc,
-                      const char *const *argv, int *exit_code, cai_error *);
+                      const char *const *argv, int terminal_lifetime,
+                      int *exit_code, cai_error *);
 #endif

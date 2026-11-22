@@ -650,24 +650,33 @@ int cai_cli_workspace_host_status(cai_cli_workspace_host *host,
   view.revision = host->status.revision + 1U;
   return cai_cli_status_copy(&host->status, &view, error);
 }
-/** Observer permissions apply to a current request and its trusted existing
- * target. Editing a read-only item cannot turn it into a model submission or
- * reach another producer's work. Global queue transitions remain privileged. */
+static int shared_prompt(const char *text) {
+  return text != NULL && cai_cli_command_delivery(text) == CLI_COMMAND_PROMPT;
+}
+
+/** All attachments can submit and manage ordinary prompts. Observer edits
+ * preserve the input kind, and attachment-local commands keep their producer.
+ */
 static int observer_request(const cai_input_admission *a) {
   const cai_input_request *r = a->request;
+  int prompt;
   if (r == NULL)
     return 1; /* This producer's delivery availability, never queue mutation. */
   if (r->origin[0] != '\0')
     return 0;
   if (r->operation == CAI_INPUT_OFFER)
-    return !r->enabled && cai_cli_command_observer(r->text);
-  if (a->entry == NULL || a->entry->client_id != a->producer ||
-      a->entry->origin[0] != '\0' || !cai_cli_command_observer(a->entry->text))
+    return !r->enabled &&
+           (shared_prompt(r->text) || cai_cli_command_observer(r->text));
+  if (a->entry == NULL || a->entry->origin[0] != '\0')
+    return 0;
+  prompt = shared_prompt(a->entry->text);
+  if (!prompt && (a->entry->client_id != a->producer ||
+                  !cai_cli_command_observer(a->entry->text)))
     return 0;
   switch (r->operation) {
   case CAI_INPUT_END_EDIT:
   case CAI_INPUT_REPLACE:
-    return cai_cli_command_observer(r->text);
+    return prompt ? shared_prompt(r->text) : cai_cli_command_observer(r->text);
   case CAI_INPUT_BEGIN_EDIT:
   case CAI_INPUT_ABORT_EDIT:
   case CAI_INPUT_WITHDRAW:
@@ -1566,6 +1575,8 @@ int cai_cli_workspace_host_open(
   rc = cai_cli_private_directory(runtime_directory, error);
   if (rc == CAI_OK)
     rc = cai_workspace_server_open(&config, &host->server, error);
+  if (rc == CAI_OK && bridge != NULL && bridge->terminal_lifetime)
+    rc = cai_workspace_server_allow_passive(host->server, error);
   if (rc == CAI_OK)
     rc = publish(host, error);
   if (rc != CAI_OK)

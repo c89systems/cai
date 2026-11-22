@@ -237,6 +237,13 @@ expect "Web UI is running at $url"
 browser_start
 wait_for commands_seen
 terminal_close
+# An explicit headless owner still serves its browser after the last TUI
+# detaches. Ordinary input works even while no attachment holds control.
+curl -fsS "$url" >/dev/null
+plan '{"plan":["PERSISTENT BROWSER ANSWER"]}'
+printf '%s\n' 'action=send&text=Continue+without+a+terminal&request=alone&request_seq=1' >&8
+wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "PERSISTENT BROWSER ANSWER")'
+[[ $(requests) == 6 ]]
 run -X
 ok
 wait "$server_pid"
@@ -299,6 +306,48 @@ expect 'Ready. Send /help for usage.'
 send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
+browser_start
+wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+before=$(requests)
+printf 'Shared input fixture\n' >"$work/shared-input.txt"
+plan '{"plan":[{"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
+send 'start the shared turn\r'; expect 'SHARED TURN IN FLIGHT'
+send 'Private terminal draft'; expect_prompt 'Private terminal draft'
+printf '%s\n' 'action=send&text=Queued+browser+prompt&request=shared-q&request_seq=1' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-q")'
+expect 'Queued browser prompt'
+printf '%s\n' 'action=steer&text=Browser+steer+at+boundary&request=shared-s&request_seq=2' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-s") and any(.[]; .type == "queue_item" and .mode == "steer")'
+expect_prompt 'Private terminal draft'
+browser_sees 'all(.[]; .type != "queue_text" or (.data | @base64d) != "Private terminal draft")'
+send '\r'
+wait_for browser_sees 'any(.[]; .type == "queue_text" and (.data | @base64d) == "Private terminal draft")'
+item=$(jq -sr '[.[] | select(.type == "queue_text" and (.data | @base64d) == "Private terminal draft") | .id][-1]' "$root/browser.jsonl")
+revision=$(jq -sr --arg id "$item" '[.[] | select(.type == "queue_item" and .id == $id) | .revision][-1]' "$root/browser.jsonl")
+printf 'action=edit&text=Edited+terminal+prompt&request=shared-edit&id=%s&revision=%s&request_seq=3\n' "$item" "$revision" >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-edit")'
+release
+wait_for has "$term/feed" 'SHARED TERMINAL ANSWER'
+wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "SHARED TERMINAL ANSWER")'
+tail -n +"$((before + 1))" "$root/peer/requests.jsonl" >"$root/shared-requests.jsonl"
+jq -es 'length == 4 and
+  (.[1].input | tostring | contains("Browser steer at boundary")) and
+  (.[2].input | tostring | contains("Queued browser prompt")) and
+  (.[3].input | tostring | contains("Edited terminal prompt")) and
+  all(.[]; .input | tostring | contains("Private terminal draft") | not)' "$root/shared-requests.jsonl" >/dev/null
+plan '{"plan":[{"pause":true,"pause_text":"LAST TUI TURN IN FLIGHT\n\n","text":"LAST TUI FINAL"}]}'
+send 'Finish this turn after I leave\r'
+wait_for has "$term/feed" 'LAST TUI TURN IN FLIGHT'
 terminal_close
+kill -0 "$browser_pid"
+curl -fsS "$url" >/dev/null
+release
 wait_for web_closed "$url"
-[[ $(requests) == 5 ]]
+wait "$browser_pid"
+browser_pid=
+exec 8>&-
+[[ $(requests) == $((before + 5)) ]]
+run --list-all; ok
+id=$(awk 'NR==1 {print $1}' "$root/stdout")
+run --export "$id" --export-out "$root/last-tui.md"; ok
+contains "$root/last-tui.md" 'LAST TUI FINAL'

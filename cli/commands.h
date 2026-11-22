@@ -22,7 +22,7 @@ typedef struct cai_cli_command_tokens {
 } cai_cli_command_tokens;
 void cai_cli_command_parse(const char *, cai_cli_command_tokens *);
 /** 0 other command, 1 ordinary detach, 2 immediate detach, -1 invalid quit
- * arguments. /terminate is the argument-free alias for /quit now. */
+ * arguments. 3 identifies the argument-free /terminate. */
 int cai_cli_command_quit(const char *);
 cli_command_boundary cai_cli_command_delivery(const char *line);
 int cai_cli_command_is_theme(const char *line);

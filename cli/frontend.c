@@ -20,6 +20,7 @@
 #include "transcript_presenter.h"
 #include "workspace_claims.h"
 #include <cai/app_terminal.h>
+#include <cai/workspace.h>
 #include <cai/workspace_discovery.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -123,6 +124,10 @@ typedef struct frontend {
   sl_watch_id_t socket_watch, boot_watch, timer_watch, wake_watch;
   int socket_fd, boot_fd, failed, quit, ready, bound, subscribed, replaying;
   uint64_t quit_deadline;
+  cai_workspace_endpoint *shutdown_endpoint;
+  struct stat shutdown_socket;
+  uint64_t shutdown_deadline;
+  int shutdown_disconnected;
   int replay_finished;
   int action_field, shell, awaiting_bind, welcomed, control, greeting_resumed;
   int child_theme_scope;
@@ -342,6 +347,65 @@ static void request_quit(frontend *f) {
     f->quit_deadline = clock_ms() + 2000U;
   (void)write(f->wake[1], &byte, 1U);
 }
+static int request_shutdown(frontend *f) {
+  cai_workspace_endpoint *endpoint = NULL;
+  int rc;
+  if (f->shutdown_endpoint != NULL)
+    return 0;
+  if (!f->ready)
+    return notice(f, "Connect to the workspace before terminating its server.");
+  if (f->state.transport.controller != f->state.transport.attachment)
+    return notice(f, "Use /takeover before terminating this workspace server.");
+  rc = cai_workspace_endpoint_open(f->runtime_directory, f->workspace,
+                                   &endpoint, &f->error);
+  if (rc == CAI_OK &&
+      lstat(cai_workspace_endpoint_socket(endpoint), &f->shutdown_socket) != 0)
+    rc = cai_cli_error(&f->error, CAI_ERR_TRANSPORT,
+                       "Cannot inspect the active workspace socket.");
+  if (rc == CAI_OK)
+    rc = cai_app_client_shutdown(f->client, ++f->control_request,
+                                 f->state.transport.generation, &f->error);
+  if (rc != CAI_OK) {
+    int displayed = notice(f, f->error.message != NULL
+                                  ? f->error.message
+                                  : "Workspace shutdown request failed.");
+    cai_error_cleanup(&f->error);
+    cai_workspace_endpoint_close(endpoint);
+    return displayed;
+  }
+  cai_cli_prompt_listener_cancel(f->prompt_listener);
+  f->shutdown_endpoint = endpoint;
+  f->shutdown_deadline = clock_ms() + 30000U;
+  return 0;
+}
+/** EOF may mean the control request was rejected. Wait for the original
+ * socket to disappear before printing a successful shutdown confirmation. */
+static int shutdown_progress(frontend *f) {
+  struct stat current;
+  if (f->shutdown_disconnected) {
+    if (lstat(cai_workspace_endpoint_socket(f->shutdown_endpoint), &current) ==
+        0) {
+      if (current.st_dev != f->shutdown_socket.st_dev ||
+          current.st_ino != f->shutdown_socket.st_ino)
+        f->quit = 1;
+    } else if (errno == ENOENT)
+      f->quit = 1;
+    else
+      return cai_cli_error(&f->error, CAI_ERR_TRANSPORT,
+                           "Cannot verify workspace server shutdown.");
+    if (f->quit)
+      return activity(f, 0) == 0 &&
+                     sl_set_status_message(
+                         f->ui->sl, "Workspace server terminated.") == SL_OK
+                 ? 0
+                 : -1;
+  }
+  if (clock_ms() >= f->shutdown_deadline)
+    return cai_cli_error(
+        &f->error, CAI_ERR_TRANSPORT,
+        "Workspace server termination could not be confirmed.");
+  return 0;
+}
 static int queue_settling(frontend *f) {
   sl_queue_backend_info_t info;
   sl_queue_pending_info_t pending;
@@ -476,6 +540,12 @@ static int status(frontend *f) {
   char message[1024];
   const char *title = NULL;
   int busy = 0, finishing = 0, active;
+  if (f->shutdown_endpoint != NULL)
+    return activity(f, 1) == 0 &&
+                   sl_set_status_message(
+                       f->ui->sl, "Stopping workspace server...") == SL_OK
+               ? 0
+               : -1;
   memset(&goal, 0, sizeof(goal));
   memset(&metrics, 0, sizeof(metrics));
   if (f->client != NULL &&
@@ -530,7 +600,7 @@ static int status(frontend *f) {
       f->skill_conversation == f->state.conversation && !f->welcomed) {
     snprintf(message, sizeof(message), "%s",
              f->state.transport.controller != f->state.transport.attachment
-                 ? "Observing workspace. /takeover acquires control. "
+                 ? "Observing workspace. Prompts and steers are shared. "
                    "Send /help for usage."
              : f->greeting_resumed ? "Session resumed. Send /help for usage."
                                    : "Session ready. Send /help for usage.");
@@ -553,7 +623,7 @@ static int status(frontend *f) {
     snprintf(message, sizeof(message), "Connecting to workspace server...");
   else if (f->state.transport.controller != f->state.transport.attachment)
     snprintf(message, sizeof(message),
-             "Observing workspace. /takeover acquires control.");
+             "Observing workspace. /takeover for workspace controls.");
   else if (finishing)
     snprintf(message, sizeof(message), "Finishing turn...");
   else if (f->review_open && !metrics.turn_active)
@@ -1223,8 +1293,12 @@ static int actions(frontend *f) {
     int mode = cai_cli_command_quit(line);
     if (mode < 0)
       return notice(f, "Usage: /quit [now|force|-f|--force] or /terminate");
-    f->group->force_quit = mode == 2;
-    request_quit(f);
+    if (mode == 3)
+      rc = request_shutdown(f);
+    else {
+      f->group->force_quit = mode == 2;
+      request_quit(f);
+    }
   } else if (tokens.name_length == 6U &&
              memcmp(tokens.name, "/theme", 6U) == 0 &&
              tokens.arguments_length != 0U) {
@@ -1484,6 +1558,12 @@ static int interests(frontend *f) {
     return -1;
   if (f->quit_deadline != 0U && (deadline == 0U || f->quit_deadline < deadline))
     deadline = f->quit_deadline;
+  if (f->shutdown_deadline != 0U) {
+    uint64_t check =
+        f->shutdown_disconnected ? now + 20U : f->shutdown_deadline;
+    if (deadline == 0U || check < deadline)
+      deadline = check;
+  }
   if (deadline != 0U) {
     uint64_t remaining = deadline > now ? deadline - now : 1U;
     timer.it_value.tv_sec = (time_t)(remaining / 1000U);
@@ -1632,6 +1712,18 @@ static int service(frontend *f) {
   }
   if (f->client != NULL) {
     rc = cai_app_client_pump(f->client, clock_ms(), &f->error);
+    if (f->shutdown_endpoint != NULL) {
+      if (rc != CAI_OK)
+        cai_error_cleanup(&f->error);
+      (void)cai_app_client_get_state(f->client, &f->state, NULL);
+      f->shutdown_disconnected =
+          rc != CAI_OK ||
+          f->state.transport.phase == CAI_WORKSPACE_DISCONNECTED ||
+          f->state.transport.phase == CAI_WORKSPACE_FAILED;
+      if (shutdown_progress(f) != 0)
+        return -1;
+      return f->quit || (status(f) == 0 && interests(f) == 0) ? 0 : -1;
+    }
     if (rc != CAI_OK && f->expected_close) {
       f->quit = 1;
       return 0;
@@ -1807,6 +1899,10 @@ static int enter_key(sl_t *sl, sl_key_t key, void *context,
                      sl_key_action_t *action) {
   frontend *f = context;
   (void)key;
+  if (f->shutdown_endpoint != NULL) {
+    *action = SL_KEY_ACTION_HANDLED;
+    return SL_OK;
+  }
   if (!sl->history_search_active(sl) &&
       strncmp(sl_buffer(sl), "/typesettings", 13U) == 0 &&
       strchr(" \t", sl_buffer(sl)[13]) != NULL) {
@@ -1858,13 +1954,19 @@ static int enter_key(sl_t *sl, sl_key_t key, void *context,
     if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
       return SL_ERROR_IO;
     if (!draft.id) {
-      f->group->force_quit = cai_cli_command_quit(sl_buffer(sl)) == 2;
+      int mode = cai_cli_command_quit(sl_buffer(sl));
       if (cai_cli_transcript_presenter_command(f->transcript, sl_buffer(sl)) !=
           0)
         return SL_ERROR_IO;
       if (sl_set_buffer(sl, "") != SL_OK)
         return SL_ERROR_IO;
-      request_quit(f);
+      if (mode == 3) {
+        if (request_shutdown(f) != 0 || interests(f) != 0)
+          return SL_ERROR_IO;
+      } else {
+        f->group->force_quit = mode == 2;
+        request_quit(f);
+      }
       *action = SL_KEY_ACTION_HANDLED;
       return SL_OK;
     }
@@ -3062,17 +3164,12 @@ int cai_cli_frontend_run(const cai_app_config *application,
       if (cai_cli_presenter_input(f->ui, command, 1) != 0)
         f->failed = 1;
       else {
-        int submitted =
-            control == 1
-                ? cai_app_client_takeover(f->client, ++f->control_request,
-                                          f->state.transport.generation,
-                                          &f->error)
-                : cai_app_client_shutdown(f->client, ++f->control_request,
-                                          f->state.transport.generation,
-                                          &f->error);
-        if (submitted == CAI_OK && control == 2)
-          f->expected_close = 1;
-        if (submitted != CAI_OK) {
+        if (control == 2) {
+          if (request_shutdown(f) != 0)
+            f->failed = 1;
+        } else if (cai_app_client_takeover(f->client, ++f->control_request,
+                                           f->state.transport.generation,
+                                           &f->error) != CAI_OK) {
           (void)notice(f, f->error.message != NULL ? f->error.message
                                                    : "Control rejected");
           cai_error_cleanup(&f->error);
@@ -3175,6 +3272,7 @@ done:
       }
     }
     cai_app_client_close(f->client);
+    cai_workspace_endpoint_close(f->shutdown_endpoint);
     f->client = NULL;
     park_view(f);
     while (f->views != NULL) {

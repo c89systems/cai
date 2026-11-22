@@ -4,11 +4,13 @@ The normal interactive executable now discovers the selected workspace owner
 and attaches through the native Unix socket client. `-s` / `--server SELECTOR`
 selects an existing owner by its verified name, path or stable workspace ID;
 it never invents a directory or starts a missing named workspace. Without a
-selector, an absent owner is started quietly by the existing executable handoff.
+selector, the terminal forks a quiet owner if none is running.
 The editor opens before the first identity probe and remains available during
 discovery, restoration and the child's READY announcement. Explicit `-x` owners
-persist; ordinary automatic owners stop after their
-last attachment leaves unless persistence was explicitly configured.
+persist by default. An owner started by a TUI stops after its last terminal
+leaves and the current turn settles, even with a browser tab open. A terminal
+can reattach during an active turn to cancel that shutdown. Set `--persist`
+to keep an automatically started owner running.
 
 `/workspace` lists verified live owners and identifies the current directory.
 `/workspace SELECTOR` switches by name, stable ID or path relative to the
@@ -53,15 +55,18 @@ The adapter drives public client interests from Softline descriptor watches.
 Wake bytes schedule socket progress after editor requests; they do not contain
 input or create another queue. A timer serves transport/startup deadlines and
 active elapsed-time display only; there is no idle polling timer. Role snapshots
-make observers explicit. `/takeover` requests control and `/shutdown` requests
-controller-authorized owner shutdown. `/quit` and Alt-Q detach locally even
-when observing; editing an accepted queue item retains normal native semantics.
+make observers explicit. The controller can use `/terminate` or `/shutdown`
+to stop the owner and receive confirmation when its socket closes. `/quit`
+and Alt-Q detach locally even when observing. `/quit now` skips the drain
+when this is the last terminal attached to an automatically started owner.
 
 Enter and Alt-Enter use Softline's queued-turns profile, with the backend owning
-admission, revisions, approval and delivery. Escape uses Softline CANCEL, then
-requests cancellation of the remote foreground operation. Cancellation IDs are
-separate from queue IDs. Exact duplicate cancellation acknowledgements do not
-cancel a later turn; stale generations and observers cannot cancel work.
+admission, revisions, approval and delivery. The browser and terminal can both
+queue prompts and steer while their drafts stay local. Escape uses Softline
+CANCEL, then requests cancellation of the remote foreground operation.
+Cancellation IDs are separate from queue IDs. Exact duplicate cancellation
+acknowledgements do not cancel a later turn. Stale generations and observers
+cannot cancel work.
 
 Each session retains its own complete editor and queue binding, including
 draft, undo state, provisional receipts and edit state. Switching parks that
@@ -240,7 +245,7 @@ use the core structured execution renderer; their saved diagnostic fields do
 not disappear when only the socket frontend is attached.
 
 Verification uses real Unix sockets, a local HTTP provider and native PTYs.
-`cai_cli_attach` exercises named attach, observer rejection/takeover, session
+`cai_cli_attach` exercises named attach, observer prompting and takeover, session
 switching, invalid selections, draft restoration, startup input, cancellation,
 request-boundary steering, reconnect, formatted command output, quiet autostart
 and last-detach shutdown. Its public-header-only embedding host aborts on any
@@ -250,7 +255,7 @@ status, sink failure and metadata-cache pressure on default-stack workers.
 Observer `/status` and theme commands are covered before takeover, including a
 new attachment retaining its own original theme. The native server fixture
 checks read-only command edits across an unrelated takeover, stale generations,
-attempts to edit another producer's work or turn a query into model input, and
+ordinary prompt edits, enforcement of edit holds and input kinds, and
 refusal of approval barriers/provenance keys/global queue controls. These checks
 make no inference requests and retain the original store-client count.
 `cai_cli_workspaces` and `cai_app_terminal_workspaces` exercise the executable

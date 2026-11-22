@@ -88,6 +88,11 @@ for action in quit altq eof reconnect queued goal 'quit now' 'quit force' 'quit 
     altq) close_keys '\033q' ;;
     eof) close_keys '\004' ;;
     reconnect|queued|goal) close_keys '/quit\r' ;;
+    terminate)
+      send '/terminate\r'
+      expect 'Workspace server terminated.'
+      finish_terminal
+      ;;
     *) close_keys "/$action\r" ;;
   esac
   case $action in
@@ -126,15 +131,15 @@ terminal_start -N --persist
 send 'Continue without a client\r'
 expect 'PERSISTENT_QUIT'
 info=$(publication)
-close_keys '/terminate\r'
+close_keys '/quit now\r'
 [[ -f $info ]]
 release
 terminal_start
 expect 'PERSISTENT_FINAL'
 expect 'Worked for'
-terminal_close
-[[ -f $info ]]
-run -X; ok
+send '/terminate\r'
+expect 'Workspace server terminated.'
+finish_terminal
 wait_for no_server
 
 # Redirected input has no terminal key path. A force command must still

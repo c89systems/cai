@@ -248,7 +248,8 @@ static int server_wait(cai_app *app, process_signals *signals,
 
 static int process_run(const cai_app_config *base, int argc,
                        const char *const *argv, cai_wire_peer *bootstrap,
-                       int quiet, int *exit_code, cai_error *error) {
+                       int quiet, int terminal_lifetime, int *exit_code,
+                       cai_error *error) {
   cai_app_config config = *base;
   cai_cli_web_child web;
   cai_app *app = NULL;
@@ -282,7 +283,7 @@ static int process_run(const cai_app_config *base, int argc,
   if (rc == CAI_OK)
     rc = cai_app_open(&config, &app, error);
   if (rc == CAI_OK) {
-    cai_cli_app_web_control(app, &web.control);
+    cai_cli_app_owner_services(app, &web.control, terminal_lifetime);
     rc = quiet ? cai_app_start_frontend_owner(app, NULL, argc, argv, error)
                : cai_app_start_server(app, NULL, argc, argv, NULL, error);
     started = rc == CAI_OK;
@@ -355,11 +356,11 @@ static int process_run(const cai_app_config *base, int argc,
 int cai_cli_headless_run(const cai_app_config *base, int argc,
                          const char *const *argv, int *exit_code,
                          cai_error *error) {
-  return process_run(base, argc, argv, NULL, 0, exit_code, error);
+  return process_run(base, argc, argv, NULL, 0, 0, exit_code, error);
 }
 int cai_cli_owner_run(const cai_app_config *base, int descriptor, int argc,
-                      const char *const *argv, int *exit_code,
-                      cai_error *error) {
+                      const char *const *argv, int terminal_lifetime,
+                      int *exit_code, cai_error *error) {
   cai_wire_peer *peer = NULL;
   int rc;
   if (descriptor < 3)
@@ -375,5 +376,6 @@ int cai_cli_owner_run(const cai_app_config *base, int descriptor, int argc,
       close(descriptor);
     return rc;
   }
-  return process_run(base, argc, argv, peer, 1, exit_code, error);
+  return process_run(base, argc, argv, peer, 1, terminal_lifetime, exit_code,
+                     error);
 }

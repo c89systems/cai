@@ -128,12 +128,12 @@ static const char *const help[] = {
     "| `/export [BASENAME]` | Export this session. `.md` or `.jsonl` "
     "selects one format; other names get both suffixes. No name uses the "
     "default export directory. |\n",
-    "| `/quit`, `/exit` | Detach; a nonpersistent last-client server finishes "
-    "its current turn before stopping. Reconnect to cancel pending shutdown. "
-    "|\n"
-    "| `/quit now`, `/quit force`, `/quit -f`, `/quit --force`, `/terminate` | "
-    "Detach immediately; cancel work if this is the last client of a "
-    "nonpersistent server. |\n\n",
+    "| `/quit`, `/exit` | Detach. A server started by the TUI finishes its "
+    "turn "
+    "and stops after the last terminal leaves unless persistence is enabled. "
+    "Reconnect a terminal to cancel pending shutdown. |\n"
+    "| `/quit now`, `/quit force`, `/quit -f`, `/quit --force` | Detach "
+    "immediately, skipping the wait on the last terminal. |\n\n",
     "## Completions\n\n"
     "| Prefix/key | Action |\n| --- | --- |\n"
     "| `/` | Complete slash commands and aliases at draft start. |\n"
@@ -242,10 +242,9 @@ int cai_cli_help_reader_open(const char *invocation, int attached,
         "ID or path relative to this workspace. Visited attachments, drafts "
         "and queues remain separate until terminal quit. |\n"
         "| `/takeover` | Explicitly acquire control of this workspace. |\n"
-        "| `/shutdown` | Stop this owner; requires control. |\n\n"
-        "Observers can switch workspaces or detach. Quit detaches all visited "
-        "owners; nonpersistent owners stop after their last attachment "
-        "leaves.\n\n";
+        "| `/terminate`, `/shutdown` | Stop this workspace server, including "
+        "persistent servers. Requires control. |\n\n"
+        "Quit detaches from all visited workspaces.\n\n";
     reader->tail[1] =
         "Alt-S opens a workspace shell while retaining the editor draft and "
         "undo "

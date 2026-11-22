@@ -7,6 +7,8 @@
 #include <cai/protocol.h>
 #define CAI_CLI_INPUT_TEXT_MAX 66048U
 #define CAI_CLI_COMMANDS_CHUNK 1536U
+int cai_cli_app_client_open_passive(const cai_app_client_config *, uint64_t,
+                                    cai_app_client **, cai_error *);
 typedef enum cai_cli_input_result_kind {
   CAI_CLI_INPUT_RECEIPT = 0,
   CAI_CLI_INPUT_BIND_REJECTED,

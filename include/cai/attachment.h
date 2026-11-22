@@ -61,9 +61,13 @@ int cai_attachment_controller_ready(cai_attachment_controller *controller,
 int cai_attachment_controller_attach(cai_attachment_controller *controller,
                                      uint64_t now_ms, uint64_t *id,
                                      cai_error *error);
-/** Graceful and abrupt disconnects use this same method. The last disconnect
- * stops a nonpersistent server after host-owned work finishes. Until then a
- * new attachment cancels shutdown. Hosts report work through busy(). */
+/** A passive attachment receives roles and output without extending the
+ * server's nonpersistent lifetime or cancelling a pending drain. */
+int cai_attachment_controller_attach_passive(cai_attachment_controller *,
+                                             uint64_t, uint64_t *, cai_error *);
+/** Graceful and abrupt disconnects use this same method. A nonpersistent
+ * server drains after its last ordinary attachment leaves. A new ordinary
+ * attachment cancels the drain. Hosts report work through busy(). */
 int cai_attachment_controller_detach(cai_attachment_controller *controller,
                                      uint64_t id, cai_error *error);
 /** Detach this attachment with immediate last-client shutdown, even if busy.

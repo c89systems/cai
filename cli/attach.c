@@ -206,14 +206,20 @@ cai_cli_attach_boot_adapter(cai_cli_attach_boot *s) {
   return s != NULL ? &s->adapter : NULL;
 }
 
-/** The child constructs and owns a fresh app; no frontend app is reused. */
+typedef struct owner_launch {
+  const cai_app_config *application;
+  int terminal_lifetime;
+} owner_launch;
+
+/** The child constructs and owns a fresh application instance. */
 static int child_owner(const void *context, int descriptor, int argc,
                        const char *const *argv) {
-  const cai_app_config *application = context;
+  const owner_launch *launch = context;
   cai_error error;
   int code = 1, rc;
   cai_error_init(&error);
-  rc = cai_cli_owner_run(application, descriptor, argc, argv, &code, &error);
+  rc = cai_cli_owner_run(launch->application, descriptor, argc, argv,
+                         launch->terminal_lifetime, &code, &error);
   cai_error_cleanup(&error);
   return rc == CAI_OK ? code : 1;
 }
@@ -227,6 +233,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
   cai_cli_workspace_claims requirements = {0};
   cai_app_client_config target;
   cai_cli_attach_boot *startup = NULL;
+  owner_launch launch;
   int rc;
   *exit_code = 1;
   *diagnostic_presented = 0;
@@ -275,8 +282,10 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
                                         &requirements, error);
   options.workspace_requirements = requirements.values;
   options.workspace_requirement_count = requirements.count;
+  launch.application = application;
+  launch.terminal_lifetime = !cai_cli_batch_mode(&options);
   if (rc == CAI_OK)
-    rc = cai_cli_attach_boot_open(&options, child_owner, application, argc - 1,
+    rc = cai_cli_attach_boot_open(&options, child_owner, &launch, argc - 1,
                                   (const char *const *)(argv + 1), &startup,
                                   error);
   if (rc != CAI_OK)
@@ -284,7 +293,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
   cai_app_client_config_init(&target);
   target.runtime_directory = options.runtime_dir;
   target.workspace = options.directory;
-  rc = cai_cli_batch_mode(&options)
+  rc = !launch.terminal_lifetime
            ? cai_cli_batch_run(application, &options, &target,
                                cai_cli_attach_boot_adapter(startup), exit_code,
                                error)

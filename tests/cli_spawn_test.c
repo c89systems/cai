@@ -119,7 +119,7 @@ static int real_child(const void *context, int fd, int argc,
   assert(getpid() != original_parent);
   cai_app_config_init(&config);
   cai_error_init(&error);
-  rc = cai_cli_owner_run(&config, fd, argc, argv, &code, &error);
+  rc = cai_cli_owner_run(&config, fd, argc, argv, 0, &code, &error);
   cai_error_cleanup(&error);
   return rc == CAI_OK ? code : 1;
 }

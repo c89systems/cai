@@ -446,7 +446,7 @@ static int send_status(web_peer *peer, const cai_app_client_state *state,
        view->runtime_state == CAI_AGENT_DISPATCHING_TOOL);
   if (emit_values(peer, "status", "text",
                   controller ? (busy ? "Working" : "Ready")
-                             : "Observing. Send /takeover to control.",
+                             : "Observing. Prompts and steers are shared.",
                   "busy", busy ? "1" : "0") != SL_OK)
     return output_failure(error);
   return CAI_OK;
@@ -1321,8 +1321,8 @@ static knurl_status open_peer(knurl_websocket *ws, void *context,
     config.catalog = completion_catalog;
     config.catalog_context = peer;
   }
-  if (cai_app_client_open(&config, now_ms(knurl_websocket_loop(ws)),
-                          &peer->client, NULL) != CAI_OK)
+  if (cai_cli_app_client_open_passive(&config, now_ms(knurl_websocket_loop(ws)),
+                                      &peer->client, NULL) != CAI_OK)
     return KNURL_IO;
   if (terminal)
     cai_cli_app_client_pty_receiver(peer->client, terminal_receive, peer);

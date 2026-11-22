@@ -37,6 +37,7 @@ typedef struct cai_app_bridge {
   const cai_app_config *config;
   cai_input_controller *input;
   const cai_cli_web_control *web;
+  int terminal_lifetime;
   const cai_cli_pty_host_ops *pty;
 } cai_app_bridge;
 int cai_app_bridge_open(cai_app_bridge **out, const cai_app_config *config,
@@ -108,7 +109,8 @@ int cai_cli_app_controller_run(int argc, char **argv,
 int cai_app_start_frontend_owner(cai_app *, const cai_config_context *, int,
                                  const char *const *, cai_error *);
 /** Set the executable's borrowed service before starting the app. */
-void cai_cli_app_web_control(cai_app *, const cai_cli_web_control *);
+void cai_cli_app_owner_services(cai_app *, const cai_cli_web_control *,
+                                int terminal_lifetime);
 int cai_cli_app_main(int argc, char **argv, const cai_app_config *application);
 size_t cai_cli_help_count(void);
 const cai_app_option *cai_cli_help_at(size_t index);

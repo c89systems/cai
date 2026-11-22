@@ -21,20 +21,22 @@ attach_cleanup() {
 }
 trap attach_cleanup EXIT
 export LOG_LEVEL=info
-plan '{"plan":["ATTACHED answer"]}'
+plan '{"plan":["OBSERVER answer","ATTACHED answer"]}'
 "${base[@]}" -x -N --workspace-name attach-fixture </dev/null >"$root/server.out" 2>"$root/server.log" & server_pid=$!
 wait_for has "$root/server.log" 'Workspace server ready'
 "$client" "$runtime_root" "$work" hold >"$root/holder" 2>"$root/holder.err" & holder_pid=$!
 wait_for test -s "$root/holder"
 terminal_start -s attach-fixture
-expect 'Observing workspace. /takeover acquires control. Send /help for usage.'
+expect 'Observing workspace. Prompts and steers are shared.'
 send '/status\r'; expect 'Session ID'
 send '/t gruvbox\r'; expect 'Theme changed to gruvbox:gruvbox.'
 send '/theme\r'; expect 'Current: gruvbox:gruvbox'
 send '/reasoning low\r'; expect rejected
-send 'this observer input must never run\r'
-expect rejected
-[[ $(requests) == 0 ]]
+send 'prompt from the second terminal\r'
+expect 'OBSERVER answer'
+[[ $(requests) == 1 ]]
+send '/terminate\r'
+expect 'Use /takeover before terminating this workspace server.'
 send '/takeover\r'
 wait "$holder_pid"
 holder_pid=
@@ -56,14 +58,14 @@ exec 7>&-
 exec {terminal_event_fd}>&-
 terminal_events=
 unset CAI_TEST_TERMINAL_EVENT_FD
-[[ $(requests) == 1 ]]
+[[ $(requests) == 2 ]]
 kill -0 "$server_pid"
 terminal_start -s attach-fixture
 send '\033[A'; expect_prompt 'UNSUBMITTED draft survives Alt-Q'
 send '\025'
 send '/theme\r'; expect 'Current: default:default'
 terminal_close
-[[ $(requests) == 1 ]]
+[[ $(requests) == 2 ]]
 plan '{"plan":["STARTUP answer"]}'
 saved_base=("${base[@]}")
 base=("$terminal_host" "$runtime_root" "$work" "${base[@]:1}")
@@ -103,4 +105,4 @@ publication=$(find "$runtime_root" -name 'ws-*.info' -print -quit)
 [[ -n "$publication" ]]
 terminal_close
 wait_for test ! -e "$publication"
-[[ $(requests) == 8 ]]
+[[ $(requests) == 9 ]]

@@ -108,7 +108,7 @@ int cai_cli_command_quit(const char *line) {
     return 0;
   cai_cli_command_parse(line, &tokens);
   if (cli_word_is(tokens.name, tokens.name_length, "/terminate"))
-    return tokens.arguments_length == 0U ? 2 : -1;
+    return tokens.arguments_length == 0U ? 3 : -1;
   if (!cli_word_is(tokens.name, tokens.name_length, "/quit") &&
       !cli_word_is(tokens.name, tokens.name_length, "/exit"))
     return 0;

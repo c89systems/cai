@@ -631,8 +631,7 @@ static void wire_scenario(host *h, wire_view *a, wire_view *b,
          a->conversation == b->conversation &&
          strcmp(a->session, b->session) == 0);
   old_generation = wire_generation(a);
-  wire_request(b, 1U, CAI_INPUT_OFFER, "OBSERVER MUST NEVER RUN", 0,
-               wire_generation(b));
+  wire_request(b, 1U, CAI_INPUT_OFFER, "/new", 0, wire_generation(b));
   wire_wait(b, &b->results, 1U);
   assert(b->result.outcome == CAI_INPUT_REJECTED &&
          b->result.code == CAI_ERR_INVALID);
@@ -761,7 +760,7 @@ static void server_input(host *h, cai_workspace_client *a,
     memset(&request, 0, sizeof(request));
     request.request_id = 1U;
     request.operation = CAI_INPUT_OFFER;
-    request.text = i == 0 ? "OBSERVER MUST NEVER RUN" : "CONTROLLING INPUT";
+    request.text = i == 0 ? "/new" : "CONTROLLING INPUT";
     assert(cai_input_connection_request(h->input, &scope, &request, NULL) ==
            CAI_OK);
     value = input_wait(h, CAI_INPUT_OBSERVATION_RESULT, 1U);
@@ -1185,8 +1184,7 @@ static void typed_server(int argc, char **argv) {
   typed_wait(&b, &b.replay_ends, 1U);
   assert(a.state.transport.controller == a.state.transport.attachment &&
          b.state.transport.controller != b.state.transport.attachment);
-  typed_request(&b, 1U, CAI_INPUT_OFFER, "OBSERVER MUST NEVER RUN",
-                b.state.transport.generation);
+  typed_request(&b, 1U, CAI_INPUT_OFFER, "/new", b.state.transport.generation);
   assert(b.result.outcome == CAI_INPUT_REJECTED);
   typed_request(&a, 1U, CAI_INPUT_OFFER, "Background work finished",
                 a.state.transport.generation);
@@ -1658,8 +1656,9 @@ static void server_commands(int argc, char **argv) {
   free(a);
   free(b);
 }
-/** Exercise read-only admission through real sockets, including target edits,
- * controller-generation changes and attempts to elevate a query into work. */
+/** Exercise shared prompt admission through real sockets, including target
+ * edits, controller-generation changes and attempts to elevate a query into
+ * work. */
 static void server_observer(int argc, char **argv) {
   host h;
   typed_view *a = calloc(1U, sizeof(*a)), *b = calloc(1U, sizeof(*b));
@@ -1674,8 +1673,7 @@ static void server_observer(int argc, char **argv) {
       "/status",    "/help",      "/goal status",       "/history",
       "/retention", "/reasoning", "/reasoning-summary", "/yield_time_ms",
       "/queue",     "/yolo"};
-  static const char *const denied[] = {"ordinary model input",
-                                       "/new",
+  static const char *const denied[] = {"/new",
                                        "/resume missing",
                                        "/reasoning low",
                                        "/goal clear",
@@ -1749,6 +1747,24 @@ static void server_observer(int argc, char **argv) {
       assert(b->result.outcome == CAI_INPUT_REJECTED);
     }
   }
+  /* Pending prompts can be admitted by a second attachment without changing
+   * the role. Its private editor remains unsettled while exercising edits. */
+  typed_request(b, ++id, CAI_INPUT_OFFER, "ordinary model input",
+                b->state.transport.generation);
+  assert(b->result.outcome == CAI_INPUT_ACCEPTED);
+  b->entry.id = b->result.item_id;
+  b->entry.revision = b->result.item_revision;
+  b->entry.edit_token = 0U;
+  typed_request(b, ++id, CAI_INPUT_REPLACE, "/new",
+                b->state.transport.generation);
+  assert(b->result.outcome == CAI_INPUT_REJECTED);
+  typed_request(b, ++id, CAI_INPUT_REPLACE, "revised model input",
+                b->state.transport.generation);
+  assert(b->result.outcome == CAI_INPUT_ACCEPTED);
+  b->entry.revision = b->result.item_revision;
+  typed_request(b, ++id, CAI_INPUT_WITHDRAW, NULL,
+                b->state.transport.generation);
+  assert(b->result.outcome == CAI_INPUT_ACCEPTED);
   /* Receipt settlement holds this producer's query before delivery without
    * creating a shared approval barrier. Observers cannot enqueue such barriers.
    */
@@ -1772,8 +1788,8 @@ static void server_observer(int argc, char **argv) {
   typed_request(b, ++id, CAI_INPUT_END_EDIT, "/new",
                 b->state.transport.generation);
   assert(b->result.outcome == CAI_INPUT_REJECTED);
-  /* Controller work remains inaccessible even if an observer guesses its ID. */
-  typed_request(a, 1U, CAI_INPUT_OFFER, "OBSERVER MUST NEVER RUN",
+  /* An observer cannot override another attachment's active edit hold. */
+  typed_request(a, 1U, CAI_INPUT_OFFER, "protected prompt",
                 a->state.transport.generation);
   assert(a->result.outcome == CAI_INPUT_ACCEPTED);
   a->entry.id = a->result.item_id;
@@ -1781,9 +1797,6 @@ static void server_observer(int argc, char **argv) {
   a->entry.edit_token = 0U;
   typed_request(a, 2U, CAI_INPUT_BEGIN_EDIT, NULL,
                 a->state.transport.generation);
-  if (a->result.outcome != CAI_INPUT_ACCEPTED || a->result.edit_token == 0U)
-    fprintf(stderr, "controller edit: outcome=%d token=%llu reason=%s\n",
-            (int)a->result.outcome, a->result.edit_token, a->result.reason);
   assert(a->result.outcome == CAI_INPUT_ACCEPTED && a->result.edit_token != 0U);
   b->entry.id = a->result.item_id;
   b->entry.revision = a->result.item_revision;
@@ -1795,7 +1808,7 @@ static void server_observer(int argc, char **argv) {
   typed_request(b, ++id, CAI_INPUT_WITHDRAW, NULL,
                 b->state.transport.generation);
   assert(b->result.outcome == CAI_INPUT_REJECTED &&
-         strstr(b->result.reason, "observing") != NULL);
+         strstr(b->result.reason, "edit hold") != NULL);
   typed_request(b, ++id, CAI_INPUT_BEGIN_EDIT, NULL,
                 b->state.transport.generation);
   assert(b->result.outcome == CAI_INPUT_REJECTED);

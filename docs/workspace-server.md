@@ -6,10 +6,10 @@ attachment contract. The executable also offers a local browser client.
 Run `cai -x --web` to serve the Softline Web UI. Open the loopback URL from the
 `web_ready` log entry. The default port is allocated by the operating system.
 Use `cai -x --web-port 8090` for a fixed port. Browser tabs and terminals
-attach to the same owner, with one controller at a time. Open a tab after the
-terminal to observe it, or enter `/takeover` to control the workspace. The Web
-UI trusts local users and accepts only same-origin browser connections to its
-IPv4 loopback listener.
+attach to the same owner and can both queue prompts and steer. Each keeps its
+own draft. One attachment at a time controls workspace settings and lifecycle
+actions. Use `/takeover` to acquire that role. The Web UI trusts local users
+and accepts same-origin browser connections to its IPv4 loopback listener.
 
 `cai --web` also starts the Web UI when the terminal launches a workspace
 server. Use `/webui` in the terminal for its URL. If a server already exists,
@@ -52,8 +52,8 @@ application clients create no model runtime or SDK storage client.
 
 The executable supports persistent `-x` owners, quiet automatic startup,
 verified `-s` selectors and a Softline terminal attachment. One controller
-admits mutations; observers can inspect and explicitly take over. Terminal
-workspaces, drafts and queues remain separate. Native contexts use captured
+owns workspace controls. Other attachments can submit and edit prompts in the
+shared queue or explicitly take over. Drafts stay in their own editors. Native contexts use captured
 environment/directory views; configuration does not install `[env]` into the
 process. Interactive synchronous run now composes this owner and socket
 frontend while retaining callbacks on the calling thread. Temporary interactive
@@ -144,14 +144,15 @@ required.
   user-wide daemon, multi-workspace process and TCP listener are out of scope.
 - CBOR is the binary encoding. Implement a small reusable codec in libcai;
   do not introduce an ASN.1 package, external CBOR dependency or generated code.
-- One attachment controls the workspace. Other attachments observe until an
-  explicit takeover. Enforce this in the server, including queue operations.
+- One attachment controls workspace settings and lifecycle. All attachments
+  can queue and steer ordinary prompts. The owner serializes their requests.
 - The server owns runtimes, stores, active session, integrations, accepted
   input, commands, approvals and continuation. Softline/libmdf are a frontend.
 - Detach releases only that attachment. Servers default to `persist = false`:
-  loss of the last attachment starts orderly server shutdown. `-x`/`--headless`
-  selects `persist = true`, so work continues without clients. Automatic
-  startup uses the nonpersistent default unless persistence is explicitly set.
+  loss of the last lifetime-counted attachment starts orderly server shutdown.
+  Owners started by a TUI exclude browser attachments from this count.
+  `-x`/`--headless` selects `persist = true` by default, so work continues
+  without clients. Automatic startup remains nonpersistent unless configured.
 - True streaming is a requirement, including codec input/output, transport,
   replay and export. Do not hide full-value buffering or temporary-file staging
   behind a streaming API. Bounded chunks and bounded individual input commands
@@ -193,13 +194,13 @@ it cannot depend solely on the owner reaching its mailbox. Stopping does not
 call `exit()` in a host. Join is explicitly blocking and never runs in Softline
 callbacks. Detach releases attachment resources, then evaluates last-client
 lifetime: a nonpersistent server waits for durable completion of the current
-turn after its last client leaves; a persistent server continues. While waiting,
+turn after its last lifetime-counted attachment leaves. While waiting,
 the server remains READY with LAST_DETACHED, starts no queued turn or automatic
-goal continuation, and accepts authenticated reattachment to cancel the pending
-shutdown. The host reports busy through the settlement append, then clears it.
-Forced detach skips this wait only for a nonpersistent last client. An initial readiness/attachment grace period
-allows an automatically launched server to receive its first client. Failure
-to attach must not leave a nonpersistent server running indefinitely. If
+goal continuation, and accepts a new lifetime-counted attachment to cancel
+pending shutdown. The host reports busy through the settlement append, then
+clears it. A forced last detach skips this wait. An initial readiness grace
+period allows an automatically launched server to receive its first client.
+Failure to attach must not leave a nonpersistent server running indefinitely. If
 an autostarting client quits before READY, its startup cancellation channel
 must also stop the server it launched; disconnecting an incomplete handshake
 alone is insufficient. An SDK client must never kill an unrelated owner.
@@ -338,7 +339,7 @@ other backend settings constrain attachment through per-field fingerprints.
 | Invocation/action | Behavior |
 | --- | --- |
 | `cai -x`, `cai --headless` | Start this workspace server in the foreground, without a terminal frontend, with persistence enabled by default. Fail clearly if already served. Log JSON through libpslog to stdout/stderr with normal automatic color detection. |
-| `cai` | Discover and attach. If absent, launch a quiet server by exec of this executable, then attach after an explicit READY handshake. Server logs use the normal file policy, with no inherited terminal stdout/stderr. |
+| `cai` | Discover and attach. If absent, fork a quiet owner, then attach after an explicit READY handshake. Server logs use the normal file policy, with no inherited terminal stdout/stderr. |
 | `cai -s SELECTOR` | Attach to an already-running workspace by name, path or stable ID. A name never invents a new directory or starts in the client's cwd. |
 | `cai -l`, `cai --list` | List saved sessions and session IDs for the selected current directory. Do not launch an agent server. |
 | `cai -L`, `cai --list-all` | List saved sessions across directories in the entire configured session store. Do not launch an agent server. |
@@ -346,9 +347,9 @@ other backend settings constrain attachment through per-field fingerprints.
 | `/workspace` | List available running workspaces and identify the current one. |
 | `/workspace SELECTOR` | Select an existing owner after verified discovery and handshake. Retain visited attachments until client quit; do not stop either owner or carry accepted inputs across workspaces. |
 | `/takeover` | Explicitly acquire control, revoking the previous controlling attachment. |
-| `/quit`, `/exit`, Alt-Q, terminal EOF | Detach; Alt-Q persists the local draft to this session's prompt history before detach. A nonpersistent last-client server finishes its current turn before stopping; reattachment cancels pending shutdown. A persistent server continues. |
-| `/quit now`, `/quit force`, `/quit -f`, `/quit --force`, `/terminate` | Immediate detach; skip the turn-completion wait for a nonpersistent last-client server. Other attachments and persistent servers continue. |
-| `/shutdown` | Controller-only orderly shutdown, distinct from detach and goal pause. |
+| `/quit`, `/exit`, Alt-Q, terminal EOF | Detach. Alt-Q saves the local draft in prompt history. A nonpersistent TUI-started server finishes its current turn and stops when the last TUI leaves. Reattaching a terminal cancels pending shutdown. |
+| `/quit now`, `/quit force`, `/quit -f`, `/quit --force` | Detach immediately and skip the turn-completion wait for a nonpersistent server at last detach. |
+| `/terminate`, `/shutdown` | In the TUI, stop the workspace server even if it is persistent. Requires control. The terminal confirms the server has stopped before exiting. In batch input, `/terminate` is an immediate detach. |
 | `-R`/`--resume`, `/new`, `/resume` | Select a session inside the selected workspace server; queues remain per session. |
 
 Help, version, config dump, Chrome native messaging/registration and standalone
@@ -396,23 +397,23 @@ belongs to the session and continues. A disconnected editor's holds are
 released through normal queue transitions without submitting its local draft.
 
 Viewers can request status, replay, catalogs and attachment-local settings.
-They cannot submit/steer model input, change model, goal, or active session, alter
-another producer's entries, approve queued work, run shared shell commands or
-shut down the server. Do not trust a client-side disabled
-widget to enforce this. Graceful detach and abrupt socket loss use one cleanup
-path. The Softline adapter retains local editing while displaying read-only
-observations for a viewer; it must not pretend a rejected offer was queued.
+They can queue, steer, edit, promote and withdraw ordinary prompts through
+the shared queue. Revisions and edit holds protect pending items from stale
+edits. The controller retains model, goal, session, approval, shared shell,
+and shutdown controls. Graceful detach and abrupt socket loss use one cleanup
+path. Browser and TUI drafts stay local until submitted.
 
 Read-only slash queries and display preferences use that same accepted queue,
 with per-producer receipt settlement and normal feed/request seams. Observer
-admission permits only known read-only commands and edits/cancellation of that
-producer's own read-only entries. It rejects changing an entry into a mutation,
-touching another producer's work, creating an approval barrier, supplying a
-provenance key, or changing global queue state. Bare `/tier` cycles routing and
-is privileged; `/tier list` is a query. Changing controller generations releases
-the former controller's edits while preserving an unrelated observer's query
-draft. Stale generations remain invalid even for queries. Protocol cancellation,
-shared shell recording and prompt-history writes retain controller authority.
+admission permits known read-only commands and edits/cancellation of that
+producer's own read-only entries. Plain prompt edits must stay plain prompts,
+and read-only command edits must stay read-only. Observers cannot create an
+approval barrier, supply a provenance key, or change global queue state.
+Bare `/tier` cycles routing and is privileged. `/tier list` is a query.
+Changing controller generations releases the former controller's edits while
+preserving an unrelated observer's query draft. Stale generations remain
+invalid even for queries. Protocol cancellation, shared shell recording and
+prompt-history writes retain controller authority.
 
 Requests have stable attachment identity, monotonic request ID, selected
 session epoch and control generation. Distinguish received, durably
@@ -437,27 +438,28 @@ epoch. Producer lookup runs on the owner; an unknown or already-attached
 identity disconnects that connection with an actionable reason, without
 reserving a replacement or failing other clients. Across a process restart the
 host must verify the persistent session identity before using its new epoch.
-Historical receipts are looked up before current authority: an observer can
-learn whether its earlier prompt was accepted, but cannot admit new work.
+Historical receipts are looked up before current authority. Attachments can
+learn whether their earlier prompt was accepted without submitting it again.
 Authority rejections are durable receipts without the rejected text, so gaining
 control later cannot cause the same rejected request ID to execute.
 
 ## CBOR and framing
 
-The workspace host accepts `HELLO` with zero metadata and a definite three-item
-payload array: canonical workspace as bytes, the text schema identity
-`cai.workspace`, then NULL or the expected 16-byte instance as bytes. Identity
-fields are compared as chunks arrive, without gathering the
-greeting. Only successful record completion validates it. A completed greeting
+The workspace host accepts `HELLO` with zero metadata and the five-item array
+defined in [Startup identity requirements](workspace-wire-claims.md). The
+attachment's passive lifetime flag applies only on servers that opt in.
+Identity fields are compared as chunks arrive, without gathering the greeting.
+Only successful record completion validates it. A completed greeting
 may wait while the application is STARTING; it acquires no authority until
 READY. Incomplete greetings expire after ten seconds. All connection slots,
 including unfinished greetings, count toward the bounded transport capacity.
 When full, the listener is excluded from readiness interests to avoid spinning
 on connections the host cannot accept yet.
 
-Discovery uses `PROBE`, with zero metadata and a definite two-item array of
-canonical workspace bytes and schema text. It never becomes an attachment. A validated probe
-receives one `IDENTITY` record with zero metadata and a definite five-item
+Discovery uses `PROBE`, with zero metadata and a definite three-item array of
+canonical workspace bytes, schema text, and requirements. It never becomes an
+attachment. A validated probe receives one `IDENTITY` record with zero metadata
+and a definite five-item
 array: canonical workspace bytes, schema text, 16-byte server-instance bytes,
 persistence boolean and startup phase (`0` STARTING, `1` READY, `2` STOPPING).
 The server closes that connection after draining its bounded reply. Probes

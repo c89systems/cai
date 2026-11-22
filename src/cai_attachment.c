@@ -10,6 +10,8 @@ struct cai_attachment_controller {
   pthread_t owner;
   cai_attachment_state state;
   uint64_t slots[CAI_ATTACHMENT_LIMIT];
+  unsigned char keeps_alive[CAI_ATTACHMENT_LIMIT];
+  size_t keepers;
   uint64_t serial, now, timeout;
   int busy;
 };
@@ -102,9 +104,8 @@ int cai_attachment_controller_ready(cai_attachment_controller *controller,
     controller->state.deadline_ms = now_ms + controller->timeout;
   return CAI_OK;
 }
-int cai_attachment_controller_attach(cai_attachment_controller *controller,
-                                     uint64_t now_ms, uint64_t *id,
-                                     cai_error *error) {
+static int attach(cai_attachment_controller *controller, uint64_t now_ms,
+                  int keeps_alive, uint64_t *id, cai_error *error) {
   size_t i;
   int rc = owner(controller, error);
   if (id != NULL)
@@ -131,13 +132,27 @@ int cai_attachment_controller_attach(cai_attachment_controller *controller,
       break;
   *id = controller->slots[i] = ++controller->serial;
   ++controller->state.count;
-  controller->state.stop_reason = CAI_ATTACHMENT_NOT_STOPPED;
-  controller->state.deadline_ms = 0U;
+  controller->keeps_alive[i] = (unsigned char)keeps_alive;
+  if (keeps_alive) {
+    ++controller->keepers;
+    controller->state.stop_reason = CAI_ATTACHMENT_NOT_STOPPED;
+    controller->state.deadline_ms = 0U;
+  }
   if (controller->state.controller == 0U) {
     controller->state.controller = *id;
     ++controller->state.generation;
   }
   return CAI_OK;
+}
+int cai_attachment_controller_attach(cai_attachment_controller *controller,
+                                     uint64_t now_ms, uint64_t *id,
+                                     cai_error *error) {
+  return attach(controller, now_ms, 1, id, error);
+}
+int cai_attachment_controller_attach_passive(
+    cai_attachment_controller *controller, uint64_t now_ms, uint64_t *id,
+    cai_error *error) {
+  return attach(controller, now_ms, 0, id, error);
 }
 static int detach(cai_attachment_controller *controller, uint64_t id, int force,
                   cai_error *error) {
@@ -154,12 +169,15 @@ static int detach(cai_attachment_controller *controller, uint64_t id, int force,
     if (controller->state.generation != UINT64_MAX)
       ++controller->state.generation;
   }
-  if (controller->state.count == 0U && !controller->state.persist &&
-      controller->state.phase != CAI_ATTACHMENT_STOPPING) {
-    if (controller->busy && !force)
-      controller->state.stop_reason = CAI_ATTACHMENT_LAST_DETACHED;
-    else
-      stop(controller, CAI_ATTACHMENT_LAST_DETACHED);
+  if (controller->keeps_alive[slot]) {
+    controller->keeps_alive[slot] = 0U;
+    if (--controller->keepers == 0U && !controller->state.persist &&
+        controller->state.phase != CAI_ATTACHMENT_STOPPING) {
+      if (controller->busy && !force)
+        controller->state.stop_reason = CAI_ATTACHMENT_LAST_DETACHED;
+      else
+        stop(controller, CAI_ATTACHMENT_LAST_DETACHED);
+    }
   }
   return CAI_OK;
 }
@@ -180,7 +198,7 @@ int cai_attachment_controller_busy(cai_attachment_controller *controller,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "attachment busy must be zero or one");
   controller->busy = busy;
-  if (!busy && controller->state.count == 0U &&
+  if (!busy && controller->keepers == 0U &&
       controller->state.stop_reason == CAI_ATTACHMENT_LAST_DETACHED)
     stop(controller, CAI_ATTACHMENT_LAST_DETACHED);
   return CAI_OK;
