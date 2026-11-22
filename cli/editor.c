@@ -35,7 +35,24 @@ static void *wait_editor(void *context) {
 int cai_cli_editor_run(cai_environment *environment, const char *const *files,
                        size_t count, int stop_fd, int (*stop)(void *),
                        void *context, cai_error *error) {
-  const char *editor;
+  /* Open all Vim files immediately. Bare vi can also be a non-Vim editor,
+   * so check its resolved name before supplying Vim's tab option. */
+  static const char tabbed[] =
+      "edit_agent() {\n"
+      "  editor=$1; shift; target=$editor\n"
+      "  case ${editor##*/} in\n"
+      "    vi) target=$(command -v \"$editor\")\n"
+      "        target=$(readlink -f -- \"$target\" 2>/dev/null) ;;\n"
+      "  esac\n"
+      "  case ${target##*/} in\n"
+      "    vim|vim.*|nvim)\n"
+      "      exec \"$editor\" -p \"$@\" ;;\n"
+      "  esac\n"
+      "  exec \"$editor\" \"$@\"\n"
+      "}\n"
+      "edit_agent ";
+  static const char files_suffix[] = " \"$@\"";
+  const char *editor, *prefix;
   char **args = NULL, *command = NULL;
   char executable[] = "/bin/sh", option[] = "-c", identity[] = "cai-editor";
   const char *const *entries;
@@ -63,14 +80,15 @@ int cai_cli_editor_run(cai_environment *environment, const char *const *files,
   if (length > 65536U)
     return cai_cli_error(error, CAI_ERR_LIMIT, "editor command exceeds 64 KiB");
   args = calloc(count + 5U, sizeof(*args));
-  command = malloc(length + 32U);
+  prefix = count > 1U ? tabbed : "exec ";
+  command = malloc(strlen(prefix) + length + sizeof(files_suffix));
   if (args == NULL || command == NULL) {
     rc = cai_cli_error(error, CAI_ERR_NOMEM, "allocate editor invocation");
     goto done;
   }
-  strcpy(command, "exec ");
+  strcpy(command, prefix);
   strcat(command, editor);
-  strcat(command, " \"$@\"");
+  strcat(command, files_suffix);
   args[0] = executable;
   args[1] = option;
   args[2] = command;

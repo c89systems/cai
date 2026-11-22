@@ -101,3 +101,41 @@ contains "$root/stderr" 'agent changed while editing'
 run --dump-agent engineer; ok
 contains "$work/engineer/SYSTEM_PROMPT.md" CONCURRENT_VALID_INSTRUCTIONS
 [[ $(requests) == 1 ]]
+
+# Vim's ordinary argument list refuses :q while files remain unopened.
+# Open the full edit in tabs without changing the configured editor arguments.
+run --build "$root/default"; ok
+run --make "$root/default"; ok
+mkdir "$root/editors"
+cat >"$root/editors/vim" <<'EDITOR'
+#!/bin/sh
+set -eu
+test "$1" = -p
+shift
+if [ "${0##*/}" = nvim ]; then
+  test "$1" = -u && test "$2" = NONE
+  shift 2
+fi
+test "$#" = 3
+directory=${1%/*}
+test "$1" = "$directory/config.ini"
+test "$2" = "$directory/SYSTEM_PROMPT.md"
+test "$3" = "$directory/AGENTS.md"
+printf 'VISITED ALL EDITOR TABS\n' >"$2"
+EDITOR
+chmod +x "$root/editors/vim"
+ln -s vim "$root/editors/vi"
+ln -s vim "$root/editors/nvim"
+export PATH="$root/editors:$PATH"
+unset EDITOR
+run --edit-agent default; ok
+VISUAL='nvim -u NONE' run --edit-agent default; ok
+run --dump-agent default; ok
+contains "$work/default/SYSTEM_PROMPT.md" 'VISITED ALL EDITOR TABS'
+[[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
+
+# A plain vi can be installed independently of Vim and has no tab option.
+rm "$root/editors/vi"
+printf '#!/bin/sh\ntest "$#" = 3 && test -f "$1"\n' >"$root/editors/vi"
+chmod +x "$root/editors/vi"
+run --edit-agent default; ok

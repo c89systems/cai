@@ -77,6 +77,9 @@ Resources under `tools/`, `skills/` and `files/` use bounded streaming transfer.
 
 `--edit-agent` is a local utility, never an editor launched by a persistent headless owner. It selects `VISUAL`, then `EDITOR`, then `vi`. Only the three editable text files are exported into a private temporary directory; bundled tools and native authentication are not exported for editing. Configuration may contain keys, so the directory is mode 0700 and files are mode 0600.
 
+Vim and Neovim open the three files in tabs. Use `:wqa` to save and close
+them together.
+
 After the editor exits, CAI validates the whole edit and publishes only if the stored definition revision is unchanged. Rename the agent through the source workflow; editing keeps the canonical name fixed. Editor cancellation, signal failure, validation failure and revision conflicts preserve the stored definition. Host STOP cancels and reaps the editor. The temporary tree, including editor backups, is removed on save, cancel and ordinary failure. An uncatchable process/host crash cannot run cleanup.
 
 ## Instructions and historical export
