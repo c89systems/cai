@@ -267,6 +267,7 @@ static int cli_reopen_agent_session(cli_state *state, const char *id,
       rc = cli_close_runtime(state, error);
     if (rc != CAI_OK)
       goto done;
+    state->options.developer_instructions_override_file = NULL;
     if (!new_session) {
       state->options.model_explicit = 0;
       state->options.reasoning_effort_explicit = 0;
