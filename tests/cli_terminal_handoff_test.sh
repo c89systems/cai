@@ -74,10 +74,11 @@ export SHELL="$root/missing; touch injected"
 terminal_start -N
 send '/shell\r'; expect 'Workspace shell launch or I/O failed'; [[ ! -e "$work/injected" ]]
 terminal_close
+export PS1='FALLBACK_SHELL_READY> '
 for fallback in unset empty; do
   if [[ "$fallback" == unset ]]; then unset SHELL; else export SHELL=; fi
   terminal_start -N
-  send '!sh\r'; wait_for shell_ready
+  send '!sh\r'; expect 'FALLBACK_SHELL_READY>'; wait_for shell_ready
   send 'touch fallback-shell; exit\r'; expect 'Shell exited 0.'; wait_for canonical 0; [[ -f "$work/fallback-shell" ]]
   rm "$work/fallback-shell"; terminal_close
 done
