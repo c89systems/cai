@@ -13,6 +13,7 @@ contains "$source_dir/config.ini" '# [mcp.example]'
 contains "$source_dir/SYSTEM_PROMPT.md" '{{runtime_default}}'
 [[ -f "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" && ! -e "$source_dir/agent.json" ]]
 contains "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" 'When to ask the user for permission'
+contains "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" 'Frontend Design Guidance'
 absent "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" 'an agent based on GPT'
 absent "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" '{{agent_identity}}'
 [[ $(requests) == 0 ]]
@@ -99,6 +100,10 @@ json "$root/peer/mcp_requests.jsonl" 'select(.authorization == "Bearer e30.eyJle
 # A template can be renamed in its generated config and published independently.
 run --build "$root/other" --use engineer_name; ok
 contains "$root/other/config.ini" 'name = "other"'
+contains "$root/other/config.ini" 'provider = "custom"'
+contains "$root/other/config.ini" '# prompt_history_limit = 200'
+contains "$root/other/config.ini" '# api_key = ""'
+absent "$root/other/config.ini" agent-package-private-key
 printf 'OTHER_PACKAGE_INSTRUCTIONS\n' >"$root/other/SYSTEM_PROMPT.md"
 run --make "$root/other"; ok
 plan '{"plan":["OTHER_REPLY"]}'

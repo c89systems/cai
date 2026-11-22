@@ -42,13 +42,18 @@ fi
 grep -Fq 'committed Codex model catalog' "$scratch/stderr"
 [[ $(sha256sum "$scratch/output/prompts/smith/manifest.json") == "$hash" ]]
 git -C "$scratch/codex" restore "$catalog"
-jq '.models |= map(if .slug == "gpt-5.6-luna" then
-  .model_messages.instructions_template += "\nDifferent Luna contract" else . end)' \
+# A late split must be rejected before refreshing any earlier profile's assets.
+jq '.models |= map(if .slug == "gpt-6.2-astra" or .slug == "gpt-6-luna" then
+  .model_messages.instructions_template += "\nDifferent contract" else . end)' \
   "$catalog" >"$catalog.tmp"
 mv "$catalog.tmp" "$catalog"
 commit_catalog
 if bash "$importer" "$scratch/codex" >"$scratch/stdout" 2>"$scratch/stderr"; then
   printf 'Importer collapsed distinct model instructions\n' >&2; exit 1
 fi
-grep -Fq 'split the profiles' "$scratch/stderr"
+grep -Fq 'Prompt group gpt-6.2 contains missing or distinct templates' "$scratch/stderr"
 [[ $(sha256sum "$scratch/output/prompts/smith/manifest.json") == "$hash" ]]
+cmp "$source_root/prompts/smith/gpt-6-luna-codex.md" \
+  "$scratch/output/prompts/smith/gpt-6-luna-codex.md"
+cmp "$source_root/prompts/smith/gpt-6-luna-codex-smith-template.md" \
+  "$scratch/output/prompts/smith/gpt-6-luna-codex-smith-template.md"

@@ -25615,11 +25615,26 @@ static void expect_instruction_projection(test_state *state,
 }
 
 static void test_smith_model_prompts(test_state *state) {
-  static const char *const models[] = {
-      "gpt-5.6-sol",       "gpt-5.6-terra",     "gpt-5.6-luna",
-      "gpt-6-luna",        "gpt-6-sol",         "gpt-6.1-sol",
-      "gpt-6-astra",       "openai/gpt-6-luna", "zai-org/GLM-5.3-Flash",
-      "gpt-6-unrecognized"};
+  enum {
+    GPT_5_6,
+    GPT_6_LUNA,
+    GPT_6_SOL,
+    GPT_6_1_SOL,
+    GPT_6_ASTRA,
+    GPT_6_2,
+    PROFILE_COUNT
+  };
+  static const struct {
+    const char *model;
+    size_t profile;
+  } models[] = {
+      {"gpt-5.6-sol", GPT_5_6},           {"gpt-5.6-terra", GPT_5_6},
+      {"gpt-5.6-luna", GPT_5_6},          {"gpt-6-luna", GPT_6_LUNA},
+      {"gpt-6-sol", GPT_6_SOL},           {"gpt-6.1-sol", GPT_6_1_SOL},
+      {"gpt-6-astra", GPT_6_ASTRA},       {"gpt-6.1-terra", GPT_6_ASTRA},
+      {"gpt-6.2-sol", GPT_6_2},           {"gpt-6.2-astra", GPT_6_2},
+      {"openai/gpt-6.2-astra", GPT_6_2},  {"openai/gpt-6-luna", GPT_6_LUNA},
+      {"zai-org/GLM-5.3-Flash", GPT_5_6}, {"gpt-6-unrecognized", GPT_5_6}};
   cai_client_config client_config;
   cai_smith_config config;
   cai_agent_preset preset;
@@ -25631,8 +25646,8 @@ static void test_smith_model_prompts(test_state *state) {
   cai_error error;
   char directory[] = CAI_TEST_BINARY_DIR "/test-tmp/cai-model-prompts-XXXXXX";
   char path[PATH_MAX];
-  char *baseline[7];
-  size_t baseline_length[7];
+  char *baseline[PROFILE_COUNT];
+  size_t baseline_length[PROFILE_COUNT];
   char *next;
   size_t i, j, prefix_length;
   cai_agent_impl *impl;
@@ -25658,9 +25673,12 @@ static void test_smith_model_prompts(test_state *state) {
   config.developer_instructions_extension = "Host prompt sentinel.";
   config.disable_terminal = 1;
   for (i = 0U; client != NULL && i < sizeof(models) / sizeof(models[0]); i++) {
+    size_t profile = models[i].profile;
+    const char *next_model =
+        profile == GPT_5_6 ? "gpt-6.2-sol" : "gpt-5.6-luna";
     cai_agent_preset_from_smith(&preset);
-    config.model = models[i];
-    expect_int(state, models[i],
+    config.model = models[i].model;
+    expect_int(state, config.model,
                cai_client_new_smith_agent(client, &config, &agent, &error),
                CAI_OK);
     if (agent == NULL)
@@ -25668,8 +25686,8 @@ static void test_smith_model_prompts(test_state *state) {
     impl = CAI_AGENT_IMPL(agent);
     expect_instruction_projection(state, &preset, &config, agent);
     expect_substr(state, "smith_model_identity", impl->developer_instructions,
-                  i >= 3U && i <= 7U ? "Model Agent, an agent based on GPT-6."
-                                     : "Model Agent, an agent based on GPT-5.");
+                  profile == GPT_5_6 ? "Model Agent, an agent based on GPT-5."
+                                     : "Model Agent, an agent based on GPT-6.");
     expect_substr(state, "smith_model_policy", impl->developer_instructions,
                   "Repository prompt sentinel.");
     expect_substr(state, "smith_model_extension", impl->developer_instructions,
@@ -25680,19 +25698,15 @@ static void test_smith_model_prompts(test_state *state) {
     if (strstr(impl->developer_instructions, "{{agent_identity}}") != NULL ||
         strstr(impl->developer_instructions, "{{agent_tools}}") != NULL)
       test_fail(state, "smith_model_tokens", "unexpanded renderer token");
-    if (i < 7U) {
-      baseline[i] = strdup(impl->developer_instructions);
-      baseline_length[i] = impl->smith_prompt_prefix_length;
-      if (baseline[i] == NULL)
+    if (baseline[profile] == NULL) {
+      baseline[profile] = strdup(impl->developer_instructions);
+      baseline_length[profile] = impl->smith_prompt_prefix_length;
+      if (baseline[profile] == NULL)
         test_fail(state, "smith_model_copy", "strdup failed");
-    } else if (baseline[i == 7U ? 3U : 0U] != NULL) {
-      j = i == 7U ? 3U : 0U;
-      if (impl->smith_prompt_prefix_length != baseline_length[j] ||
-          memcmp(impl->developer_instructions, baseline[j],
-                 baseline_length[j]) != 0)
-        test_fail(state, "smith_model_alias_or_fallback",
-                  "wrong model prompt prefix");
-    }
+    } else if (impl->smith_prompt_prefix_length != baseline_length[profile] ||
+               memcmp(impl->developer_instructions, baseline[profile],
+                      baseline_length[profile]) != 0)
+      test_fail(state, "smith_model_alias_or_fallback", config.model);
     /* Disabled tools must not be advertised; model templates which do not
      * contain the old patch/terminal sentences must still construct. */
     if (strstr(impl->developer_instructions,
@@ -25709,20 +25723,18 @@ static void test_smith_model_prompts(test_state *state) {
     next = NULL;
     expect_int(state, "smith_model_prepare",
                cai_smith_prepare_model_instructions(
-                   agent, i >= 3U && i <= 7U ? "gpt-5.6-luna" : "gpt-6-luna",
-                   config.agent_identity, &next, &prefix_length, &error),
+                   agent, next_model, config.agent_identity, &next,
+                   &prefix_length, &error),
                CAI_OK);
     if (next != NULL) {
       memset(&rendered, 0, sizeof(rendered));
       memset(&sink, 0, sizeof(sink));
       sink.callbacks.write = instruction_projection_capture;
       sink.callbacks.context = &rendered;
-      expect_int(state, "smith_model_retarget_projection",
-                 cai_agent_instructions_write(
-                     prepared,
-                     i >= 3U && i <= 7U ? "gpt-5.6-luna" : "gpt-6-luna", &sink,
-                     &error),
-                 CAI_OK);
+      expect_int(
+          state, "smith_model_retarget_projection",
+          cai_agent_instructions_write(prepared, next_model, &sink, &error),
+          CAI_OK);
       expect_str(state, "smith_model_retarget_projection_content",
                  rendered.data, next);
       cai_free_mem(NULL, rendered.data);
@@ -25760,16 +25772,13 @@ static void test_smith_model_prompts(test_state *state) {
       agent = NULL;
     }
   }
-  for (i = 1U; i < 3U; i++)
-    if (baseline[0] != NULL && baseline[i] != NULL)
-      expect_str(state, "smith_model_5_6_shared", baseline[i], baseline[0]);
-  for (i = 3U; i < 7U; i++)
+  for (i = 1U; i < PROFILE_COUNT; i++)
     for (j = 0U; j < i; j++)
       if (baseline[i] != NULL && baseline[j] != NULL &&
           strcmp(baseline[i], baseline[j]) == 0)
         test_fail(state, "smith_model_distinct_profiles",
                   "distinct upstream prompts collapsed");
-  for (i = 0U; i < 7U; i++)
+  for (i = 0U; i < PROFILE_COUNT; i++)
     free(baseline[i]);
   if (client != NULL) {
     cai_agent_preset_from_smith(&preset);

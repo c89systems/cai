@@ -11,24 +11,37 @@ git -C "$codex_checkout" diff --quiet HEAD -- "$catalog" || {
 }
 assets="$root/prompts/smith"
 profiles='[]'
-for model in gpt-5.6-terra gpt-6-luna gpt-6-sol gpt-6.1-sol gpt-6-astra; do
-  name=$model
-  models=$(jq -cn --arg model "$model" '[$model]')
-  if [[ "$model" == gpt-5.6-terra ]]; then
-    name=gpt-5.6
-    models='["gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","codex-auto-review"]'
-  fi
-  source="$assets/$name-codex.md"
-  template="$assets/$name-codex-smith-template.md"
+groups=(
+  'gpt-5.6 gpt-5.6-terra gpt-5.6-sol gpt-5.6-luna codex-auto-review'
+  'gpt-6-luna gpt-6-luna'
+  'gpt-6-sol gpt-6-sol'
+  'gpt-6.1-sol gpt-6.1-sol'
+  'gpt-6-astra gpt-6-astra gpt-6.1-terra'
+  'gpt-6.2 gpt-6.2-sol gpt-6.2-astra'
+)
+for group in "${groups[@]}"; do
+  read -r -a members <<<"$group"
+  name=${members[0]}
+  model=${members[1]}
+  models=$(jq -cn '$ARGS.positional' --args "${members[@]:1}")
   jq -e --arg model "$model" --argjson models "$models" '
     .models as $catalog |
     ($catalog | map(select(.slug == $model)) | .[0].model_messages.instructions_template) as $base |
+    ($base | type == "string" and length > 0) and
     all($models[]; . as $id | any($catalog[];
       .slug == $id and .model_messages.instructions_template == $base))' \
     "$codex_checkout/$catalog" >/dev/null || {
       printf 'Prompt group %s contains missing or distinct templates; split the profiles.\n' "$name" >&2
       exit 1
     }
+done
+for group in "${groups[@]}"; do
+  read -r -a members <<<"$group"
+  name=${members[0]}
+  model=${members[1]}
+  models=$(jq -cn '$ARGS.positional' --args "${members[@]:1}")
+  source="$assets/$name-codex.md"
+  template="$assets/$name-codex-smith-template.md"
   jq -ejr --arg model "$model" '.models[] | select(.slug == $model) |
     .model_messages.instructions_template | select(type == "string" and length > 0)' \
     "$codex_checkout/$catalog" >"$source"

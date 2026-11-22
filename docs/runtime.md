@@ -41,7 +41,7 @@ Lua clients select `api_protocol = "responses"` or `"chat_completions"` explicit
 ## Model-owned instructions
 
 Smith bundles pinned model-specific Codex developer instructions.
-GPT-5.6 Sol/Terra/Luna share a template; GPT-6 Luna, GPT-6 Sol, GPT-6.1 Sol and GPT-6 Astra each select their own.
+GPT-5.6 Sol, Terra, and Luna share a template. GPT-6 Luna, GPT-6 Sol, and GPT-6.1 Sol each use their own template. GPT-6 Astra shares its template with GPT-6.1 Terra, and GPT-6.2 Sol and Astra share the GPT-6.2 template.
 The `openai/` provider prefix is accepted for these identifiers; other model identifiers use the GPT-5.6 fallback.
 Custom preset instructions and the isolated review rubric remain authoritative.
 

@@ -28,7 +28,7 @@
 /* Reuse the pinned coding template; the example replaces its model-specific
  * opening and resolves the identity with the ordinary instruction compiler. */
 static const unsigned char example_template[] = {
-#include "cai_smith_gpt_6_1_sol_prompt.inc"
+#include "cai_smith_gpt_6_2_prompt.inc"
 };
 
 typedef struct agent_file {
