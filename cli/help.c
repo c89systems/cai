@@ -157,7 +157,7 @@ static const cai_app_option options[] = {
     {"--use", 'u', CAI_APP_STRING, "NAME",
      "Select a stored agent independently of session history", 0, 0},
     {"--build", '\0', CAI_APP_OPTIONAL_STRING, "DIR",
-     "Build an editable agent source directory (default cwd)", 0, 0},
+     "Create fresh agent source (default cwd) or copy with --use NAME", 0, 0},
     {"--make", '\0', CAI_APP_OPTIONAL_STRING, "DIR",
      "Publish an agent source directory (default cwd)", 0, 0},
     {"--dump-agent", '\0', CAI_APP_STRING, "NAME",

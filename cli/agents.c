@@ -228,29 +228,28 @@ typedef struct configuration_writer {
   cai_sink *sink;
   int globals;
   int secrets, package;
+  const char *section;
 } configuration_writer;
 
 static int write_text(cai_sink *sink, const char *text, cai_error *error) {
   return cai_sink_write(sink, text, strlen(text), error);
 }
 
-/** Emit each owned setting directly; the transport bridge bounds output
- * backpressure, and no whole INI/document staging is introduced. */
-static int write_entry(void *context, const char *section, const char *key,
-                       const cai_config_field *field, const char *const *values,
-                       size_t count, cai_error *error) {
-  configuration_writer *writer = context;
+static int write_section(cai_sink *sink, const char *section,
+                         cai_error *error) {
+  int rc = write_text(sink, "[", error);
+  if (rc == CAI_OK)
+    rc = write_text(sink, section, error);
+  if (rc == CAI_OK)
+    rc = write_text(sink, "]\n", error);
+  return rc;
+}
+
+static int write_values(cai_sink *sink, const char *key,
+                        const char *const *values, size_t count, int commented,
+                        cai_error *error) {
   size_t i;
   int rc = CAI_OK;
-  if ((!writer->secrets && field != NULL &&
-       (field->flags & CAI_CONFIG_SECRET) != 0U) ||
-      (writer->package && strcmp(section, "agent") == 0 &&
-       strcmp(key, "name") == 0))
-    return CAI_OK;
-  if (cai_cli_agent_bootstrap_field(section, key))
-    return CAI_OK;
-  if ((section[0] == '\0') != writer->globals)
-    return CAI_OK;
   /* Escaping can expand a valid decoded value beyond the decoder's 1 MiB
    * line contract. Reject before publishing an attachment we cannot reload. */
   for (i = 0U; i < count; ++i) {
@@ -267,18 +266,14 @@ static int write_entry(void *context, const char *section, const char *key,
                              "limit");
     }
   }
-  if (section[0] != '\0') {
-    rc = write_text(writer->sink, "[", error);
-    if (rc == CAI_OK)
-      rc = write_text(writer->sink, section, error);
-    if (rc == CAI_OK)
-      rc = write_text(writer->sink, "]\n", error);
-  }
   for (i = 0U; i < count && rc == CAI_OK; ++i) {
     const char *p = values[i];
-    rc = write_text(writer->sink, key, error);
+    if (commented)
+      rc = write_text(sink, "# ", error);
     if (rc == CAI_OK)
-      rc = write_text(writer->sink, " = \"", error);
+      rc = write_text(sink, key, error);
+    if (rc == CAI_OK)
+      rc = write_text(sink, " = \"", error);
     while (*p != '\0' && rc == CAI_OK) {
       const char *begin = p;
       const char *escape;
@@ -286,7 +281,7 @@ static int write_entry(void *context, const char *section, const char *key,
              *p != '\\' && *p != '"')
         ++p;
       if (p != begin)
-        rc = cai_sink_write(writer->sink, begin, (size_t)(p - begin), error);
+        rc = cai_sink_write(sink, begin, (size_t)(p - begin), error);
       if (*p == '\0' || rc != CAI_OK)
         break;
       escape = *p == '\n'   ? "\\n"
@@ -295,11 +290,154 @@ static int write_entry(void *context, const char *section, const char *key,
                : *p == '\\' ? "\\\\"
                : *p == '"'  ? "\\\""
                             : NULL;
-      rc = write_text(writer->sink, escape, error);
+      rc = write_text(sink, escape, error);
       ++p;
     }
     if (rc == CAI_OK)
-      rc = write_text(writer->sink, "\"\n", error);
+      rc = write_text(sink, "\"\n", error);
+  }
+  return rc;
+}
+
+/** Explicit settings stream directly into the attachment or source file. */
+static int write_entry(void *context, const char *section, const char *key,
+                       const cai_config_field *field, const char *const *values,
+                       size_t count, cai_error *error) {
+  configuration_writer *writer = context;
+  int rc = CAI_OK;
+  if ((!writer->secrets && field != NULL &&
+       (field->flags & CAI_CONFIG_SECRET) != 0U) ||
+      (writer->package && strcmp(section, "agent") == 0 &&
+       strcmp(key, "name") == 0) ||
+      cai_cli_agent_bootstrap_field(section, key))
+    return CAI_OK;
+  if (writer->section != NULL) {
+    if (strcmp(section, writer->section) != 0)
+      return CAI_OK;
+  } else {
+    if ((section[0] == '\0') != writer->globals)
+      return CAI_OK;
+    if (section[0] != '\0')
+      rc = write_section(writer->sink, section, error);
+  }
+  return rc == CAI_OK ? write_values(writer->sink, key, values, count, 0, error)
+                      : rc;
+}
+
+static int write_documented_section(cai_config *config, size_t first,
+                                    const char *name, int editing,
+                                    configuration_writer *writer,
+                                    cai_error *error) {
+  const char *section = cai_config_field_at(config, first)->section;
+  size_t length = strlen(section), i;
+  int named = length > 2U && strcmp(section + length - 2U, ".*") == 0;
+  int heading = 0, rc = CAI_OK;
+  for (i = first; rc == CAI_OK && i < cai_config_field_count(config); ++i) {
+    const cai_config_field *field = cai_config_field_at(config, i);
+    const char *const *values = NULL;
+    const char *value, *description = field->description;
+    size_t count = 0U;
+    if (strcmp(field->section, section) != 0 ||
+        cai_cli_agent_bootstrap_field(section, field->key))
+      continue;
+    if (!heading && section[0] != '\0') {
+      if (named) {
+        rc = write_text(writer->sink, "\n## Name each server section.\n# [",
+                        error);
+        if (rc == CAI_OK)
+          rc = cai_sink_write(writer->sink, section, length - 1U, error);
+        if (rc == CAI_OK)
+          rc = write_text(writer->sink, "example]\n", error);
+      } else {
+        rc = write_text(writer->sink, "\n", error);
+        if (rc == CAI_OK)
+          rc = write_section(writer->sink, section, error);
+      }
+      heading = 1;
+    }
+    if (strcmp(section, "agent") == 0 && strcmp(field->key, "name") == 0) {
+      description = editing ? "Stored agent name. Keep this name when editing."
+                            : "Agent name for --make. Empty uses the source "
+                              "directory basename.";
+      value = name;
+      values = &value;
+      count = 1U;
+    } else if (writer->secrets || (field->flags & CAI_CONFIG_SECRET) == 0U) {
+      values = cai_config_get_list(config, section, field->key, &count);
+    }
+    if (rc == CAI_OK && description != NULL) {
+      rc = write_text(writer->sink, "## ", error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, description, error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, "\n", error);
+    }
+    if (rc != CAI_OK)
+      break;
+    if (count != 0U) {
+      rc = write_values(writer->sink, field->key, values, count, 0, error);
+    } else if (field->default_value != NULL &&
+               (field->flags & CAI_CONFIG_SECRET) == 0U &&
+               field->type != CAI_CONFIG_STRING &&
+               field->type != CAI_CONFIG_STRINGS) {
+      rc = write_text(writer->sink, "# ", error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, field->key, error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, " = ", error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, field->default_value, error);
+      if (rc == CAI_OK)
+        rc = write_text(writer->sink, "\n", error);
+    } else {
+      value = field->default_value;
+      if (value == NULL || (field->flags & CAI_CONFIG_SECRET) != 0U)
+        value = "";
+      rc = write_values(writer->sink, field->key, &value, 1U, 1, error);
+    }
+  }
+  return rc;
+}
+
+static int write_documented_configuration(cai_config *config, const char *name,
+                                          int editing,
+                                          configuration_writer *writer,
+                                          cai_error *error) {
+  size_t i, j, pass;
+  size_t section_count = cai_config_section_count(config);
+  size_t field_count = cai_config_field_count(config);
+  int rc = write_text(writer->sink,
+                      "## Agent configuration. Uncomment a default to set "
+                      "it explicitly.\n",
+                      error);
+  /* Global settings must precede every section. */
+  for (pass = 0U; rc == CAI_OK && pass < 2U; ++pass) {
+    for (i = 0U; rc == CAI_OK && i < field_count; ++i) {
+      const char *section = cai_config_field_at(config, i)->section;
+      if ((section[0] == '\0') != (pass == 0U))
+        continue;
+      for (j = 0U; j < i; ++j)
+        if (strcmp(section, cai_config_field_at(config, j)->section) == 0)
+          break;
+      if (j == i)
+        rc = write_documented_section(config, i, name, editing, writer, error);
+    }
+  }
+  /* The schema lists wildcard sections once. Preserve the actual named
+   * instances and the literal environment assignments separately. */
+  for (i = 0U; rc == CAI_OK && i < section_count; ++i) {
+    const char *section = cai_config_section_at(config, i);
+    for (j = 0U; j < field_count; ++j)
+      if (strcmp(section, cai_config_field_at(config, j)->section) == 0)
+        break;
+    if (j != field_count || strncmp(section, "store.", 6U) == 0)
+      continue;
+    writer->section = section;
+    rc = write_text(writer->sink, "\n", error);
+    if (rc == CAI_OK)
+      rc = write_section(writer->sink, section, error);
+    if (rc == CAI_OK)
+      rc = cai_config_visit(config, write_entry, writer, error);
   }
   return rc;
 }
@@ -311,6 +449,7 @@ int cai_cli_agent_configuration_write(void *context, cai_sink *sink,
   writer.sink = sink;
   writer.secrets = 1;
   writer.package = 0;
+  writer.section = NULL;
   writer.globals = 1;
   rc = cai_config_visit(context, write_entry, &writer, error);
   writer.globals = 0;
@@ -319,13 +458,18 @@ int cai_cli_agent_configuration_write(void *context, cai_sink *sink,
 }
 
 int cai_cli_agent_configuration_export(cai_config *config, const char *name,
-                                       int include_credentials, cai_sink *sink,
+                                       int include_credentials, int defaults,
+                                       int editing, cai_sink *sink,
                                        cai_error *error) {
   configuration_writer writer;
   int rc;
   writer.sink = sink;
   writer.secrets = include_credentials;
   writer.package = 1;
+  writer.section = NULL;
+  if (defaults)
+    return write_documented_configuration(config, name, editing, &writer,
+                                          error);
   writer.globals = 1;
   rc = cai_config_visit(config, write_entry, &writer, error);
   if (rc == CAI_OK)

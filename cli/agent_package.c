@@ -630,11 +630,13 @@ static int seed_visit(void *context, const char *path, cai_error *error) {
   return rc;
 }
 
+static const char default_prompt[] = "{{runtime_default}}\n";
+
 static int default_instructions(void *context, cai_sink *sink,
                                 cai_error *error) {
-  static const char text[] = "{{runtime_default}}\n";
   (void)context;
-  return cai_sink_write(sink, text, sizeof(text) - 1U, error);
+  return cai_sink_write(sink, default_prompt, sizeof(default_prompt) - 1U,
+                        error);
 }
 
 /** Capture selected global resources through the normal inventory/uploader.
@@ -1180,7 +1182,8 @@ static int write_literal_file(int root, const char *path, const char *text,
 }
 
 static int write_configuration(int root, cai_config *config, const char *name,
-                               int credentials, cai_error *error) {
+                               int credentials, int defaults, int editing,
+                               cai_error *error) {
   cai_sink *sink = NULL;
   FILE *file = NULL;
   int fd = open_path(root, "config.ini", O_WRONLY | O_CREAT | O_EXCL, 0600, 0,
@@ -1194,8 +1197,8 @@ static int write_configuration(int root, cai_config *config, const char *name,
   if (rc == CAI_OK)
     rc = cai_sink_file(file, 0, &sink, error);
   if (rc == CAI_OK)
-    rc = cai_cli_agent_configuration_export(config, name, credentials, sink,
-                                            error);
+    rc = cai_cli_agent_configuration_export(config, name, credentials, defaults,
+                                            editing, sink, error);
   cai_sink_close(sink);
   if (file != NULL && fclose(file) != 0 && rc == CAI_OK)
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
@@ -1269,10 +1272,14 @@ static int export_package(agent_package *package, const char *selected,
   cai_config *parsed = NULL;
   char *origin = NULL;
   int root = -1, rc;
-  rc = read_record(&package->repository, selected, &package->record, error);
+  rc = selected != NULL ? read_record(&package->repository, selected,
+                                      &package->record, error)
+                        : CAI_OK;
   if (rc == CAI_OK)
     rc = create_empty_directory(target, &root, error);
-  if (rc == CAI_OK) {
+  if (rc == CAI_OK && selected == NULL)
+    rc = write_literal_file(root, "SYSTEM_PROMPT.md", default_prompt, error);
+  if (rc == CAI_OK && selected != NULL) {
     rc = package->editing
              ? materialize_editor(&package->repository, &package->record, root,
                                   error)
@@ -1281,18 +1288,21 @@ static int export_package(agent_package *package, const char *selected,
       rc =
           config_source(&package->repository, &package->record, &config, error);
   }
-  if (rc == CAI_OK && asprintf(&origin, "%s/config.ini", target) < 0)
+  if (rc == CAI_OK && config != NULL &&
+      asprintf(&origin, "%s/config.ini", target) < 0)
     rc = CAI_ERR_NOMEM;
   if (rc == CAI_OK)
     rc = cai_cli_agent_source_configuration(
         NULL, target, package->options->environment, &parsed, error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && config != NULL)
     rc = cai_config_load(parsed, config, origin, error);
   if (rc == CAI_OK)
     rc = write_configuration(
         root, parsed, output_name,
-        package->editing || package->options->include_credentials, error);
-  if (rc == CAI_OK && !package->editing &&
+        package->editing || package->options->include_credentials,
+        package->editing || package->options->agent_build != NULL,
+        package->editing, error);
+  if (rc == CAI_OK && selected != NULL && !package->editing &&
       package->options->include_credentials &&
       package->record.authentication.kind != LONEJSON_JSON_VALUE_NULL) {
     cai_sink *sink = NULL;
@@ -1625,6 +1635,7 @@ int cai_cli_agent_package_run(const cai_cli_options *options,
   char selected[65], inferred[65];
   char *path = NULL, *source_config = NULL, *auth_path = NULL;
   const char *name;
+  int fresh = options->agent_build != NULL && options->agent_use == NULL;
   int has_text = 0, rc;
   (void)application;
   if (package == NULL)
@@ -1633,13 +1644,13 @@ int cai_cli_agent_package_run(const cai_cli_options *options,
   package->root = -1;
   package->options = options;
   rc = record_open(&package->record, error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && !fresh)
     rc = cai_cli_store_options(config, options, options->agents_store,
                                &package->store, error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && !fresh)
     rc = cai_cli_pouch_open_options(&package->repository, &package->store, NULL,
                                     error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && !fresh)
     rc = cai_cli_agent_name(options->agent_use != NULL ? options->agent_use
                                                        : "default",
                             selected, error);
@@ -1737,14 +1748,16 @@ int cai_cli_agent_package_run(const cai_cli_options *options,
         }
       }
     }
-    base = strrchr(path, '/');
-    if (rc == CAI_OK)
+    if (rc == CAI_OK) {
+      base = strrchr(path, '/');
       rc = cai_cli_agent_name(options->agent_build != NULL
                                   ? (base != NULL ? base + 1U : path)
                                   : selected,
                               inferred, error);
+    }
     if (rc == CAI_OK)
-      rc = export_package(package, selected, path, inferred, error);
+      rc = export_package(package, fresh ? NULL : selected, path, inferred,
+                          error);
     if (rc == CAI_OK && printf("Agent source written to %s.\n", path) < 0)
       rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write agent export result");
   }

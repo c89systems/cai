@@ -24,7 +24,7 @@ finish() {
 }
 trap finish EXIT
 for name in first second; do
-  run --build "$root/$name"; ok
+  run --build "$root/$name" --use default; ok
   printf '%s_AGENT_ORIGINAL\n' "$name" >"$root/$name/SYSTEM_PROMPT.md"
   sed -i "s/model = \"default-model\"/model = \"$name-model\"/" "$root/$name/config.ini"
   cat >>"$root/$name/config.ini" <<INI

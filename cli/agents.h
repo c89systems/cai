@@ -56,6 +56,6 @@ int cai_cli_agent_configuration_write(void *, cai_sink *, cai_error *);
  * Runtime serialization above always retains secret values in encrypted
  * storage. */
 int cai_cli_agent_configuration_export(cai_config *, const char *name,
-                                       int include_credentials, cai_sink *,
-                                       cai_error *);
+                                       int include_credentials, int defaults,
+                                       int editing, cai_sink *, cai_error *);
 #endif

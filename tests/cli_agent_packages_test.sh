@@ -4,6 +4,12 @@ peer_start
 source_dir="$root/New Agent!"
 run --build "$source_dir"; ok
 contains "$source_dir/config.ini" 'name = "new_agent"'
+contains "$source_dir/config.ini" '# provider = "chatgpt"'
+contains "$source_dir/config.ini" '# prompt_history_limit = 200'
+contains "$source_dir/config.ini" '# auth_json = ""'
+contains "$source_dir/config.ini" '# [mcp.example]'
+[[ $(sed -n '/^[a-zA-Z_].*=/p' "$source_dir/config.ini") == 'name = "new_agent"' ]]
+[[ ! -e "$root/state/cai/pouch" ]]
 contains "$source_dir/SYSTEM_PROMPT.md" '{{runtime_default}}'
 [[ -f "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" && ! -e "$source_dir/agent.json" ]]
 contains "$source_dir/EXAMPLE_SYSTEM_PROMPT.md" 'When to ask the user for permission'
@@ -206,14 +212,17 @@ INI
 # Failed initialization publishes neither a partial definition nor resources.
 cp "$root/seed-tools/echo/tool.json" "$root/seed-tool-valid.json"
 printf '{invalid json\n' >"$root/seed-tools/echo/tool.json"
-run -c "$root/seed.ini" --agents-store seed --build "$root/invalid-seed"; bad
+run -c "$root/seed.ini" --agents-store seed --build "$root/fresh"; ok
+contains "$root/fresh/SYSTEM_PROMPT.md" '{{runtime_default}}'
+[[ ! -e "$root/fresh/AGENTS.md" && ! -e "$root/fresh/tools" && ! -e "$root/seed-pouch" ]]
+run -c "$root/seed.ini" --agents-store seed --build "$root/invalid-seed" --use default; bad
 [[ ! -e "$root/invalid-seed" ]]
 cp "$root/seed-tool-valid.json" "$root/seed-tools/echo/tool.json"
 printf '\0' >>"$root/seed-prompt.md"
-run -c "$root/seed.ini" --agents-store seed --build "$root/invalid-seed"; bad
+run -c "$root/seed.ini" --agents-store seed --build "$root/invalid-seed" --use default; bad
 contains "$root/stderr" NUL-free
 printf 'SEEDED_LITERAL_INSTRUCTIONS\n' >"$root/seed-prompt.md"
-run -c "$root/seed.ini" --agents-store seed --build "$root/portable"; ok
+run -c "$root/seed.ini" --agents-store seed --build "$root/portable" --use default; ok
 contains "$root/portable/SYSTEM_PROMPT.md" SEEDED_LITERAL_INSTRUCTIONS
 contains "$root/portable/AGENTS.md" SEEDED_GLOBAL_INSTRUCTIONS
 contains "$root/portable/tools/echo/tool.json" seed_echo
@@ -233,10 +242,10 @@ fi
 
 # The initialized default captures its resources once as well. Source edits
 # and removal cannot change a later export or runtime behind its revision.
-run -c "$root/seed.ini" --agents-store seed --build "$root/default-copy"; ok
+run -c "$root/seed.ini" --agents-store seed --build "$root/default-copy" --use default; ok
 contains "$root/default-copy/SYSTEM_PROMPT.md" SEEDED_LITERAL_INSTRUCTIONS
 contains "$root/default-copy/AGENTS.md" SEEDED_GLOBAL_INSTRUCTIONS
 contains "$root/default-copy/tools/echo/tool.json" seed_echo
 printf 'USER_OWNED_FILE\n' >"$root/default-copy/keep.txt"
-run -c "$root/seed.ini" --agents-store seed --build "$root/default-copy"; bad
+run -c "$root/seed.ini" --agents-store seed --build "$root/default-copy" --use default; bad
 contains "$root/default-copy/keep.txt" USER_OWNED_FILE

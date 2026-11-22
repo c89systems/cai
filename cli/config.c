@@ -1617,9 +1617,11 @@ int cai_cli_configure_agent_at(int argc, char *const *argv,
   rc = cai_cli_configure_at_with_scratch(argc, argv, options, &bootstrap,
                                          application, startup, error, scratch,
                                          NULL, 1, &seed);
-  if (rc <= 0 || (cai_cli_options_utility(options) &&
-                  options->dump_developer_instructions == NULL &&
-                  options->agent_build == NULL && !options->login)) {
+  if (rc <= 0 ||
+      (cai_cli_options_utility(options) &&
+       options->dump_developer_instructions == NULL &&
+       (options->agent_build == NULL || options->agent_use == NULL) &&
+       !options->login)) {
     *configuration = bootstrap;
     cai_config_close(seed);
     free(scratch);

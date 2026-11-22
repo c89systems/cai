@@ -18,7 +18,7 @@ cat > "$fixture/home/.codex/auth.json" <<'JSON'
 {"auth_mode":"chatgpt","tokens":{"id_token":"eyJhbGciOiAibm9uZSJ9.eyJleHAiOiA0MTAyNDQ0ODAwfQ.sig","access_token":"eyJhbGciOiAibm9uZSJ9.eyJleHAiOiA0MTAyNDQ0ODAwfQ.sig","refresh_token":"fixture","account_id":"fixture"},"last_refresh":"2026-09-25T00:00:00Z"}
 JSON
 export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY=
-"$cli" -C "$fixture/work" --build "$fixture/default"
+"$cli" -C "$fixture/work" --build "$fixture/default" --use default
 "$cli" -C "$fixture/work" --yes --make "$fixture/default" --from-auth-json "$fixture/home/.codex/auth.json"
 status=$(printf '/status\n/quit\n' | "$cli" -C "$fixture/work")
 [[ "$status" == *"Provider"* && "$status" == *"chatgpt"* ]]

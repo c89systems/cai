@@ -14,11 +14,24 @@ shift
 test "$#" = 3
 directory=${1%/*}
 printf '%s\n' "$directory" >"$CAI_TEST_EDIT_LOG"
+test "$1" = "$directory/config.ini"
+test "$2" = "$directory/SYSTEM_PROMPT.md"
+test "$3" = "$directory/AGENTS.md"
 test "$(stat -c %a "$directory")" = 700
 test "$(stat -c %a "$1")" = 600
 test ! -e "$directory/AUTH.json"
 test ! -e "$directory/tools"
 grep -q edit-private-key "$1"
+test "$(grep -Fxc '[agent]' "$1")" = 1
+test "$(grep -Fxc '[client]' "$1")" = 1
+test "$(grep -Fxc '[env]' "$1")" = 1
+test "$(grep -Fxc '[mcp.fixture]' "$1")" = 1
+grep -Fxq '# auth_json = ""' "$1"
+grep -Fxq '# prompt_history_limit = 200' "$1"
+grep -Fxq 'codex_agents_md = "true"' "$1"
+grep -Fxq 'reasoning_tool = "true"' "$1"
+grep -Fxq 'CAI_TEST_AGENT_ENV = "literal"' "$1"
+grep -Fxq 'enabled = "false"' "$1"
 printf 'editor backup\n' >"$directory/config.ini.bak"
 mkdir -p "$directory/backups/nested"
 printf 'editor recovery\n' >"$directory/backups/nested/config.ini"
@@ -39,6 +52,15 @@ run --build "$root/engineer"; ok
 cat >>"$root/engineer/config.ini" <<INI
 [client]
 api_key = edit-private-key
+[agent]
+codex_agents_md = true
+[agent]
+reasoning_tool = true
+[env]
+CAI_TEST_AGENT_ENV = literal
+[mcp.fixture]
+enabled = false
+endpoint = "http://127.0.0.1:1/disabled"
 INI
 mkdir -p "$root/engineer/files"
 printf 'BUNDLED_UNCHANGED\n' >"$root/engineer/files/resource.txt"

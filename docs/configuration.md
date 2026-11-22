@@ -58,7 +58,7 @@ cai --use engineer
 cai --use engineer -R SESSION_ID
 ```
 
-`--build [DIR]` defaults to cwd and creates missing output parents; the destination must be empty. Add `--use NAME` to start from another stored agent. It writes `config.ini`, `SYSTEM_PROMPT.md`, a coding-agent `EXAMPLE_SYSTEM_PROMPT.md`, and available bundled resources. Explicitly configured bootstrap instructions, tools and skills are copied into the source directory. The example removes model-specific self-identification and becomes active only if copied to `SYSTEM_PROMPT.md`.
+`--build [DIR]` creates a fresh source directory with commented agent settings in `config.ini`, a runtime-default `SYSTEM_PROMPT.md`, and a coding-agent `EXAMPLE_SYSTEM_PROMPT.md`. The destination defaults to cwd, must be empty, and can have missing parent directories. Add `--use NAME` to copy an existing agent's settings, instructions and bundled resources into the new directory. `--dump-config` documents host settings such as store selection and local state paths. The example prompt becomes active if copied to `SYSTEM_PROMPT.md`.
 
 `[agent] name` is editable. A nonempty value wins at publication; an empty or missing name falls back to the source directory basename. Canonical names are lowercase ASCII letters, digits, `_` and `-`; spaces become `_`, other characters are removed, and names must contain 1–64 usable characters. Metadata and the file inventory live in the lockd object, not in an `agent.json` file.
 

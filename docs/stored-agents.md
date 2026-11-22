@@ -46,7 +46,7 @@ Apply `-C` / `--directory` before operation-relative paths. It selects an existi
 
 | Interface | Behavior |
 |---|---|
-| `--build [DIR]` | Export editable source based on the selected agent; default DIR is cwd. Create missing parents; require an empty destination. |
+| `--build [DIR]` | Create fresh source with commented defaults. Add `--use NAME` to copy a stored agent. The empty destination defaults to cwd. |
 | `--make [DIR]` | Validate and publish source; default DIR is cwd. Existing names require `--yes` / `--force`. |
 | `--builder` | Start with dedicated builder instructions and ask what to build unless an initial prompt was supplied. |
 | `/builder` | Activate builder instructions in the current session at a whole-turn boundary. |
@@ -68,6 +68,8 @@ cai --dump-system-prompts prompts
 ```
 
 Source contains `config.ini`, `SYSTEM_PROMPT.md`, generated `EXAMPLE_SYSTEM_PROMPT.md`, optional `AGENTS.md`, and bundled resources. `[agent] name` is editable; a nonempty value wins on publication, while an omitted or empty name uses the source directory basename. Build initially infers the destination basename. Canonical names use lowercase ASCII letters, digits, `_` and `-`; spaces become `_`, other characters are removed, and 1–64 usable characters are required. Display identity is separate.
+
+When building or editing source, saved settings are active and other agent settings appear as commented defaults. An edit keeps the stored agent's name. The live `--builder` uses the selected agent's provider and credentials.
 
 Resources under `tools/`, `skills/` and `files/` use bounded streaming transfer. Symlinks and special files are rejected. Instruction files must be NUL-free text of at most 1 MiB; whitespace-only `AGENTS.md` is omitted. Tool manifest validation prepares registrations without invoking tools. The builder produces the same source format and uses the ordinary `--make` publisher, rather than an independent storage writer.
 
