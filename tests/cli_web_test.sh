@@ -37,7 +37,9 @@ plan '{"plan":[{"pause":true,"pause_text":"BROWSER_IN_FLIGHT\n\n","text":"BROWSE
 mkdir -p "$work/browser-files"
 touch "$work/browser-files/example.txt"
 ln -s "$root" "$work/outside"
-"${base[@]}" -x --web -N --prompt-listener 0 --simulate-typing 25 --image-max-bytes 128 </dev/null >"$root/server.out" 2>"$root/server.log" &
+mkdir -p "$root/config/cai"
+printf '[ui]\ntype_settings = 0:9:0:q\n[server]\ntype_settings = 1:25:2:q\n' >"$root/config/cai/config.ini"
+"${base[@]}" -x --web -N --prompt-listener 0 --image-max-bytes 128 </dev/null >"$root/server.out" 2>"$root/server.log" &
 server_pid=$!
 wait_for has "$root/server.log" '"event":"web_ready"'
 url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
@@ -81,6 +83,16 @@ terminal_start
 send '/webui\r'
 expect "Web UI is running at $url"
 expect "Browser TCP prompt listener: $prompt"
+send '/remotetypesettings\r'
+expect 'Browser typing settings 1:25:2:q'
+send '/typesettings\r'
+expect 'TUI typing settings 0:9:0:q'
+send '/typesettings 0:13:0:s\r'
+expect 'TUI typing settings 0:13:0:s'
+send '/remotetypesettings\r'
+expect 'Browser typing settings 1:25:2:q'
+send '/type No browser yet\r'
+expect 'No active browser available for typing'
 browser_start
 browser_sees 'any(.[]; .http_status == 101) and any(.[]; .type == "session" and .disable_auto_resend == "1")'
 wait_for browser_sees 'any(.[]; .type == "completion_provider" and .trigger == "@" and .strip == "1")'
@@ -149,30 +161,45 @@ wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.
 
 printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
-plan '{"plan":["BROWSER DEMO ANSWER","BROWSER QUEUE ANSWER"]}'
+plan '{"plan":["BROWSER DEMO ANSWER","BROWSER TYPE ANSWER"]}'
 exec 9<>"/dev/tcp/${prompt%:*}/${prompt##*:}"
 printf 'Browser demo ' >&9
 browser_sees 'all(.[]; .type != "simulate_begin")'
 printf '\342\202\254' >&9
 exec 9>&-
 wait_for browser_sees 'any(.[]; .type == "simulate_end")'
-demo_id=$(jq -er 'select(.type == "simulate_begin" and .pace == "25" and .mode == "q") | .id' "$root/browser.jsonl")
+browser_sees 'any(.[]; .type == "simulate_begin" and .start == "1000" and .pace == "25" and .submit == "2000" and .mode == "q" and .id == null)'
 browser_sees 'any(.[]; .type == "simulate_text" and .text == "Browser demo €")'
-printf 'action=simulation_status&id=%s&status=started\n' "$demo_id" >&8
-printf '%s\n' 'action=send&text=Browser+demo+%E2%82%AC&request=demo&request_seq=2' >&8
-printf 'action=simulation_status&id=%s&status=submitted&request=demo\n' "$demo_id" >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "demo")'
-wait_for has "$term/feed" 'BROWSER DEMO ANSWER'
-printf 'Browser draft fallback' | "$cli" --feed-tcp "$prompt" >"$root/feeder.log"
+# A second TCP handoff needs no browser acknowledgement about the first.
+printf 'Browser second handoff' | "$cli" --feed-tcp "$prompt" >"$root/feeder.log"
 wait_for browser_sees '[.[] | select(.type == "simulate_end")] | length == 2'
-demo_id=$(jq -er 'select(.type == "simulate_begin") | .id' "$root/browser.jsonl" | tail -1)
-printf 'action=simulation_status&id=%s&status=declined&reason=draft_present\n' "$demo_id" >&8
-wait_for has "$term/feed" 'BROWSER QUEUE ANSWER'
+[[ $(requests) == 2 ]]
+printf '%s\n' 'action=send&text=Browser+demo+%E2%82%AC&request=demo&request_seq=2' >&8
+wait_for has "$term/feed" 'BROWSER DEMO ANSWER'
+
+# The TUI controller changes headless timing. The browser uses it after takeover.
+send '/takeover\r'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text | startswith("Observing")'
+send '/remotetypesettings 2:50:1:s\r'
+expect 'Browser typing settings 2:50:1:s'
+send '/remotetypesettings -1:0:0:q\r'
+expect 'Usage: /remotetypesettings'
+send '/typesettings\r'
+expect 'TUI typing settings 0:13:0:s'
+printf '%s\n' 'action=send&text=%2Ftakeover&request=takeback&request_seq=3' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeback")'
+printf '%s\n' 'action=send&text=%2Ftype+Browser+slash+prompt&request=type&request_seq=4' >&8
+wait_for browser_sees '[.[] | select(.type == "simulate_end")] | length == 3'
+browser_sees 'any(.[]; .type == "simulate_begin" and .start == "2000" and .pace == "50" and .submit == "1000" and .mode == "s")'
+browser_sees 'any(.[]; .type == "simulate_text" and .text == "Browser slash prompt")'
+[[ $(requests) == 3 ]]
+printf '%s\n' 'action=steer&text=Browser+slash+prompt&request=typed&request_seq=5' >&8
+wait_for has "$term/feed" 'BROWSER TYPE ANSWER'
 [[ $(requests) == 4 ]]
 
 # The web listener can stop while a provider response is held open.
 send '/takeover\r'
-wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text | startswith("Observing")'
 send '!printf "COMMANDS_VIEW_%s\\n" LIVE\r'
 expect 'Shell command exited 0'
 wait_for browser_sees 'any(.[]; .type == "transcript_open" and .title == "Commands")'
@@ -257,7 +284,9 @@ send '\033s'
 expect 'TUI shells are disabled'
 printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
-printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=2' >&8
+printf '%s\n' 'action=send&text=%2Ftype+Without+TCP&request=direct&request_seq=2' >&8
+wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Without TCP")'
+printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=3' >&8
 expect 'Web UI is off.'
 wait "$browser_pid"
 browser_pid=

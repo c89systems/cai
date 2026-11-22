@@ -1,11 +1,27 @@
 #include "../cli/app_internal.h"
 #include "../cli/options.h"
+#include "../cli/typing.h"
 
 #include <cai/models.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int typing_profiles(void) {
+  cai_cli_typing profile;
+  static const char *const invalid[] = {
+      "",           "0:50:s",        "-1:50:1:q",        "0:50:1:Q",
+      "0:50:1:q:0", "2147484:0:0:q", "0:2147483648:0:q", "0:0:2147484:q"};
+  size_t i;
+  if (!cai_cli_typing_parse("2147483:2147483647:1:s", &profile))
+    return 1;
+  for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+    if (cai_cli_typing_parse(invalid[i], &profile))
+      return 1;
+  return profile.start_ms != 2147483000UL || profile.pace_ms != 2147483647UL ||
+         profile.enter_ms != 1000UL || !profile.steer;
+}
 
 /* Every advertised value option must consume its own argv entry, even when
  * that value looks like an instruction flag. Test both long and short forms
@@ -28,8 +44,9 @@ static int value_option_instructions(void) {
     if (option->type != CAI_APP_STRING && option->type != CAI_APP_INTEGER &&
         option->type != CAI_APP_OPTIONAL_STRING)
       continue;
-    if (strcmp(option->long_flag, "--simulate-typing") == 0)
-      value = "30";
+    if (strcmp(option->long_flag, "--type-settings") == 0 ||
+        strcmp(option->long_flag, "--remote-type-settings") == 0)
+      value = CAI_CLI_TYPING_DEFAULT;
     else if (option->type == CAI_APP_INTEGER)
       value = "7";
     else if (option->type == CAI_APP_OPTIONAL_STRING)
@@ -921,5 +938,5 @@ int main(void) {
          delete_options() || short_argument_options() ||
          grouped_value_options() || help_columns() || shell_options() ||
          listing_options() || storage_options() || tool_options() ||
-         capture_options() || messaging_options();
+         capture_options() || messaging_options() || typing_profiles();
 }

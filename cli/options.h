@@ -64,7 +64,7 @@ typedef struct cai_cli_options {
   int list_themes;
   int prefer_native_pager;
   const char *prompt_listener, *prompt_advertise, *proto;
-  long long simulate_typing_ms;
+  const char *type_settings, *remote_type_settings;
   long long image_max_bytes;
   int prompt_listener_explicit;
   int network_tools, disable_event_stream_listener;

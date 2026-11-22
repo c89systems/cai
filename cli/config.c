@@ -8,6 +8,7 @@
 #include "identity.h"
 #include "status.h"
 #include "stores.h"
+#include "typing.h"
 #include <cai/models.h>
 #include <cai/version.h>
 #include <errno.h>
@@ -72,9 +73,10 @@ static const cli_field fields[] = {
     S("ui", "prompt_advertise", prompt_advertise, 0U,
       "Usable reply endpoint; empty uses a concrete listener bind address."),
     S("ui", "proto", proto, 0U, "TCP family: tcpv4 (default) or tcpv6."),
-    {"ui", "simulate_typing_ms", offsetof(cai_cli_options, simulate_typing_ms),
-     CAI_CONFIG_INTEGER, 0U, NULL,
-     "Listener Unicode typing delay; zero disables pacing."},
+    S("ui", "type_settings", type_settings, 0U,
+      "TUI typing profile " CAI_CLI_TYPING_FORMAT " (default 0:0:0:q)."),
+    S("server", "type_settings", remote_type_settings, 0U,
+      "Browser typing profile " CAI_CLI_TYPING_FORMAT " (default 0:0:0:q)."),
     S("agent", "developer_instructions_file", developer_instructions_file,
       CAI_CONFIG_PATH,
       "Literal base instructions file for ordinary agents; empty uses model "
@@ -876,7 +878,8 @@ static int tool_environment(cai_config *cfg, const char *prefix,
         {"PROMPT_LISTENER", "ui", "prompt_listener"},
         {"PROMPT_ADVERTISE", "ui", "prompt_advertise"},
         {"PROTO", "ui", "proto"},
-        {"SIMULATE_TYPING_MS", "ui", "simulate_typing_ms"},
+        {"TYPE_SETTINGS", "ui", "type_settings"},
+        {"REMOTE_TYPE_SETTINGS", "server", "type_settings"},
         {"PREFER_NATIVE_PAGER", "ui", "prefer_native_pager"},
         {"NO_BANNER", "ui", "no_banner"},
         {"THEME_OFFSET", "ui", "theme_offset"},
@@ -1345,11 +1348,6 @@ static int cai_cli_configure_at_with_scratch(
       cfg, "server", "event_multicast_port", 49189LL);
   scratch->defaults.ip_multicast_ttl =
       (long)cai_config_get_integer(cfg, "server", "ip_multicast_ttl", 1LL);
-  scratch->defaults.simulate_typing_ms =
-      cai_config_get_integer(cfg, "ui", "simulate_typing_ms", 0LL);
-  if (scratch->defaults.simulate_typing_ms < 0 ||
-      scratch->defaults.simulate_typing_ms > 60000)
-    return fail(error, NULL, "ui.simulate_typing_ms must be 0..60000");
   scratch->defaults.image_max_bytes =
       cai_config_get_integer(cfg, "agent", "image_max_bytes", 0LL);
   if (scratch->defaults.image_max_bytes < 0 ||
@@ -1486,6 +1484,16 @@ static int cai_cli_configure_at_with_scratch(
         optional_string(cfg, f->section, f->key, (const char **)p);
     } else if (f->type == CAI_CONFIG_BOOL)
       *(int *)p = cai_config_get_bool(cfg, f->section, f->key, *(int *)p);
+  }
+  {
+    cai_cli_typing selected;
+    if (!cai_cli_typing_parse(scratch->defaults.type_settings, &selected))
+      return fail(error, NULL,
+                  "ui.type_settings requires " CAI_CLI_TYPING_FORMAT);
+    if (!cai_cli_typing_parse(scratch->defaults.remote_type_settings,
+                              &selected))
+      return fail(error, NULL,
+                  "server.type_settings requires " CAI_CLI_TYPING_FORMAT);
   }
   if (strcmp(scratch->defaults.proto, "tcpv4") &&
       strcmp(scratch->defaults.proto, "tcpv6"))

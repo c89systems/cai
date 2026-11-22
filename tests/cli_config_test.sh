@@ -12,6 +12,7 @@ absent "$root/stdout" '# lazy ='
 contains "$root/stdout" '# conversation_retention_days = 30'
 absent "$root/stdout" history_dir
 contains "$root/stdout" '# status_fields = "model:ctx:dir:branch:weekly:crd:yolo:goal"'
+[[ $(grep -Fxc '# type_settings = "0:0:0:q"' "$root/stdout") == 2 ]]
 contains "$root/stdout" "# agents_md = \"$root/config/cai/AGENTS.md\""
 cp "$root/stdout" "$root/default.ini"
 printf 'invalid config!\n' >"$root/broken.ini"
@@ -30,6 +31,9 @@ run --dump-config --invalid-flag; bad
 run --no-config --dump-config; ok
 [[ ! -e "$config" ]]
 run --no-config --list; ok; [[ ! -e "$config" ]]
+printf '[server]\ntype_settings = 1:invalid:0:q\n' >"$root/bad-typing.ini"
+run --config "$root/bad-typing.ini" --list; bad
+contains "$root/stderr" 'server.type_settings requires'
 (
   export CAI_CONFIG="$root/ignored.ini"
   run --no-config --list; ok; [[ ! -e "$CAI_CONFIG" && ! -e "$config" ]]

@@ -28,7 +28,6 @@ int cai_cli_web_entry(int argc, char **argv);
 int cai_cli_web_run(int control, const char *runtime, const char *workspace,
                     unsigned short port, long replay_turns,
                     const char *prompt_listener, const char *prompt_advertise,
-                    long typing_ms, int prompt_ipv6, int browser_shell,
-                    size_t image_limit);
+                    int prompt_ipv6, int browser_shell, size_t image_limit);
 
 #endif

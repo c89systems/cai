@@ -502,7 +502,7 @@
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_shell_draft_test.sh"
       "$<TARGET_FILE:cai_cli_mock_fixture>")
     set_tests_properties(cai_cli_shell_draft PROPERTIES TIMEOUT 15)
-    add_executable(cai_cli_options_test tests/cli_options_test.c cli/options.c cli/help.c)
+    add_executable(cai_cli_options_test tests/cli_options_test.c cli/options.c cli/help.c cli/typing.c)
     add_executable(cai_cli_todo_view_test tests/cli_todo_view_test.c)
     target_link_libraries(cai_cli_todo_view_test PRIVATE cai_app_static)
     cai_configure_cli_target(cai_cli_todo_view_test)

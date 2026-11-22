@@ -2,6 +2,7 @@
 #define CAI_CLI_INPUT_WIRE_H
 #include "image_wire.h"
 #include "pty_wire.h"
+#include "typing.h"
 #include <cai/app_client.h>
 #include <cai/protocol.h>
 #define CAI_CLI_INPUT_TEXT_MAX 66048U
@@ -27,6 +28,8 @@ typedef struct cai_cli_input_wire_message {
   cai_app_shell_request shell;
   cai_cli_pty_frame pty;
   cai_cli_image_frame image;
+  cai_cli_typing typing;
+  const char *type_text;
   const void *commands;
   size_t commands_length;
   int commands_reset;
@@ -56,4 +59,9 @@ typedef int (*cai_cli_commands_fn)(void *, int reset, const void *, size_t,
 /** Subscribe once per attachment, independently of the session binding. */
 int cai_cli_app_client_commands(cai_app_client *, cai_cli_commands_fn, void *,
                                 cai_error *);
+typedef int (*cai_cli_typing_fn)(void *, const cai_cli_typing *, const char *,
+                                 cai_error *);
+/** Subscribe to the owner's settings and browser composer handoffs. */
+int cai_cli_app_client_typing(cai_app_client *, cai_cli_typing_fn, void *,
+                              cai_error *);
 #endif

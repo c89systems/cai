@@ -33,6 +33,8 @@ static const char *format(cai_protocol_kind kind) {
     return "br";
   case CAI_PROTOCOL_IMAGE:
     return "uur";
+  case CAI_PROTOCOL_TYPING:
+    return "uuubt";
   case CAI_PROTOCOL_HISTORY_APPEND:
     return "t";
   case CAI_PROTOCOL_REQUEST:
@@ -163,6 +165,13 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
     f[1].number = m->image.offset;
     f[2].text = m->image.data;
     f[2].length = m->image.length;
+    break;
+  case CAI_PROTOCOL_TYPING:
+    f[0].number = m->typing.start_ms;
+    f[1].number = m->typing.pace_ms;
+    f[2].number = m->typing.enter_ms;
+    f[3].number = m->typing.steer;
+    f[4].text = m->type_text;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (m->shell.operation < CAI_APP_SHELL_BEGIN ||
@@ -316,6 +325,18 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
     m->image.offset = f[1].number;
     m->image.data = f[2].text;
     m->image.length = f[2].length;
+    break;
+  case CAI_PROTOCOL_TYPING:
+    if (m->header.stream || m->header.request || m->header.conversation ||
+        m->header.sequence || f[0].number > CAI_CLI_TYPING_MAX_MS ||
+        f[1].number > CAI_CLI_TYPING_MAX_MS ||
+        f[2].number > CAI_CLI_TYPING_MAX_MS)
+      return invalid(error);
+    m->typing.start_ms = (unsigned long)f[0].number;
+    m->typing.pace_ms = (unsigned long)f[1].number;
+    m->typing.enter_ms = (unsigned long)f[2].number;
+    m->typing.steer = (int)f[3].number;
+    m->type_text = f[4].text;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (f[0].number > CAI_APP_SHELL_FINISH || f[3].number > 255U)

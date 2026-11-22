@@ -15,8 +15,8 @@ For a browser composer, start `cai -x --web --prompt-listener 0`. The
 `web_ready` log entry and `/webui` show the bound prompt address. Port
 `0` selects a free port, so the terminal and browser listeners can run
 independently. The browser listener needs a connected tab that controls the
-workspace. If the tab already has a draft, its draft-presence report lets CAI
-queue the complete TCP prompt while preserving the draft.
+workspace. The handoff is best effort. Softline decides whether its composer
+can accept the prompt, and CAI does not wait for a browser response.
 
 One TCP connection carries one UTF-8 prompt. Normal EOF, including a sender's
 write-half close, hands it to the editor or queue. Newlines and tabs remain
@@ -24,11 +24,32 @@ part of the prompt. Empty connections do nothing. Invalid or incomplete UTF-8,
 other control characters, oversized input and detected receive errors discard
 the receipt. Each listener accepts one TCP connection at a time.
 
-CAI validates the complete receipt before handing it to Softline. When the ordinary draft is empty, Softline types the prompt and submits it through the ordinary turn queue. Escape cancels a pending receipt or simulated typing. When a local draft or queue-item edit exists, the complete prompt enters the turn queue and preserves the draft. A session switch or control takeover during receipt discards it. A parked controlling attachment receives through its own backend's queue. Observers cannot receive prompts.
+CAI validates the complete prompt before handing it to Softline. Softline
+types it and submits it through the editor's ordinary queue or steer path.
+Escape cancels an unfinished TUI connection or simulated typing. If a TUI
+draft or queue edit already exists, the complete prompt goes to the turn
+queue and preserves the draft. A session switch or control takeover during
+receipt discards the unfinished input. Observers cannot receive prompts.
 
 Addresses accept `PORT`, `:PORT`, `HOST:PORT`, or `[IPv6]:PORT`. An omitted host binds only to loopback. Hostnames are resolved when opening the endpoint. Use `--proto tcpv6` for IPv6, with an IPv6-only listener. A wildcard bind requires an explicit address, for example `--prompt-listener 0.0.0.0:1911`. Set `--prompt-advertise reachable-host:1911` if the bind address is unsuitable for replies; wildcard addresses are never advertised as usable reply destinations automatically.
 
-`--simulate-typing` selects 30 ms between visible characters. `--simulate-typing 5` selects 5 ms. Zero hands the complete prompt to the editor at once. Softline owns typing and submission timing.
+### Typing profiles
+
+Use `START_S:PACE_MS:ENTER_S:q|s`. For example, `0:50:1:q` starts
+immediately, waits 50 ms between visible characters, and waits one second
+before queued submission. Use `s` for steering. The default `0:0:0:q`
+inserts and submits at once. Softline owns all delays.
+
+| Surface | Flag | Config | Live command |
+| --- | --- | --- | --- |
+| TUI | `--type-settings` | `[ui] type_settings` | `/typesettings [PROFILE]` |
+| Headless browser | `--remote-type-settings` | `[server] type_settings` | `/remotetypesettings [PROFILE]` |
+
+The commands display the current profile when called without an argument.
+Changes apply to subsequent prompts for the lifetime of that frontend or
+owner. The workspace controller can change the headless profile.
+`/type PROMPT` uses that profile to hand a prompt to the controlling browser
+without a TCP sender.
 
 The executable-only `--feed-tcp ADDRESS [--proto tcpv4|tcpv6]` utility bypasses CAI configuration, authentication, storage, the banner and agent startup. It forwards arbitrary stdin bytes unchanged and emits ordinary JSON diagnostics. It does not validate Unicode or simulate typing. Success means local TCP transmission completed, not that a prompt was admitted or an agent replied. Detected stdin/send errors use an abortive close so the receiver can reject incomplete input.
 
@@ -71,9 +92,10 @@ Publication uses the same JSONL event representation as the session journal, aft
 prompt_listener =
 prompt_advertise =
 proto = tcpv4
-simulate_typing_ms = 0
+type_settings = 0:0:0:q
 
 [server]
+type_settings = 0:0:0:q
 event_multicast =
 event_multicast_base = 239.193.89.1
 event_multicast_count = 254
@@ -88,10 +110,9 @@ disable_event_stream_listener = false
 ```
 
 Server bootstrap settings accept application-prefixed environment variables,
-including `CAI_EVENT_MULTICAST`. Listener, typing and network-tool settings
-belong to the stored agent definition. The corresponding flags use hyphens.
-The delay flag is `--simulate-typing [MS]`. Boolean settings have the
-ordinary positive and negative flag forms. `cai --dump-config` describes
+including `CAI_EVENT_MULTICAST`. Typing profiles use `CAI_TYPE_SETTINGS` and
+`CAI_REMOTE_TYPE_SETTINGS`. The corresponding flags use hyphens. Boolean
+settings have the ordinary positive and negative flag forms. `cai --dump-config` describes
 the complete settings. An empty listener or multicast destination disables
 it. Use `auto` to request automatic multicast group allocation. A persistent
 headless owner binds its prompt listener when it starts the Web UI. A

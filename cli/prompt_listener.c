@@ -15,9 +15,8 @@ struct cai_cli_prompt_listener {
   cai_cli_prompt_scope original, simulation_scope;
   sl_t *watch_editor;
   sl_watch_id_t listen_watch, peer_watch;
-  int listening, peer_watched, offering;
-  unsigned long delay;
-  char *simulation;
+  int listening, peer_watched;
+  const cai_cli_typing *typing;
 };
 
 static int same_scope(const cai_cli_prompt_scope *a,
@@ -43,27 +42,16 @@ static void finish(cai_cli_prompt_listener *p, const char *message) {
     p->notice(p->context, message);
 }
 
-static void forget_simulation(cai_cli_prompt_listener *p) {
-  free(p->simulation);
-  p->simulation = NULL;
-}
-
 static void cancel_simulation(cai_cli_prompt_listener *p) {
-  if (p->simulation != NULL) {
-    sl_t *editor = p->simulation_scope.editor;
-    const char *draft = sl_buffer(editor);
-    (void)sl_cancel_prompt_simulation(editor);
-    /* Softline leaves the visible draft on host cancellation. Clear a
-     * simulated prefix without removing a draft the user has since edited. */
-    if (strncmp(p->simulation, draft, strlen(draft)) == 0)
-      (void)sl_set_buffer(editor, "");
-    forget_simulation(p);
+  if (p->simulation_scope.editor != NULL) {
+    (void)sl_cancel_prompt_simulation(p->simulation_scope.editor);
+    p->simulation_scope.editor = NULL;
   }
 }
 
 static void scope_update(cai_cli_prompt_listener *p,
                          const cai_cli_prompt_scope *current) {
-  if (p->simulation != NULL &&
+  if (p->simulation_scope.editor != NULL &&
       (current->parked || !same_scope(&p->simulation_scope, current)))
     cancel_simulation(p);
   if (p->receipt.peer != NULL && !same_scope(&p->original, current))
@@ -91,20 +79,17 @@ static void admit(cai_cli_prompt_listener *p,
     request.operation = SL_QUEUE_OFFER;
     request.mode = SL_PROMPT_QUEUE_MODE_QUEUED;
     request.text = text;
-    p->offering = 1;
     rc = sl_queue_backend_request(scope->editor, &request, &id);
-    p->offering = 0;
   } else if (rc == SL_OK) {
     memset(&simulation, 0, sizeof(simulation));
-    simulation.character_delay_ms = p->delay;
-    simulation.mode = SL_PROMPT_QUEUE_MODE_QUEUED;
+    simulation.start_delay_ms = p->typing->start_ms;
+    simulation.character_delay_ms = p->typing->pace_ms;
+    simulation.submit_delay_ms = p->typing->enter_ms;
+    simulation.mode = p->typing->steer ? SL_PROMPT_QUEUE_MODE_STEER
+                                       : SL_PROMPT_QUEUE_MODE_QUEUED;
     rc = sl_simulate_prompt(scope->editor, text, &simulation);
-    if (rc == SL_OK) {
-      forget_simulation(p);
+    if (rc == SL_OK)
       p->simulation_scope = *scope;
-      p->simulation = p->receipt.text;
-      p->receipt.text = NULL;
-    }
   }
   finish(p, rc == SL_OK
                 ? NULL
@@ -159,7 +144,7 @@ static int ready(sl_t *editor, const sl_watch_event_t *event, void *context) {
 }
 
 int cai_cli_prompt_listener_open(const char *address, int ipv6,
-                                 unsigned long delay,
+                                 const cai_cli_typing *typing,
                                  cai_cli_prompt_scope_fn scope,
                                  cai_cli_prompt_notice_fn notice,
                                  cai_cli_prompt_changed_fn changed,
@@ -176,7 +161,7 @@ int cai_cli_prompt_listener_open(const char *address, int ipv6,
   p->notice = notice;
   p->changed = changed;
   p->context = context;
-  p->delay = delay;
+  p->typing = typing;
   cai_net_config_init(&config);
   config.address = address;
   config.ipv6 = ipv6;
@@ -226,28 +211,6 @@ const char *cai_cli_prompt_listener_address(const cai_cli_prompt_listener *p) {
 
 int cai_cli_prompt_listener_active(const cai_cli_prompt_listener *p) {
   return p != NULL && p->receipt.peer != NULL;
-}
-
-int cai_cli_prompt_listener_simulated(const cai_cli_prompt_listener *p,
-                                      const char *text) {
-  return p != NULL && p->simulation != NULL && strcmp(p->simulation, text) == 0;
-}
-
-int cai_cli_prompt_listener_submission(cai_cli_prompt_listener *p,
-                                       const char *text,
-                                       cai_cli_prompt_scope *scope) {
-  if (p == NULL)
-    return 0;
-  if (p->offering)
-    *scope = p->original;
-  else if (cai_cli_prompt_listener_simulated(p, text)) {
-    *scope = p->simulation_scope;
-    forget_simulation(p);
-  } else {
-    forget_simulation(p);
-    return 0;
-  }
-  return 1;
 }
 
 void cai_cli_prompt_listener_cancel(cai_cli_prompt_listener *p) {

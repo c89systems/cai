@@ -18,6 +18,8 @@ struct cai_app_client {
   cai_cli_pty_receive_fn pty_handler;
   cai_cli_commands_fn commands_handler;
   void *commands_context;
+  cai_cli_typing_fn typing_handler;
+  void *typing_context;
   cai_cli_image_receive_fn image_handler;
   void *image_context;
   void *pty_context;
@@ -236,6 +238,7 @@ static int receive(void *context, const cai_protocol_event *event,
       event->header->kind != CAI_PROTOCOL_PTY &&
       event->header->kind != CAI_PROTOCOL_COMMANDS &&
       event->header->kind != CAI_PROTOCOL_IMAGE &&
+      event->header->kind != CAI_PROTOCOL_TYPING &&
       event->header->kind != CAI_PROTOCOL_RESULT)
     return invalid(error);
   rc = cai_cli_input_wire_decode(client->decoder, event, &m, error);
@@ -259,6 +262,11 @@ static int receive(void *context, const cai_protocol_event *event,
                ? client->image_handler(client->image_context, m->header.request,
                                        &m->image, error)
                : CAI_OK;
+  if (m->header.kind == CAI_PROTOCOL_TYPING)
+    return client->typing_handler != NULL
+               ? client->typing_handler(client->typing_context, &m->typing,
+                                        m->type_text, error)
+               : invalid(error);
   o = m->observation;
   rc = cai_workspace_client_get_state(client->socket, &client->state.transport,
                                       error);
@@ -547,6 +555,20 @@ int cai_cli_app_client_image(cai_app_client *client, uint64_t id,
   message.header.conversation = scope->conversation;
   message.image = *frame;
   return send(client, &message, error);
+}
+int cai_cli_app_client_typing(cai_app_client *client,
+                              cai_cli_typing_fn receive_typing, void *context,
+                              cai_error *error) {
+  cai_cli_input_wire_message message;
+  int rc;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_TYPING;
+  rc = send(client, &message, error);
+  if (rc == CAI_OK) {
+    client->typing_handler = receive_typing;
+    client->typing_context = context;
+  }
+  return rc;
 }
 void cai_cli_app_client_image_receiver(cai_app_client *client,
                                        cai_cli_image_receive_fn receive_image,

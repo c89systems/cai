@@ -58,6 +58,7 @@
   X("server", "persist", server_persist, 'b') \
   X("server", "event_multicast", event_multicast, 's') \
   X("server", "event_multicast_base", event_multicast_base, 's') \
+  X("server", "type_settings", remote_type_settings, 's') \
   X("server", "event_multicast_count", event_multicast_count, 'l') \
   X("server", "event_multicast_port", event_multicast_port, 'l') \
   X("server", "ip_multicast_if", ip_multicast_if, 's') \

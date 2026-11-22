@@ -2,6 +2,7 @@
 #define CAI_CLI_WORKSPACE_HOST_H
 #include "app_internal.h"
 #include "network_host.h"
+#include "typing.h"
 #include <cai/app_view.h>
 #include <cai/workspace_server.h>
 #include <poll.h>
@@ -21,6 +22,12 @@ int cai_cli_workspace_host_open(const char *runtime_directory,
                                 struct pslog_logger *logger,
                                 cai_cli_workspace_host **out, cai_error *error);
 int cai_cli_workspace_host_ready(cai_cli_workspace_host *, cai_error *);
+/** Publish a workspace typing profile to subscribed browser attachments. */
+void cai_cli_workspace_host_typing(cai_cli_workspace_host *,
+                                   const cai_cli_typing *);
+/** Offer one prompt to the controlling browser, if one is attached. */
+int cai_cli_workspace_host_type(cai_cli_workspace_host *, const char *,
+                                int *offered, cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
                                 int tui_disabled, int browser_enabled);
 /** Append to the live, bounded workspace Commands view on the owner loop.

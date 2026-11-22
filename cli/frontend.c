@@ -169,6 +169,7 @@ typedef struct frontend {
  * terminal. Their attachment keeps nonpersistent owners alive until quit. */
 struct frontend_group {
   frontend *first, *active, *candidate;
+  cai_cli_typing typing;
   cai_workspace_discovery *discovery;
   sl_watch_id_t discovery_watch;
   int discovery_fd, listing, listed, switching, requested;
@@ -207,6 +208,8 @@ static int completion_catalog(void *context, char trigger,
       rc = emit("/shutdown", emit_context);
     if (rc == SL_OK)
       rc = emit("/workspace", emit_context);
+    if (rc == SL_OK)
+      rc = emit("/typesettings", emit_context);
     if (rc == SL_OK)
       rc = cai_cli_theme_completions(emit, emit_context);
   } else if (trigger == '$' && f->skills_ready && f->bound &&
@@ -357,17 +360,8 @@ static int queue_settling(frontend *f) {
 }
 static void save_submission(void *context, const cai_input_request *request) {
   frontend *f = context;
-  cai_cli_prompt_scope remote;
-  cai_input_scope original;
   cai_error local;
   recall_pending *pending = NULL;
-  if (request->operation == CAI_INPUT_OFFER &&
-      cai_cli_prompt_listener_submission(f->prompt_listener, request->text,
-                                         &remote)) {
-    original.conversation = remote.epoch;
-    original.generation = remote.generation;
-    cai_cli_input_socket_offer_scope(f->queue, &original);
-  }
   if ((f->startup_feeding && f->startup_control) || f->history_limit == 0U ||
       request->text[0] == '\0')
     return;
@@ -1813,11 +1807,29 @@ static int enter_key(sl_t *sl, sl_key_t key, void *context,
                      sl_key_action_t *action) {
   frontend *f = context;
   (void)key;
-  /* Softline emits ordinary Enter when simulation finishes. TCP prompts
-   * go to the owner queue, including text that names a frontend command. */
-  if (cai_cli_prompt_listener_simulated(f->prompt_listener, sl_buffer(sl))) {
-    *action = SL_KEY_ACTION_PASS;
-    return SL_OK;
+  if (!sl->history_search_active(sl) &&
+      strncmp(sl_buffer(sl), "/typesettings", 13U) == 0 &&
+      strchr(" \t", sl_buffer(sl)[13]) != NULL) {
+    const char *line = sl_buffer(sl);
+    const char *argument = line + 13U + strspn(line + 13U, " \t");
+    sl_prompt_queue_entry_info_t draft;
+    if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
+      return SL_ERROR_IO;
+    if (!draft.id) {
+      cai_cli_typing *typing = &f->group->typing;
+      char message[120];
+      if (*argument != '\0' && !cai_cli_typing_parse(argument, typing))
+        strcpy(message, "Usage: /typesettings [" CAI_CLI_TYPING_FORMAT "]");
+      else
+        snprintf(message, sizeof(message), "TUI typing settings %lu:%lu:%lu:%c",
+                 typing->start_ms / 1000UL, typing->pace_ms,
+                 typing->enter_ms / 1000UL, typing->steer ? 's' : 'q');
+      if (cai_cli_transcript_presenter_command(f->transcript, line) != 0 ||
+          sl_set_buffer(sl, "") != SL_OK || notice(f, message) != 0)
+        return SL_ERROR_IO;
+      *action = SL_KEY_ACTION_HANDLED;
+      return SL_OK;
+    }
   }
   if (!sl->history_search_active(sl) &&
       strncmp(sl_buffer(sl), "/workspace", 10U) == 0 &&
@@ -2300,9 +2312,8 @@ static frontend *frontend_open(frontend_group *group,
       options->prompt_listener[0] != '\0') {
     if (cai_cli_prompt_listener_open(
             options->prompt_listener, strcmp(options->proto, "tcpv6") == 0,
-            (unsigned long)options->simulate_typing_ms, prompt_scope,
-            prompt_notice, prompt_changed, f, &f->prompt_listener,
-            error) != CAI_OK)
+            &group->typing, prompt_scope, prompt_notice, prompt_changed, f,
+            &f->prompt_listener, error) != CAI_OK)
       return NULL;
   }
   if (group->active != NULL && sl_output_stream_end(f->ui->sl) != SL_OK) {
@@ -3012,6 +3023,9 @@ int cai_cli_frontend_run(const cai_app_config *application,
   uint64_t close_deadline;
   int rc = CAI_OK;
   memset(&group, 0, sizeof(group));
+  if (!cai_cli_typing_parse(options->type_settings, &group.typing))
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "TUI typing profile requires " CAI_CLI_TYPING_FORMAT);
   group.discovery_fd = -1;
   f = frontend_open(&group, application, options, target, boot, error);
   if (f == NULL) {

@@ -112,6 +112,7 @@ typedef struct cli_state {
   char webui_call[256];
   cai_cli_web_action webui_action;
   int webui_boot;
+  cai_cli_typing remote_typing;
   cai_cli_workspace_host *workspace_host;
   int host_stopped;
   size_t batch_pending_turns;
@@ -2096,7 +2097,6 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
   target.prompt_listener =
       state->normal_options.headless ? state->options.prompt_listener : NULL;
   target.prompt_advertise = state->options.prompt_advertise;
-  target.typing_ms = (long)state->options.simulate_typing_ms;
   target.prompt_ipv6 = strcmp(state->options.proto, "tcpv6") == 0;
   target.browser_shell = state->options.browser_shell;
   target.image_limit = (size_t)state->options.image_max_bytes;
@@ -4046,6 +4046,36 @@ static int cli_handle_command(cli_state *state, const char *line,
   if (strcmp(line, "/webui") == 0 || strncmp(line, "/webui ", 7U) == 0)
     return cli_webui_command(state, line[6] == '\0' ? line + 6U : line + 7U,
                              error);
+  if (strncmp(line, "/remotetypesettings", 19U) == 0 &&
+      strchr(" \t", line[19]) != NULL) {
+    const char *argument = line + 19U + strspn(line + 19U, " \t");
+    cai_cli_typing *typing = &state->remote_typing;
+    char message[96];
+    if (*argument != '\0') {
+      if (!cai_cli_typing_parse(argument, typing))
+        return cai_cli_error(
+            error, CAI_ERR_INVALID,
+            "Usage: /remotetypesettings [" CAI_CLI_TYPING_FORMAT "]");
+      cai_cli_workspace_host_typing(state->workspace_host, typing);
+    }
+    snprintf(message, sizeof(message), "Browser typing settings %lu:%lu:%lu:%c",
+             typing->start_ms / 1000UL, typing->pace_ms,
+             typing->enter_ms / 1000UL, typing->steer ? 's' : 'q');
+    return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
+  }
+  if (strncmp(line, "/type", 5U) == 0 && strchr(" \t", line[5]) != NULL) {
+    const char *prompt = line + 5U + strspn(line + 5U, " \t");
+    int offered;
+    if (*prompt == '\0')
+      return cai_cli_error(error, CAI_ERR_INVALID, "Usage: /type PROMPT");
+    rc = cai_cli_workspace_host_type(state->workspace_host, prompt, &offered,
+                                     error);
+    if (rc == CAI_OK && !offered)
+      rc = cli_markdown(state, "No active browser available for typing.") == 0
+               ? CAI_OK
+               : CAI_ERR_TRANSPORT;
+    return rc;
+  }
   if (strcmp(line, "/reasoning-tool") == 0 ||
       strncmp(line, "/reasoning-tool ", 16U) == 0 ||
       strncmp(line, "/reasoning-tool\t", 16U) == 0)
@@ -4702,6 +4732,13 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
       cli_print_error(state, "open workspace server", &error);
       goto cleanup;
     }
+    if (!cai_cli_typing_parse(state->options.remote_type_settings,
+                              &state->remote_typing)) {
+      cai_cli_error(&error, CAI_ERR_INVALID,
+                    "Browser typing profile requires " CAI_CLI_TYPING_FORMAT);
+      goto cleanup;
+    }
+    cai_cli_workspace_host_typing(state->workspace_host, &state->remote_typing);
   }
   if (state->options.out != NULL) {
     if (cai_cli_workspace_path(state->output_path, PATH_MAX, state->workspace,

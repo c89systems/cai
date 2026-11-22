@@ -23,7 +23,6 @@ typedef struct cai_cli_web_target {
   unsigned short port;
   long replay_turns;
   const char *prompt_listener, *prompt_advertise;
-  long typing_ms;
   size_t image_limit;
   int prompt_ipv6, browser_shell;
 } cai_cli_web_target;

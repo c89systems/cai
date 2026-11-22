@@ -61,7 +61,9 @@ typedef enum cai_protocol_kind {
   /** Read-only tail of live command output across the workspace's sessions. */
   CAI_PROTOCOL_COMMANDS,
   /** Owner-side clipboard image storage, in acknowledged binary chunks. */
-  CAI_PROTOCOL_IMAGE
+  CAI_PROTOCOL_IMAGE,
+  /** Browser typing settings and best-effort composer input. */
+  CAI_PROTOCOL_TYPING
 } cai_protocol_kind;
 /** Each record is a definite eight-pair map, with ascending integer keys:
  * 0 kind, 1 request, 2 session epoch, 3 generation, 4 sequence, 5 stream,

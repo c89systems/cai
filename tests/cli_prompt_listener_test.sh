@@ -86,13 +86,23 @@ terminal_close
 # A fragmented scalar must still progress under paced insertion.
 port=$("$network_fixture" port)
 plan '{"plan":["PACED ANSWER"]}'
-terminal_start -N --prompt-listener "$port" --simulate-typing 80
+terminal_start -N --prompt-listener "$port" --type-settings 1:80:0:q
 expect "TCP prompt listener: 127.0.0.1:$port"
+send '/typesettings\r'
+expect 'TUI typing settings 1:80:0:q'
+send '/typesettings 0:80:1:s\r'
+expect 'TUI typing settings 0:80:1:s'
+send '/typesettings 0:80:0:x\r'
+expect 'Usage: /typesettings'
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf '\360' >&9
 printf '\237\230\200 paced input' >&9
 exec 9>&-
+expect_prompt 'paced input'
+[[ $(requests) == 3 ]]
 expect 'PACED ANSWER'
+send '/typesettings 0:80:0:q\r'
+expect 'TUI typing settings 0:80:0:q'
 # Escape during native typing clears the simulated draft and stops admission.
 printf 'STOP SIMULATION BEFORE IT CAN FINISH' |
   "$feeder" --feed-tcp "$port" >"$root/simulation.jsonl"

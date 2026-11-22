@@ -17,6 +17,8 @@ static const struct cli_command_definition {
     {"/status", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/log", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/webui", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
+    {"/remotetypesettings", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
+    {"/type", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 0},
     {"/tools", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/mcp", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/skills", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},

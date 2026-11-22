@@ -52,6 +52,7 @@ typedef struct host_peer {
   int pty_closing, pty_shared, pty_browser;
   uint64_t commands_cursor;
   int commands_reset;
+  int typing_subscribed, typing_pending;
   cai_cli_image_upload *upload;
   uint64_t image_id, image_generation, image_session, image_deadline;
 } host_peer;
@@ -64,6 +65,7 @@ struct cai_cli_workspace_host {
   unsigned char *commands;
   uint64_t commands_end;
   int commands_cr;
+  cai_cli_typing typing;
   const char *clipboard_directory;
   size_t image_limit;
   pslog_logger *logger;
@@ -110,6 +112,52 @@ static int send_message(host_peer *peer, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+
+static int send_typing(host_peer *peer, const char *prompt, cai_error *error) {
+  cai_cli_input_wire_message message;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_TYPING;
+  message.typing = peer->host->typing;
+  message.type_text = prompt;
+  return send_message(peer, &message, error);
+}
+
+void cai_cli_workspace_host_typing(cai_cli_workspace_host *host,
+                                   const cai_cli_typing *typing) {
+  size_t i;
+  if (host == NULL)
+    return;
+  host->typing = *typing;
+  for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i)
+    host->peers[i].typing_pending = host->peers[i].typing_subscribed;
+}
+
+int cai_cli_workspace_host_type(cai_cli_workspace_host *host, const char *text,
+                                int *offered, cai_error *error) {
+  cai_attachment_state state;
+  size_t i;
+  int rc;
+  *offered = 0;
+  if (host == NULL)
+    return CAI_OK;
+  rc = cai_workspace_server_get_state(host->server, &state, error);
+  if (rc != CAI_OK || state.controller == 0U)
+    return rc;
+  for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
+    host_peer *peer = &host->peers[i];
+    size_t pending;
+    if (peer->attachment == state.controller && peer->typing_subscribed &&
+        !peer->detached &&
+        cai_workspace_server_pending(host->server, peer->attachment, &pending,
+                                     NULL) == CAI_OK &&
+        pending <= 65536U) {
+      rc = send_typing(peer, text, error);
+      *offered = rc == CAI_OK;
+      return rc;
+    }
+  }
+  return CAI_OK;
 }
 
 void cai_cli_workspace_host_commands(cai_cli_workspace_host *host, int text,
@@ -1211,6 +1259,14 @@ static int message(void *context, const cai_workspace_server_event *event,
     return pty_request(peer, m, error);
   if (m->header.kind == CAI_PROTOCOL_IMAGE)
     return image_request(peer, m, error);
+  if (m->header.kind == CAI_PROTOCOL_TYPING) {
+    if (peer->typing_subscribed || m->type_text != NULL || m->typing.start_ms ||
+        m->typing.pace_ms || m->typing.enter_ms || m->typing.steer)
+      return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                           "Invalid typing subscription");
+    peer->typing_subscribed = peer->typing_pending = 1;
+    return CAI_OK;
+  }
   if (m->header.kind == CAI_PROTOCOL_COMMANDS) {
     if (m->commands_reset || m->commands_length != 0U)
       return cai_cli_error(error, CAI_ERR_PROTOCOL,
@@ -1699,7 +1755,8 @@ int cai_cli_workspace_host_prepare(cai_cli_workspace_host *host,
       deadline = peer->image_deadline;
     if (peer->attachment != 0U && !peer->detached &&
         (peer->status_revision < host->status.revision ||
-         catalog_pending(peer) || commands_pending(peer)) &&
+         catalog_pending(peer) || commands_pending(peer) ||
+         peer->typing_pending) &&
         cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                      NULL) == CAI_OK &&
         pending <= 65536U)
@@ -1859,6 +1916,14 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
                                      &local) == CAI_OK &&
         pending <= 65536U)
       rc = output_commands(peer, &local);
+    if (rc == CAI_OK && peer->typing_pending &&
+        cai_workspace_server_pending(host->server, peer->attachment, &pending,
+                                     &local) == CAI_OK &&
+        pending <= 65536U) {
+      rc = send_typing(peer, NULL, &local);
+      if (rc == CAI_OK)
+        peer->typing_pending = 0;
+    }
     if (rc != CAI_OK) {
       cai_cli_log_error(host->logger, "workspace input output", &local);
       (void)cai_workspace_server_disconnect(host->server, peer->attachment,

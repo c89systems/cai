@@ -101,7 +101,14 @@ static const char *const help[] = {
     "| `/log` | Show the full path of this session's log file, when "
     "configured. Also shown in `/status`. |\n"
     "| `/webui [on\\|off]` | Show, start or stop the workspace's loopback Web "
-    "UI. |\n"
+    "UI. |\n",
+    "| `/typesettings [PROFILE]` | Show or set this TUI's typing profile. |\n"
+    "| `/remotetypesettings [PROFILE]` | Show or set the owner's browser "
+    "typing profile. |\n"
+    "| `/type PROMPT` | Ask the controlling browser to type a prompt using "
+    "the owner's profile. Use `0:50:1:q` for immediate start, 50 ms between "
+    "characters, and one second before queued submission. Use `s` to "
+    "steer. |\n",
     "| `/tools` | List installed tools, MCP servers, discovery errors and "
     "tool descriptions. |\n",
     "| `/mcp [COMMAND]` | List connections, inspect NAME, enable/disable "

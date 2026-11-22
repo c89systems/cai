@@ -1,4 +1,5 @@
 #include "options.h"
+#include "typing.h"
 #include <cai/app.h>
 
 #include <cai/models.h>
@@ -59,6 +60,8 @@ void cai_cli_options_init(cai_cli_options *options) {
   options->todo_layout = "board";
   options->theme = "default";
   options->proto = "tcpv4";
+  options->type_settings = options->remote_type_settings =
+      CAI_CLI_TYPING_DEFAULT;
   options->event_multicast_base = "239.193.89.1";
   options->event_multicast_count = 254L;
   options->event_multicast_port = 49189L;
@@ -246,19 +249,21 @@ static int cli_read_options(int argc, char *const *argv,
                                  offsetof(cai_cli_options, image_max_bytes));
       continue;
     }
-    if (strcmp(flag, "--simulate-typing") == 0) {
-      char *end;
-      options->simulate_typing_ms = 30;
-      if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
-        errno = 0;
-        options->simulate_typing_ms = strtoll(argv[++i], &end, 10);
-        if (errno || *end || options->simulate_typing_ms > 60000) {
-          cai_cli_option_error(options,
-                               "--simulate-typing requires 0..60000 ms");
-          return -1;
-        }
+    if (strcmp(flag, "--type-settings") == 0 ||
+        strcmp(flag, "--remote-type-settings") == 0) {
+      cai_cli_typing selected;
+      if (++i >= argc || !cai_cli_typing_parse(argv[i], &selected)) {
+        cai_cli_option_error(options, "%s requires " CAI_CLI_TYPING_FORMAT,
+                             flag);
+        return -1;
       }
-      options->prompt_listener_explicit = 1;
+      if (strcmp(flag, "--type-settings") == 0)
+        options->type_settings = argv[i];
+      else {
+        options->remote_type_settings = argv[i];
+        cai_cli_options_mark_owner(
+            options, offsetof(cai_cli_options, remote_type_settings));
+      }
       continue;
     }
     if (strcmp(flag, "--prompt-listener") == 0 ||
