@@ -28,7 +28,11 @@ static const char *format(cai_protocol_kind kind) {
   case CAI_PROTOCOL_USER_SHELL:
     return "uuuuur";
   case CAI_PROTOCOL_PTY:
-    return "uuubuur";
+    return "uuubuurb";
+  case CAI_PROTOCOL_COMMANDS:
+    return "br";
+  case CAI_PROTOCOL_IMAGE:
+    return "uur";
   case CAI_PROTOCOL_HISTORY_APPEND:
     return "t";
   case CAI_PROTOCOL_REQUEST:
@@ -56,6 +60,10 @@ static size_t string_capacity(cai_protocol_kind kind, size_t index) {
     return 8193U;
   if (kind == CAI_PROTOCOL_PTY)
     return CAI_CLI_PTY_CHUNK + 1U;
+  if (kind == CAI_PROTOCOL_COMMANDS)
+    return CAI_CLI_COMMANDS_CHUNK + 1U;
+  if (kind == CAI_PROTOCOL_IMAGE)
+    return CAI_CLI_IMAGE_CHUNK + 1U;
   if (kind == CAI_PROTOCOL_SYNCHRONIZE || kind == CAI_PROTOCOL_QUEUE_BEGIN)
     return 129U;
   if (kind == CAI_PROTOCOL_RESULT)
@@ -139,6 +147,22 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
     f[5].number = m->pty.capture_last;
     f[6].text = m->pty.data;
     f[6].length = m->pty.length;
+    f[7].number = m->pty.browser;
+    break;
+  case CAI_PROTOCOL_COMMANDS:
+    f[0].number = m->commands_reset;
+    f[1].text = m->commands;
+    f[1].length = m->commands_length;
+    break;
+  case CAI_PROTOCOL_IMAGE:
+    if (m->image.operation > CAI_CLI_IMAGE_FAILED ||
+        m->image.length > CAI_CLI_IMAGE_CHUNK ||
+        (m->image.length && m->image.data == NULL))
+      return invalid(error);
+    f[0].number = m->image.operation;
+    f[1].number = m->image.offset;
+    f[2].text = m->image.data;
+    f[2].length = m->image.length;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (m->shell.operation < CAI_APP_SHELL_BEGIN ||
@@ -155,7 +179,9 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
     f[5].length = m->shell.length;
     break;
   case CAI_PROTOCOL_REQUEST:
-    if (r->operation < CAI_INPUT_OFFER || r->operation > CAI_INPUT_RESOLVE ||
+    if (r->operation < CAI_INPUT_OFFER ||
+        (r->operation > CAI_INPUT_RESOLVE &&
+         r->operation != CAI_INPUT_REPLACE) ||
         r->intent < CAI_INPUT_QUEUED || r->intent > CAI_INPUT_STEERING ||
         r->origin[0] != '\0')
       return invalid(error);
@@ -255,15 +281,41 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
     m->pty.a = (unsigned int)f[1].number;
     m->pty.b = (unsigned int)f[2].number;
     m->pty.share = (int)f[3].number;
+    m->pty.browser = (int)f[7].number;
     m->pty.capture_first = f[4].number;
     m->pty.capture_last = f[5].number;
-    if ((m->pty.share && m->pty.operation != CAI_CLI_PTY_OPEN) ||
+    if (((m->pty.share || m->pty.browser) &&
+         m->pty.operation != CAI_CLI_PTY_OPEN) ||
+        (m->pty.share && m->pty.browser) ||
         ((m->pty.capture_first != 0U || m->pty.capture_last != 0U) &&
          (m->pty.operation != CAI_CLI_PTY_EXIT || m->pty.capture_first == 0U ||
           m->pty.capture_last < m->pty.capture_first)))
       return invalid(error);
     m->pty.data = f[6].text;
     m->pty.length = f[6].length;
+    break;
+  case CAI_PROTOCOL_COMMANDS:
+    if (m->header.stream || m->header.request || m->header.conversation ||
+        m->header.sequence || (f[0].number != 0U && f[1].length != 0U))
+      return invalid(error);
+    m->commands_reset = (int)f[0].number;
+    m->commands = f[1].text;
+    m->commands_length = f[1].length;
+    break;
+  case CAI_PROTOCOL_IMAGE:
+    if (m->header.stream || !m->header.request || m->header.sequence ||
+        !m->header.conversation || f[0].number > CAI_CLI_IMAGE_FAILED ||
+        ((f[0].number == CAI_CLI_IMAGE_END ||
+          f[0].number == CAI_CLI_IMAGE_ABORT ||
+          f[0].number == CAI_CLI_IMAGE_CREDIT) &&
+         f[2].length != 0U) ||
+        (f[0].number != CAI_CLI_IMAGE_DATA &&
+         memchr(f[2].text, '\0', f[2].length) != NULL))
+      return invalid(error);
+    m->image.operation = (cai_cli_image_operation)f[0].number;
+    m->image.offset = f[1].number;
+    m->image.data = f[2].text;
+    m->image.length = f[2].length;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (f[0].number > CAI_APP_SHELL_FINISH || f[3].number > 255U)
@@ -277,7 +329,8 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
     m->shell.length = f[5].length;
     break;
   case CAI_PROTOCOL_REQUEST:
-    if (f[0].number > CAI_INPUT_RESOLVE || f[5].number > CAI_INPUT_STEERING)
+    if ((f[0].number > CAI_INPUT_RESOLVE && f[0].number != CAI_INPUT_REPLACE) ||
+        f[5].number > CAI_INPUT_STEERING)
       return invalid(error);
     r->request_id = m->header.request;
     r->operation = (cai_input_operation)f[0].number;

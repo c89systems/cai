@@ -388,6 +388,25 @@ static int cli_command_input(cli_state *state, const char *text) {
   return CAI_OK;
 }
 
+static void commands_start(cli_state *state, const char *command,
+                           size_t length) {
+  cai_cli_workspace_host_commands(state->workspace_host, 1, "\n$ ", 3U);
+  cai_cli_workspace_host_commands(state->workspace_host, 1, command, length);
+  cai_cli_workspace_host_commands(state->workspace_host, 1, "\n", 1U);
+}
+
+static void commands_exit(cli_state *state, int has_code, long long code,
+                          int has_signal, long long signal) {
+  char line[80];
+  if (has_signal)
+    snprintf(line, sizeof(line), "\n[signal %lld]\n", signal);
+  else if (has_code)
+    snprintf(line, sizeof(line), "\n[exit %lld]\n", code);
+  else
+    strcpy(line, "\n[command ended]\n");
+  cai_cli_workspace_host_commands(state->workspace_host, 1, line, strlen(line));
+}
+
 static int cli_shell_output(void *context, const char *bytes, size_t length,
                             int *accepted, cai_error *error) {
   cli_state *state = context;
@@ -405,6 +424,7 @@ static int cli_shell_output(void *context, const char *bytes, size_t length,
   rc = cai_agent_runtime_user_shell_write(state->runtime, bytes, length, error);
   if (rc != CAI_OK)
     return rc;
+  cai_cli_workspace_host_commands(state->workspace_host, 0, bytes, length);
   state->shell_offset += length;
   return CAI_OK;
 }
@@ -447,6 +467,7 @@ static int cli_shell_pump(cli_state *state, cai_error *error) {
     snprintf(message, sizeof(message), "**Shell command exited %d** (%.3fs).",
              state->shell.exit_code,
              (double)cai_cli_shell_elapsed(&state->shell) / 1000.0);
+    commands_exit(state, 1, state->shell.exit_code, 0, 0);
     cai_cli_shell_close(&state->shell);
     if (cli_markdown(state, message) != 0)
       return cai_cli_error(error, CAI_ERR_TRANSPORT,
@@ -497,6 +518,7 @@ static int cli_shell_start(cli_state *state, const char *command,
     cai_error_cleanup(&record_error);
     return rc;
   }
+  commands_start(state, command, strlen(command));
   return CAI_OK;
 }
 
@@ -982,6 +1004,16 @@ static int cli_event_body(void *context, const cai_agent_runtime_event *event,
     }
   }
   cli_log_event(state, event);
+  if (event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED)
+    commands_start(state, event->data, event->data_length);
+  else if (event->type == CAI_AGENT_EVENT_TERMINAL_OUTPUT)
+    cai_cli_workspace_host_commands(state->workspace_host, 0, event->data,
+                                    event->data_length);
+  else if (event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED ||
+           event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED)
+    commands_exit(state, event->terminal_has_exit_code,
+                  event->terminal_exit_code, event->terminal_has_signal,
+                  event->terminal_signal);
   if (event->type == CAI_AGENT_EVENT_TERMINAL_OUTPUT &&
       event->data_length != 0U && event->tool_call_id != NULL) {
     int forwarded =
@@ -1910,9 +1942,13 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     cai_cli_workspace_host_selection(state->workspace_host, cli_select_startup,
                                      state);
   if (rc == CAI_OK)
-    cai_cli_workspace_host_pty(state->workspace_host,
-                               state->options.environment,
-                               state->options.disable_tui_shell);
+    cai_cli_workspace_host_pty(
+        state->workspace_host, state->options.environment,
+        state->options.disable_tui_shell, state->options.browser_shell);
+  if (rc == CAI_OK)
+    cai_cli_workspace_host_images(state->workspace_host,
+                                  state->clipboard_directory,
+                                  (size_t)state->options.image_max_bytes);
   if (rc == CAI_OK)
     rc = cai_cli_workspace_host_ready(state->workspace_host, error);
   if (rc == CAI_OK) {
@@ -2057,6 +2093,13 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
   target.instance = instance;
   target.port = state->normal_options.web_port;
   target.replay_turns = state->options.replay_turns;
+  target.prompt_listener =
+      state->normal_options.headless ? state->options.prompt_listener : NULL;
+  target.prompt_advertise = state->options.prompt_advertise;
+  target.typing_ms = (long)state->options.simulate_typing_ms;
+  target.prompt_ipv6 = strcmp(state->options.proto, "tcpv6") == 0;
+  target.browser_shell = state->options.browser_shell;
+  target.image_limit = (size_t)state->options.image_max_bytes;
   pthread_mutex_lock(&state->bridge->lock);
   memcpy(instance, state->bridge->status.server_instance, sizeof(instance));
   pthread_mutex_unlock(&state->bridge->lock);
@@ -2065,12 +2108,15 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
 
 static int cli_webui_document(cli_state *state,
                               const cai_cli_web_status *status) {
-  char message[96];
+  char message[320];
   const char *text = "Web UI is off.\n";
   if (status->phase == CAI_CLI_WEB_RUNNING) {
     snprintf(message, sizeof(message),
              "Web UI is running at http://127.0.0.1:%u/\n",
              (unsigned int)status->port);
+    if (status->prompt_address[0] != '\0')
+      snprintf(message + strlen(message), sizeof(message) - strlen(message),
+               "\nBrowser TCP prompt listener: %s\n", status->prompt_address);
     text = message;
   } else if (status->phase == CAI_CLI_WEB_STARTING)
     text = "Web UI is starting.\n";

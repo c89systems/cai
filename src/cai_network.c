@@ -44,8 +44,8 @@ static void endpoint(const struct sockaddr *address, socklen_t size,
     snprintf(out, 192U, address->sa_family == AF_INET6 ? "[%s]:%s" : "%s:%s",
              host, port);
 }
-static int split_address(const char *input, int ipv6, char host[1025],
-                         char port[6], cai_error *e) {
+static int split_address(const char *input, int ipv6, int allow_ephemeral,
+                         char host[1025], char port[6], cai_error *e) {
   const char *begin, *end, *service;
   char *tail;
   unsigned long number;
@@ -73,8 +73,10 @@ static int split_address(const char *input, int ipv6, char host[1025],
     return cai_set_error(e, CAI_ERR_INVALID, "invalid network host or port");
   errno = 0;
   number = strtoul(service, &tail, 10);
-  if (errno || *tail || number == 0UL || number > 65535UL)
-    return cai_set_error(e, CAI_ERR_INVALID, "network port must be 1..65535");
+  if (errno || *tail || (!allow_ephemeral && number == 0UL) || number > 65535UL)
+    return cai_set_error(e, CAI_ERR_INVALID,
+                         allow_ephemeral ? "network port must be 0..65535"
+                                         : "network port must be 1..65535");
   if (length) {
     memcpy(host, begin, length);
     host[length] = '\0';
@@ -207,7 +209,8 @@ int cai_net_open(const cai_net_config *config, cai_net **out, cai_error *e) {
     return cai_set_error(e, CAI_ERR_NOMEM, "allocate network endpoint");
   }
   n->fd = -1;
-  rc = split_address(config->address, config->ipv6, host, port, e);
+  rc = split_address(config->address, config->ipv6,
+                     config->mode == CAI_NET_TCP_LISTEN, host, port, e);
   memset(&hints, 0, sizeof(hints));
   datagram = config->mode >= CAI_NET_MULTICAST_SEND;
   hints.ai_family = datagram ? AF_UNSPEC : config->ipv6 ? AF_INET6 : AF_INET;

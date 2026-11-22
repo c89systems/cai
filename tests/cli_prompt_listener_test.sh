@@ -15,17 +15,16 @@ expect 'Worked for'
 [[ $(requests) == 1 ]]
 jq -se 'any(.[] | .. | objects; .text? == "first line\nsecond line: € 😀\n")' "$root/peer/requests.jsonl" >/dev/null
 json "$root/feeder.jsonl" '.msg | contains("TCP")'
-# A partial socket receipt is editable but Enter cannot submit its prefix.
+# A partial receipt never reaches the editor or the owner queue.
 plan '{"plan":["TCP SECOND ANSWER"]}'
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf 'partial ' >&9
-expect_prompt partial
-send '\r'
-[[ $(requests) == 1 ]]
-send '\033\r'
-[[ $(requests) == 1 ]]
 # One active receipt owns the slot; a second must be rejected immediately.
 printf 'MUST NOT ARRIVE' | "$feeder" --feed-tcp "$port" >"$root/rejected.jsonl" 2>&1 || :
+expect 'TCP prompt connection rejected'
+absent "$term/prompt" 'partial'
+send '\r'
+[[ $(requests) == 1 ]]
 printf '\342\202' >&9
 printf '\254 complete' >&9
 exec 9>&-
@@ -38,6 +37,9 @@ printf 'bad\300\200' | "$feeder" --feed-tcp "$port" >"$root/invalid.jsonl" || :
 expect 'TCP prompt rejected'
 printf 'truncated\360\237' | "$feeder" --feed-tcp "$port" >"$root/truncated.jsonl" || :
 expect 'incomplete UTF-8'
+send ''
+printf 'bad\033suffix' | "$feeder" --feed-tcp "$port" >"$root/control.jsonl" || :
+expect 'unsupported control character'
 [[ $(requests) == 2 ]]
 # Empty receipts are inert; NUL and oversized receipts never admit a prefix.
 "$feeder" --feed-tcp "$port" </dev/null >"$root/empty.jsonl"
@@ -52,15 +54,17 @@ expect 'prompt size limit'
 # Escape cancels a partial receipt, and its eventual close cannot submit it.
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf 'CANCEL ME' >&9
-expect_prompt 'CANCEL ME'
+send '/status\r'; expect 'Session ID'
+absent "$term/prompt" 'CANCEL ME'
 send '\033'
 expect 'TCP prompt receipt cancelled'
 exec 9>&-
 [[ $(requests) == 2 ]]
-# A detected reset discards already displayed text, just as a validation error.
+# A detected reset discards the receipt before native simulation.
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf 'RESET PARTIAL' >&9
-expect_prompt 'RESET PARTIAL'
+send '/status\r'; expect 'Session ID'
+absent "$term/prompt" 'RESET PARTIAL'
 "$network_fixture" reset-fd 9
 exec 9>&-
 expect 'TCP prompt receive failed'
@@ -82,17 +86,28 @@ terminal_close
 # A fragmented scalar must still progress under paced insertion.
 port=$("$network_fixture" port)
 plan '{"plan":["PACED ANSWER"]}'
-terminal_start -N --prompt-listener "$port" --simulate-typing 2
+terminal_start -N --prompt-listener "$port" --simulate-typing 80
 expect "TCP prompt listener: 127.0.0.1:$port"
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf '\360' >&9
 printf '\237\230\200 paced input' >&9
 exec 9>&-
 expect 'PACED ANSWER'
+# Escape during native typing clears the simulated draft and stops admission.
+printf 'STOP SIMULATION BEFORE IT CAN FINISH' |
+  "$feeder" --feed-tcp "$port" >"$root/simulation.jsonl"
+expect_prompt 'STOP'
+send '\033'
+no_simulation_draft() { ! has "$term/prompt" 'STOP'; }
+wait_for no_simulation_draft
+send '/status\r'; expect 'Session ID'
+absent "$term/prompt" 'STOP SIMULATION'
+[[ $(requests) == 4 ]]
 # Quit must discard unfinished remote text rather than save it in recall.
 exec 9<>"/dev/tcp/127.0.0.1/$port"
 printf 'NEVER RECALL THIS PARTIAL' >&9
-expect_prompt 'NEVER RECALL THIS PARTIAL'
+send '/status\r'; expect 'Session ID'
+absent "$term/prompt" 'NEVER RECALL THIS PARTIAL'
 send '\033q'
 wait_for test -s "$term/status"
 wait "$terminal_pid" || fail 'Terminal CLI failed'
@@ -105,7 +120,7 @@ unset CAI_TEST_TERMINAL_EVENT_FD
 exec 9>&-
 terminal_start
 send '\033[A'
-expect_prompt 'paced input'
+expect_prompt '/status'
 absent "$term/prompt" 'NEVER RECALL'
 terminal_close
 logs

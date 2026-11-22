@@ -15,7 +15,8 @@ typedef enum cai_net_mode {
 } cai_net_mode;
 typedef struct cai_net_config {
   cai_net_mode mode;
-  /** PORT, :PORT, HOST:PORT or [IPv6]:PORT. Borrowed during open. */
+  /** PORT, :PORT, HOST:PORT or [IPv6]:PORT. A TCP listener may select port
+   * 0 for a free OS-assigned port. Borrowed during open. */
   const char *address;
   /** TCP family; multicast infers its family from the destination. */
   int ipv6;

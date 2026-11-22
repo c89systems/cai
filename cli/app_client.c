@@ -16,6 +16,10 @@ struct cai_app_client {
   cai_app_network_event_fn network_handler;
   void *network_context;
   cai_cli_pty_receive_fn pty_handler;
+  cai_cli_commands_fn commands_handler;
+  void *commands_context;
+  cai_cli_image_receive_fn image_handler;
+  void *image_context;
   void *pty_context;
   cai_workspace_client *socket;
   cai_cli_input_wire_decoder *decoder;
@@ -230,6 +234,8 @@ static int receive(void *context, const cai_protocol_event *event,
       event->header->kind != CAI_PROTOCOL_QUEUE_END &&
       event->header->kind != CAI_PROTOCOL_QUEUE_CHANGE &&
       event->header->kind != CAI_PROTOCOL_PTY &&
+      event->header->kind != CAI_PROTOCOL_COMMANDS &&
+      event->header->kind != CAI_PROTOCOL_IMAGE &&
       event->header->kind != CAI_PROTOCOL_RESULT)
     return invalid(error);
   rc = cai_cli_input_wire_decode(client->decoder, event, &m, error);
@@ -240,6 +246,18 @@ static int receive(void *context, const cai_protocol_event *event,
            : client->pty_handler != NULL
                ? client->pty_handler(client->pty_context, m->header.request,
                                      &m->pty, error)
+               : CAI_OK;
+  if (m->header.kind == CAI_PROTOCOL_COMMANDS)
+    return client->commands_handler != NULL
+               ? client->commands_handler(client->commands_context,
+                                          m->commands_reset, m->commands,
+                                          m->commands_length, error)
+               : invalid(error);
+  if (m->header.kind == CAI_PROTOCOL_IMAGE)
+    return m->image.operation < CAI_CLI_IMAGE_CREDIT ? invalid(error)
+           : client->image_handler != NULL
+               ? client->image_handler(client->image_context, m->header.request,
+                                       &m->image, error)
                : CAI_OK;
   o = m->observation;
   rc = cai_workspace_client_get_state(client->socket, &client->state.transport,
@@ -499,6 +517,42 @@ static int send(cai_app_client *client, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+int cai_cli_app_client_commands(cai_app_client *client,
+                                cai_cli_commands_fn receive_commands,
+                                void *context, cai_error *error) {
+  cai_cli_input_wire_message message;
+  int rc;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_COMMANDS;
+  rc = send(client, &message, error);
+  if (rc == CAI_OK) {
+    client->commands_handler = receive_commands;
+    client->commands_context = context;
+  }
+  return rc;
+}
+int cai_cli_app_client_image(cai_app_client *client, uint64_t id,
+                             const cai_input_scope *scope,
+                             const cai_cli_image_frame *frame,
+                             cai_error *error) {
+  cai_cli_input_wire_message message;
+  int rc = valid(client, error);
+  if (rc != CAI_OK)
+    return rc;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_IMAGE;
+  message.header.request = id;
+  message.header.generation = scope->generation;
+  message.header.conversation = scope->conversation;
+  message.image = *frame;
+  return send(client, &message, error);
+}
+void cai_cli_app_client_image_receiver(cai_app_client *client,
+                                       cai_cli_image_receive_fn receive_image,
+                                       void *context) {
+  client->image_handler = receive_image;
+  client->image_context = context;
 }
 int cai_cli_app_client_pty(cai_app_client *client, uint64_t id,
                            uint64_t generation, const cai_cli_pty_frame *frame,

@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <softline/transcript.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,7 @@ typedef struct frontend_view {
   char displayed_collection[21];
   uint64_t displayed_position, displayed_sequence;
   sl_watch_id_t socket_watch, boot_watch, timer_watch, wake_watch;
+  sl_transcript_id_t commands;
   int socket_fd, boot_fd;
   int activity_known, activity_busy;
   int history_loaded;
@@ -98,6 +100,7 @@ typedef struct frontend {
   cai_cli_status status;
   cai_cli_replay_tools *tools;
   frontend_view *views, *current;
+  frontend_view *commands_view;
   cai_cli_theme theme;
   long long theme_offsets[3];
   int full_output;
@@ -148,6 +151,12 @@ typedef struct frontend {
   cai_cli_prompt_listener *prompt_listener;
   int prompt_announced;
   cai_cli_prompt_send *prompt_send;
+  sl_t *image_editor;
+  sl_image_paste_id_t image_local;
+  uint64_t image_transfer;
+  cai_input_scope image_scope;
+  int image_credit;
+  char image_notice[224];
   cai_protocol_header prompt_send_scope;
   sl_watch_id_t send_watch;
   sl_t *send_editor;
@@ -353,7 +362,8 @@ static void save_submission(void *context, const cai_input_request *request) {
   cai_error local;
   recall_pending *pending = NULL;
   if (request->operation == CAI_INPUT_OFFER &&
-      cai_cli_prompt_listener_submission(f->prompt_listener, &remote)) {
+      cai_cli_prompt_listener_submission(f->prompt_listener, request->text,
+                                         &remote)) {
     original.conversation = remote.epoch;
     original.generation = remote.generation;
     cai_cli_input_socket_offer_scope(f->queue, &original);
@@ -1083,6 +1093,102 @@ static int execution(void *context, const cai_app_execution_event *event,
   return rc;
 }
 
+static int commands_output(void *context, int reset, const void *data,
+                           size_t length, cai_error *error) {
+  frontend *f = context;
+  int rc;
+  if (f->current == NULL || f->current->commands == 0U)
+    return CAI_OK;
+  rc = reset ? sl_transcript_reset(f->ui->sl, f->current->commands)
+             : sl_transcript_write(f->ui->sl, f->current->commands,
+                                   SL_TRANSCRIPT_VT, data, length);
+  return rc == SL_OK ? CAI_OK
+                     : cai_cli_error(error, CAI_ERR_TRANSPORT,
+                                     "render workspace Commands view");
+}
+
+static int image_result(void *context, uint64_t transfer,
+                        const cai_cli_image_frame *frame, cai_error *error) {
+  frontend *f = context;
+  (void)error;
+  if (f->image_editor == NULL || transfer != f->image_transfer)
+    return CAI_OK;
+  if (frame->operation == CAI_CLI_IMAGE_CREDIT) {
+    f->image_credit = 1;
+    (void)sl_image_paste_resume(f->image_editor, f->image_local);
+  } else {
+    const char *path =
+        frame->operation == CAI_CLI_IMAGE_STORED ? frame->data : NULL;
+    if (sl_image_paste_complete(f->image_editor, f->image_local, path,
+                                path == NULL ? frame->data : NULL) != SL_OK) {
+      snprintf(f->image_notice, sizeof(f->image_notice),
+               "Clipboard image failed: %s",
+               path == NULL ? frame->data : "Invalid owner clipboard path.");
+      (void)sl_image_paste_cancel(f->image_editor, f->image_local);
+    }
+  }
+  return CAI_OK;
+}
+
+static int capture_image(void *context, const sl_image_paste_event_t *event) {
+  frontend *f = context;
+  cai_cli_image_frame frame;
+  cai_app_client_state current;
+  int rc;
+  memset(&frame, 0, sizeof(frame));
+  if (event->operation == SL_IMAGE_PASTE_ABORT && event->reason != NULL &&
+      f->client != NULL && f->image_notice[0] == '\0')
+    snprintf(f->image_notice, sizeof(f->image_notice),
+             "Clipboard image failed: %s", event->reason);
+  if (event->operation == SL_IMAGE_PASTE_BEGIN) {
+    if (!f->ready || f->image_editor != NULL ||
+        f->image_transfer == UINT64_MAX ||
+        cai_app_client_get_state(f->client, &current, NULL) != CAI_OK ||
+        current.transport.attachment != current.transport.controller ||
+        event->media_type == NULL)
+      return SL_ERROR_NOT_READY;
+    ++f->image_transfer;
+    f->image_scope.conversation = current.conversation;
+    f->image_scope.generation = current.transport.generation;
+    f->image_local = event->id;
+    f->image_editor = f->ui->sl;
+    f->image_credit = 0;
+    frame.operation = CAI_CLI_IMAGE_BEGIN;
+    frame.data = event->media_type;
+    frame.length = strlen(event->media_type);
+  } else if (f->image_editor == NULL || event->id != f->image_local)
+    return SL_ERROR_INVALID;
+  else if (event->operation == SL_IMAGE_PASTE_DONE) {
+    f->image_editor = NULL;
+    return SL_OK;
+  } else if (event->operation == SL_IMAGE_PASTE_ABORT) {
+    frame.operation = CAI_CLI_IMAGE_ABORT;
+    f->image_editor = NULL;
+    if (f->client == NULL)
+      return SL_OK;
+  } else if (event->operation == SL_IMAGE_PASTE_DATA) {
+    if (!f->image_credit)
+      return SL_ERROR_NOT_READY;
+    frame.operation = CAI_CLI_IMAGE_DATA;
+    frame.offset = event->offset;
+    frame.data = (const char *)event->data;
+    frame.length = event->length;
+    f->image_credit = 0;
+  } else {
+    frame.operation = CAI_CLI_IMAGE_END;
+    frame.offset = event->offset;
+  }
+  rc = cai_cli_app_client_image(f->client, f->image_transfer, &f->image_scope,
+                                &frame, NULL);
+  if (rc != CAI_OK && event->operation == SL_IMAGE_PASTE_BEGIN)
+    f->image_editor = NULL;
+  if (rc == CAI_OK) {
+    char byte = 'i';
+    (void)write(f->wake[1], &byte, 1U);
+  }
+  return rc == CAI_OK ? SL_OK : SL_ERROR_IO;
+}
+
 static int connect_target(frontend *f) {
   int rc;
   cai_app_client_config config = f->target;
@@ -1096,7 +1202,10 @@ static int connect_target(frontend *f) {
   config.prompt_history_context = f;
   config.catalog = catalog;
   config.catalog_context = f;
+  f->commands_view = NULL;
   rc = cai_app_client_open(&config, clock_ms(), &f->client, &f->error);
+  if (rc == CAI_OK)
+    cai_cli_app_client_image_receiver(f->client, image_result, f);
   if (rc == CAI_OK)
     rc = cai_app_client_network_handler(f->client, network_event, f, &f->error);
   if (rc == CAI_OK)
@@ -1269,6 +1378,11 @@ static int event_ready(sl_t *sl, const sl_watch_event_t *event, void *context) {
 static void editor_idle(sl_t *editor, void *context) {
   frontend *f = context;
   frontend *parked;
+  if (f->image_notice[0] != '\0') {
+    if (notice(f, f->image_notice) != 0)
+      f->failed = 1;
+    f->image_notice[0] = '\0';
+  }
   if (f->quit_deadline != 0U) {
     int pending = queue_settling(f);
     if (pending > 0 && clock_ms() < f->quit_deadline)
@@ -1279,7 +1393,6 @@ static void editor_idle(sl_t *editor, void *context) {
     (void)sl_suspend(editor);
     return;
   }
-  cai_cli_prompt_listener_idle(f->prompt_listener);
   if (f->queue != NULL &&
       cai_cli_input_socket_idle(f->queue, editor, &f->error) != CAI_OK) {
     f->failed = f->quit = 1;
@@ -1556,6 +1669,13 @@ static int service(frontend *f) {
       }
       return status(f) == 0 ? interests(f) : -1;
     }
+    if (f->state.transport.phase == CAI_WORKSPACE_CONNECTED &&
+        f->commands_view != f->current) {
+      if (cai_cli_app_client_commands(f->client, commands_output, f,
+                                      &f->error) != CAI_OK)
+        return -1;
+      f->commands_view = f->current;
+    }
     if (f->state.transport.phase == CAI_WORKSPACE_CONNECTED && !f->bound &&
         !f->awaiting_bind) {
       if (f->startup_select)
@@ -1693,8 +1813,10 @@ static int enter_key(sl_t *sl, sl_key_t key, void *context,
                      sl_key_action_t *action) {
   frontend *f = context;
   (void)key;
-  if (cai_cli_prompt_listener_draft(f->prompt_listener)) {
-    *action = SL_KEY_ACTION_HANDLED;
+  /* Softline emits ordinary Enter when simulation finishes. TCP prompts
+   * go to the owner queue, including text that names a frontend command. */
+  if (cai_cli_prompt_listener_simulated(f->prompt_listener, sl_buffer(sl))) {
+    *action = SL_KEY_ACTION_PASS;
     return SL_OK;
   }
   if (!sl->history_search_active(sl) &&
@@ -1790,38 +1912,14 @@ static void park_view(frontend *f) {
   v->boot_fd = f->boot_fd;
 }
 
-/** Clipboard capture belongs to this frontend, using its configured cache
- * rather than the attached owner's paths or Softline's unrelated defaults. */
-static int configure_clipboard(frontend *f) {
-  const char *directory = f->options->clipboard_dir;
-  char *path;
-  size_t length;
-  int rc;
-  if (directory == NULL || directory[0] == '\0')
-    return CAI_OK;
-  length = strlen(directory);
-  if (length > (size_t)-1 - 3U)
-    return cai_cli_error(&f->error, CAI_ERR_LIMIT,
-                         "clipboard directory is too long");
-  path = malloc(length + 3U);
-  if (path == NULL)
-    return cai_cli_error(&f->error, CAI_ERR_NOMEM,
-                         "allocate clipboard path template");
-  memcpy(path, directory, length);
-  memcpy(path + length, "/*", 3U);
-  rc = sl_set_image_paste_path_template(f->ui->sl, path);
-  free(path);
-  return rc == SL_OK ? CAI_OK
-                     : cai_cli_error(&f->error, CAI_ERR_INVALID,
-                                     "configure frontend clipboard path");
-}
-
 static int select_view(frontend *f, const char *session) {
   frontend_view *v;
   sl_config_t config;
   int fresh = 0;
   int same_session = f->current != NULL && session != NULL &&
                      strcmp(f->current->session, session) == 0;
+  if (f->image_editor != NULL && !same_session)
+    (void)sl_image_paste_cancel(f->image_editor, f->image_local);
   f->child_theme_scope = 0;
   if (f->current != NULL || session != NULL)
     f->greeting_resumed = session != NULL;
@@ -1879,13 +1977,20 @@ static int select_view(frontend *f, const char *session) {
     cai_cli_input_socket_set_wakeup(f->queue, f->wake[1]);
     cai_cli_input_socket_prompt(f->queue, save_submission, f);
     sl_config_init(&config);
+    config.image_paste_callback = capture_image;
+    config.image_paste_context = f;
+    config.image_paste_max_bytes = f->options->image_max_bytes != 0
+                                       ? (size_t)f->options->image_max_bytes
+                                       : (size_t)INT_MAX;
     config.prompt_theme =
         getenv("NO_COLOR") != NULL ? SL_PROMPT_THEME_PLAIN : f->theme.prompt;
     config.line_max_len = CAI_CLI_INPUT_TEXT_MAX;
     cai_cli_input_adapter_configure(cai_cli_input_socket_adapter(f->queue),
                                     &config);
     f->ui->sl = sl_create_with_config(&config);
-    if (f->ui->sl == NULL || configure_clipboard(f) != CAI_OK ||
+    if (f->ui->sl == NULL ||
+        sl_transcript_add(f->ui->sl, "Commands", 32, 120, &v->commands) !=
+            SL_OK ||
         cai_cli_input_adapter_bind(cai_cli_input_socket_adapter(f->queue),
                                    f->ui->sl, &f->error) != CAI_OK ||
         sl_set_statusline(f->ui->sl, 1, 0) != SL_OK ||
@@ -3045,6 +3150,7 @@ done:
       }
     }
     cai_app_client_close(f->client);
+    f->client = NULL;
     park_view(f);
     while (f->views != NULL) {
       frontend_view *v = f->views;

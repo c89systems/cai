@@ -109,13 +109,15 @@ int cai_input_record_json(const cai_input_record *record, char **out,
   doc.request_text = record->request.text != NULL &&
                      record->type == CAI_INPUT_RECORD_REQUEST &&
                      (record->request.operation == CAI_INPUT_OFFER ||
-                      record->request.operation == CAI_INPUT_END_EDIT);
+                      record->request.operation == CAI_INPUT_END_EDIT ||
+                      record->request.operation == CAI_INPUT_REPLACE);
   /* Claims refer to an immutable pending revision. Do not rewrite its input
    * payload just to remove it; recovery already owns that accepted text. */
   doc.entry_text = record->entry.text != NULL &&
                    record->type == CAI_INPUT_RECORD_REQUEST &&
                    (record->request.operation == CAI_INPUT_OFFER ||
-                    record->request.operation == CAI_INPUT_END_EDIT);
+                    record->request.operation == CAI_INPUT_END_EDIT ||
+                    record->request.operation == CAI_INPUT_REPLACE);
   /* Only the temporary serialization view borrows this const string. */
   if (doc.entry_text || doc.request_text)
     memcpy(&doc.text,
@@ -171,9 +173,8 @@ int cai_input_record_parse(const char *json, cai_input_record *out,
   }
   if (doc.type < CAI_INPUT_RECORD_CLIENT ||
       doc.type > CAI_INPUT_RECORD_RELEASE || doc.operation < CAI_INPUT_OFFER ||
-      doc.operation > CAI_INPUT_FORGET_ORIGIN ||
-      doc.intent < CAI_INPUT_QUEUED || doc.intent > CAI_INPUT_STEERING ||
-      doc.policy_intent < CAI_INPUT_QUEUED ||
+      doc.operation > CAI_INPUT_REPLACE || doc.intent < CAI_INPUT_QUEUED ||
+      doc.intent > CAI_INPUT_STEERING || doc.policy_intent < CAI_INPUT_QUEUED ||
       doc.policy_intent > CAI_INPUT_STEERING ||
       doc.entry_intent < CAI_INPUT_QUEUED ||
       doc.entry_intent > CAI_INPUT_STEERING ||

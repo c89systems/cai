@@ -146,7 +146,9 @@ for config in '{"image_type":null}' '{"image_type":"image/png","payload":"bm90IG
   count=$(find "$paste_dir" -type f | wc -l)
   plan '{"plan":["UNCHANGED DRAFT DONE"]}'
   terminal_start -N
-  send 'unchanged-draft\026\r'; expect 'UNCHANGED DRAFT DONE'
+  send 'unchanged-draft\026'; expect 'Clipboard image failed'
+  expect_prompt 'unchanged-draft'
+  send '\r'; expect 'UNCHANGED DRAFT DONE'
   tail -1 "$root/peer/requests.jsonl" >"$root/draft-request"
   contains "$root/draft-request" unchanged-draft
   [[ $(find "$paste_dir" -type f | wc -l) == "$count" ]]

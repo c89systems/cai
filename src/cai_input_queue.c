@@ -368,14 +368,14 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
   record->request.enabled = request->enabled != 0;
   result_set(&record->result, request->request_id, CAI_INPUT_REJECTED,
              CAI_ERR_INVALID, "invalid input queue request");
-  if ((unsigned int)request->operation >
-          (unsigned int)CAI_INPUT_FORGET_ORIGIN ||
+  if ((unsigned int)request->operation > (unsigned int)CAI_INPUT_REPLACE ||
       memchr(request->origin, '\0', sizeof(request->origin)) == NULL)
     return CAI_OK;
   prepared->node =
       find_node(queue, request->item_id, &prepared->previous, &prepared->index);
-  if (request->operation >= CAI_INPUT_BEGIN_EDIT &&
-      request->operation <= CAI_INPUT_SET_INTENT) {
+  if ((request->operation >= CAI_INPUT_BEGIN_EDIT &&
+       request->operation <= CAI_INPUT_SET_INTENT) ||
+      request->operation == CAI_INPUT_REPLACE) {
     if (prepared->node == NULL || request->item_revision == 0U ||
         prepared->node->value.revision != request->item_revision) {
       deny(prepared, CAI_ERR_INVALID, "item changed or was already claimed");
@@ -383,6 +383,10 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
     }
     record->entry = prepared->node->value;
     record->entry.text = prepared->node->text;
+    if (request->operation == CAI_INPUT_REPLACE && record->entry.edit_held) {
+      deny(prepared, CAI_ERR_INVALID, "item is already being edited");
+      return CAI_OK;
+    }
     if (record->entry.edit_held && request->operation != CAI_INPUT_BEGIN_EDIT &&
         (record->entry.edit_owner != client ||
          record->entry.edit_token != request->edit_token)) {
@@ -505,13 +509,17 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
     record->entry.edit_owner = client;
     record->entry.edit_token = queue->token + 1U;
     break;
-  case CAI_INPUT_END_EDIT:
+  case CAI_INPUT_REPLACE:
+  case CAI_INPUT_END_EDIT: {
+    cai_input_request effective = *request;
     if (!text_valid(queue, request->text)) {
       deny(prepared, CAI_ERR_LIMIT,
            "replacement must be nonempty and within its limit");
       return CAI_OK;
     }
-    rc = policy_for(queue, request, request->text, restored, &record->policy,
+    if (request->operation == CAI_INPUT_REPLACE)
+      effective.intent = record->entry.intent;
+    rc = policy_for(queue, &effective, request->text, restored, &record->policy,
                     error);
     if (rc != CAI_OK)
       return rc;
@@ -523,8 +531,10 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
     record->entry.action = record->policy.action;
     record->entry.independent = record->policy.independent;
     record->entry.ready = 0;
-    if (request->intent == CAI_INPUT_STEERING && !record->entry.held)
+    if (request->operation == CAI_INPUT_END_EDIT &&
+        request->intent == CAI_INPUT_STEERING && !record->entry.held)
       record->entry.stopped = 0;
+  }
     /* fall through */
   case CAI_INPUT_ABORT_EDIT:
     record->entry.edit_held = 0;
@@ -646,6 +656,7 @@ static void apply_request(cai_input_queue *queue, input_prepared *prepared,
     emit_change(queue, CAI_INPUT_UPSERT, queue->count - 1U, node, record, live);
     break;
   case CAI_INPUT_BEGIN_EDIT:
+  case CAI_INPUT_REPLACE:
   case CAI_INPUT_END_EDIT:
   case CAI_INPUT_ABORT_EDIT:
   case CAI_INPUT_APPROVE:
@@ -1050,7 +1061,7 @@ int cai_input_queue_admit(cai_input_queue_client *client,
   if (client == NULL || !client->attached || request == NULL ||
       result == NULL || request->request_id == 0U ||
       request->operation < CAI_INPUT_OFFER ||
-      request->operation > CAI_INPUT_FORGET_ORIGIN ||
+      request->operation > CAI_INPUT_REPLACE ||
       memchr(request->origin, '\0', sizeof(request->origin)) == NULL)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "input queue request is incomplete");
@@ -1122,7 +1133,8 @@ int cai_input_queue_admit(cai_input_queue_client *client,
     if (rc == CAI_OK && prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
         prepared.record.request.text != NULL &&
         (request->operation == CAI_INPUT_OFFER ||
-         request->operation == CAI_INPUT_END_EDIT))
+         request->operation == CAI_INPUT_END_EDIT ||
+         request->operation == CAI_INPUT_REPLACE))
       rc = reserve_input_event(
           prepared.append != NULL ? prepared.append : prepared.node, &local);
     if (rc != CAI_OK) {
@@ -1157,7 +1169,8 @@ int cai_input_queue_admit(cai_input_queue_client *client,
         prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
         prepared.record.request.text != NULL &&
         (request->operation == CAI_INPUT_OFFER ||
-         request->operation == CAI_INPUT_END_EDIT)) {
+         request->operation == CAI_INPUT_END_EDIT ||
+         request->operation == CAI_INPUT_REPLACE)) {
       input_node *node = find_node(queue, prepared.record.entry.id, NULL, NULL);
       node->input_events[node->input_event_count++] = position;
     }
@@ -1320,7 +1333,8 @@ int cai_input_queue_restore(cai_input_queue *queue,
           prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
           prepared.record.request.text != NULL &&
           (record->request.operation == CAI_INPUT_OFFER ||
-           record->request.operation == CAI_INPUT_END_EDIT))
+           record->request.operation == CAI_INPUT_END_EDIT ||
+           record->request.operation == CAI_INPUT_REPLACE))
         rc = reserve_input_event(
             prepared.append != NULL ? prepared.append : prepared.node, error);
       if (rc != CAI_OK) {
@@ -1341,7 +1355,8 @@ int cai_input_queue_restore(cai_input_queue *queue,
       apply_request(queue, &prepared, 0);
       if (position != 0U && prepared.record.request.text != NULL &&
           (record->request.operation == CAI_INPUT_OFFER ||
-           record->request.operation == CAI_INPUT_END_EDIT)) {
+           record->request.operation == CAI_INPUT_END_EDIT ||
+           record->request.operation == CAI_INPUT_REPLACE)) {
         node = find_node(queue, prepared.record.entry.id, NULL, NULL);
         node->input_events[node->input_event_count++] = position;
       }

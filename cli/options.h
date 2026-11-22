@@ -65,9 +65,10 @@ typedef struct cai_cli_options {
   int prefer_native_pager;
   const char *prompt_listener, *prompt_advertise, *proto;
   long long simulate_typing_ms;
+  long long image_max_bytes;
   int prompt_listener_explicit;
   int network_tools, disable_event_stream_listener;
-  int disable_tui_shell;
+  int disable_tui_shell, browser_shell;
   const char *event_multicast, *event_multicast_base, *ip_multicast_if;
   long event_multicast_count, event_multicast_port, ip_multicast_ttl;
   int disable_multicast_loop;

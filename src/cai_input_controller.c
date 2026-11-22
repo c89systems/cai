@@ -578,9 +578,11 @@ static int authorize(cai_input_connection *connection, uint64_t generation,
   admission.generation = generation;
   admission.producer = cai_input_queue_client_id(connection->client);
   admission.request = request;
-  if (request != NULL && request->operation >= CAI_INPUT_BEGIN_EDIT &&
-      request->operation <= CAI_INPUT_SET_INTENT && request->item_id != 0U &&
-      controller->queue != NULL &&
+  if (request != NULL &&
+      ((request->operation >= CAI_INPUT_BEGIN_EDIT &&
+        request->operation <= CAI_INPUT_SET_INTENT) ||
+       request->operation == CAI_INPUT_REPLACE) &&
+      request->item_id != 0U && controller->queue != NULL &&
       cai_input_queue_lookup(controller->queue, request->item_id, &entry,
                              NULL) == CAI_OK)
     admission.entry = &entry;
@@ -669,7 +671,8 @@ int cai_input_connection_request(cai_input_connection *connection,
   int slot;
   if (connection == NULL || scope == NULL || request == NULL ||
       request->request_id == 0U || request->operation < CAI_INPUT_OFFER ||
-      request->operation > CAI_INPUT_RESOLVE)
+      (request->operation > CAI_INPUT_RESOLVE &&
+       request->operation != CAI_INPUT_REPLACE))
     return cai_set_error(error, CAI_ERR_INVALID,
                          "input request identity and operation are required");
   if (request->text != NULL) {

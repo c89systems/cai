@@ -3,6 +3,7 @@
 #include "catalog_wire.h"
 #include "commands.h"
 #include "identity.h"
+#include "image_upload.h"
 #include "input_wire.h"
 #include "log.h"
 #include "network_wire.h"
@@ -15,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#define COMMANDS_CAPACITY (64U * 1024U)
 
 typedef struct host_peer {
   cai_cli_workspace_host *host;
@@ -46,14 +49,23 @@ typedef struct host_peer {
   int catalog_phase;
   void *pty;
   uint64_t pty_id, pty_generation;
-  int pty_closing, pty_shared;
+  int pty_closing, pty_shared, pty_browser;
+  uint64_t commands_cursor;
+  int commands_reset;
+  cai_cli_image_upload *upload;
+  uint64_t image_id, image_generation, image_session, image_deadline;
 } host_peer;
 struct cai_cli_workspace_host {
   cai_workspace_server *server;
   cai_app_bridge *bridge;
   const char *directory;
   cai_environment *pty_environment;
-  int pty_disabled;
+  int pty_disabled, browser_pty_enabled;
+  unsigned char *commands;
+  uint64_t commands_end;
+  int commands_cr;
+  const char *clipboard_directory;
+  size_t image_limit;
   pslog_logger *logger;
   cai_input_controller_config admission;
   cai_input_controller *input;
@@ -98,6 +110,67 @@ static int send_message(host_peer *peer, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+
+void cai_cli_workspace_host_commands(cai_cli_workspace_host *host, int text,
+                                     const void *data, size_t length) {
+  const unsigned char *bytes = data;
+  size_t i;
+  if (host == NULL || length == 0U)
+    return;
+  if (host->commands == NULL) {
+    host->commands = malloc(COMMANDS_CAPACITY);
+    if (host->commands == NULL)
+      return;
+  }
+  for (i = 0U; i < length; ++i) {
+    unsigned char byte = bytes[i];
+    if (text && ((byte < ' ' && byte != '\n' && byte != '\t') || byte == 0x7fU))
+      byte = '?';
+    if (byte == '\n' && !host->commands_cr)
+      host->commands[host->commands_end++ % COMMANDS_CAPACITY] = '\r';
+    host->commands[host->commands_end++ % COMMANDS_CAPACITY] = byte;
+    host->commands_cr = byte == '\r';
+  }
+}
+
+static int commands_pending(const host_peer *peer) {
+  return peer->commands_cursor != 0U &&
+         (peer->commands_reset ||
+          peer->commands_cursor - 1U < peer->host->commands_end);
+}
+
+static int output_commands(host_peer *peer, cai_error *error) {
+  cai_cli_workspace_host *host = peer->host;
+  cai_cli_input_wire_message message;
+  uint64_t first = host->commands_end > COMMANDS_CAPACITY
+                       ? host->commands_end - COMMANDS_CAPACITY
+                       : 0U;
+  uint64_t cursor = peer->commands_cursor - 1U;
+  int rc;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_COMMANDS;
+  if (cursor < first || peer->commands_reset) {
+    message.commands_reset = 1;
+    cursor = first;
+  } else {
+    size_t at = (size_t)(cursor % COMMANDS_CAPACITY);
+    uint64_t available = host->commands_end - cursor;
+    size_t length = COMMANDS_CAPACITY - at;
+    if (length > CAI_CLI_COMMANDS_CHUNK)
+      length = CAI_CLI_COMMANDS_CHUNK;
+    if (length > available)
+      length = (size_t)available;
+    message.commands = host->commands + at;
+    message.commands_length = length;
+    cursor += length;
+  }
+  rc = send_message(peer, &message, error);
+  if (rc == CAI_OK) {
+    peer->commands_reset = 0;
+    peer->commands_cursor = cursor + 1U;
+  }
+  return rc;
 }
 static int send_pty(host_peer *peer, uint64_t id,
                     const cai_cli_pty_frame *frame, cai_error *error) {
@@ -363,6 +436,115 @@ static int clock_ms(uint64_t *out, cai_error *error) {
   *out = (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
   return CAI_OK;
 }
+
+static void close_image(host_peer *peer) {
+  cai_cli_image_upload_close(peer->upload);
+  peer->upload = NULL;
+  peer->image_deadline = 0U;
+}
+
+static int send_image(host_peer *peer, const cai_protocol_header *request,
+                      cai_cli_image_operation operation, uint64_t offset,
+                      const char *data, cai_error *error) {
+  cai_cli_input_wire_message reply;
+  memset(&reply, 0, sizeof(reply));
+  reply.header.kind = CAI_PROTOCOL_IMAGE;
+  reply.header.request = request->request;
+  reply.header.conversation = request->conversation;
+  reply.image.operation = operation;
+  reply.image.offset = offset;
+  reply.image.data = data;
+  reply.image.length = data != NULL ? strlen(data) : 0U;
+  return send_message(peer, &reply, error);
+}
+
+static int image_request(host_peer *peer, const cai_cli_input_wire_message *m,
+                         cai_error *error) {
+  cai_cli_workspace_host *host = peer->host;
+  const cai_protocol_header *h = &m->header;
+  const cai_cli_image_frame *frame = &m->image;
+  cai_error local;
+  unsigned long long session = 0U;
+  uint64_t now = 0U, offset = 0U;
+  const char *path = NULL;
+  int rc;
+  if (frame->operation >= CAI_CLI_IMAGE_CREDIT)
+    return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                         "Invalid clipboard request direction");
+  if (frame->operation == CAI_CLI_IMAGE_ABORT) {
+    if (h->request == peer->image_id)
+      close_image(peer);
+    return CAI_OK;
+  }
+  cai_error_init(&local);
+  rc = cai_workspace_server_authorize(host->server, peer->attachment,
+                                      h->generation, &local);
+  if (rc == CAI_OK && host->input != NULL)
+    rc = cai_input_controller_conversation(host->input, &session, &local);
+  if (rc == CAI_OK && (session == 0U || h->conversation != session))
+    rc = cai_cli_error(&local, CAI_ERR_INVALID, "Clipboard session changed");
+  if (rc == CAI_OK)
+    rc = clock_ms(&now, &local);
+  if (rc == CAI_OK && frame->operation == CAI_CLI_IMAGE_BEGIN) {
+    if (h->request <= peer->image_id || peer->upload != NULL)
+      rc = cai_cli_error(&local, CAI_ERR_INVALID,
+                         "An image transfer is already open or invalid");
+    else {
+      peer->image_id = h->request;
+      rc = cai_cli_image_upload_begin(host->clipboard_directory,
+                                      host->image_limit, frame, &peer->upload,
+                                      &local);
+      peer->image_generation = h->generation;
+      peer->image_session = h->conversation;
+    }
+  } else if (rc == CAI_OK &&
+             (peer->upload == NULL || peer->image_id != h->request ||
+              peer->image_generation != h->generation ||
+              peer->image_session != h->conversation))
+    rc = cai_cli_error(&local, CAI_ERR_INVALID, "Clipboard transfer is stale");
+  else if (rc == CAI_OK && frame->operation == CAI_CLI_IMAGE_DATA) {
+    rc = cai_cli_image_upload_write(peer->upload, frame, &local);
+    if (rc == CAI_OK)
+      offset = frame->offset + frame->length;
+  } else if (rc == CAI_OK)
+    rc =
+        cai_cli_image_upload_finish(peer->upload, frame->offset, &path, &local);
+  if (rc == CAI_OK) {
+    rc = send_image(peer, h,
+                    path != NULL ? CAI_CLI_IMAGE_STORED : CAI_CLI_IMAGE_CREDIT,
+                    offset, path, error);
+    if (path == NULL)
+      peer->image_deadline = now + 30000U;
+    else
+      close_image(peer);
+  } else {
+    if (peer->image_id == h->request)
+      close_image(peer);
+    rc = send_image(
+        peer, h, CAI_CLI_IMAGE_FAILED, 0U,
+        local.message != NULL ? local.message : "Image upload failed", error);
+  }
+  cai_error_cleanup(&local);
+  return rc;
+}
+
+static int expire_image(host_peer *peer, const cai_attachment_state *state,
+                        uint64_t now, cai_error *error) {
+  cai_protocol_header h;
+  if (peer->upload == NULL ||
+      (now < peer->image_deadline &&
+       state->generation == peer->image_generation &&
+       state->controller == peer->attachment &&
+       peer->host->status.conversation == peer->image_session))
+    return CAI_OK;
+  memset(&h, 0, sizeof(h));
+  h.request = peer->image_id;
+  h.conversation = peer->image_session;
+  close_image(peer);
+  return send_image(peer, &h, CAI_CLI_IMAGE_FAILED, 0U,
+                    "Clipboard transfer timed out or lost attachment authority",
+                    error);
+}
 static int publish(cai_cli_workspace_host *host, cai_error *error) {
   cai_attachment_state snapshot;
   int rc = cai_workspace_server_get_state(host->server, &snapshot, error);
@@ -435,6 +617,7 @@ static int observer_request(const cai_input_admission *a) {
     return 0;
   switch (r->operation) {
   case CAI_INPUT_END_EDIT:
+  case CAI_INPUT_REPLACE:
     return cai_cli_command_observer(r->text);
   case CAI_INPUT_BEGIN_EDIT:
   case CAI_INPUT_ABORT_EDIT:
@@ -539,9 +722,12 @@ static int pty_request(host_peer *peer, const cai_cli_input_wire_message *m,
     if (id <= peer->pty_id || peer->pty != NULL)
       rc = cai_cli_error(&local, CAI_ERR_INVALID,
                          "An attachment shell is already open or closing");
-    else if (ops == NULL || host->pty_disabled || host->pty_environment == NULL)
-      rc = cai_cli_error(&local, CAI_ERR_INVALID,
-                         "TUI shells are disabled on this workspace owner");
+    else if (ops == NULL || host->pty_environment == NULL ||
+             (m->pty.browser ? !host->browser_pty_enabled : host->pty_disabled))
+      rc = cai_cli_error(
+          &local, CAI_ERR_INVALID,
+          m->pty.browser ? "Browser shells are disabled on this workspace owner"
+                         : "TUI shells are disabled on this workspace owner");
     else if (m->pty.share)
       rc = authorize_control(host, peer->attachment, m->header.generation,
                              &local);
@@ -556,6 +742,7 @@ static int pty_request(host_peer *peer, const cai_cli_input_wire_message *m,
       peer->pty_generation = m->header.generation;
       peer->pty_closing = 0;
       peer->pty_shared = 0;
+      peer->pty_browser = m->pty.browser;
       rc = ops->open(&peer->pty, host->directory, host->pty_environment,
                      &m->pty, &local);
       if (rc == CAI_OK && m->pty.share) {
@@ -610,7 +797,8 @@ static int pump_pty(host_peer *peer, const cai_attachment_state *state,
     close_pty(peer);
     return finish_pty_capture(peer, 129, NULL, error);
   }
-  if (peer->host->pty_disabled ||
+  if ((peer->pty_browser ? !peer->host->browser_pty_enabled
+                         : peer->host->pty_disabled) ||
       (peer->pty_shared && (peer->pty_generation != state->generation ||
                             peer->attachment != state->controller ||
                             peer->shell_runtime == NULL))) {
@@ -1021,6 +1209,16 @@ static int message(void *context, const cai_workspace_server_event *event,
     return shell_request(peer, m, error);
   if (m->header.kind == CAI_PROTOCOL_PTY)
     return pty_request(peer, m, error);
+  if (m->header.kind == CAI_PROTOCOL_IMAGE)
+    return image_request(peer, m, error);
+  if (m->header.kind == CAI_PROTOCOL_COMMANDS) {
+    if (m->commands_reset || m->commands_length != 0U)
+      return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                           "Commands view is read-only");
+    peer->commands_cursor = 1U;
+    peer->commands_reset = 1;
+    return CAI_OK;
+  }
   if (m->header.kind == CAI_PROTOCOL_SYNCHRONIZE) {
     unsigned long long epoch = 0U;
     cai_error binding;
@@ -1352,10 +1550,19 @@ int cai_cli_workspace_host_ready(cai_cli_workspace_host *host,
   return rc == CAI_OK ? publish(host, error) : rc;
 }
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *host,
-                                cai_environment *environment, int disabled) {
+                                cai_environment *environment, int tui_disabled,
+                                int browser_enabled) {
   if (host != NULL) {
     host->pty_environment = environment;
-    host->pty_disabled = disabled;
+    host->pty_disabled = tui_disabled;
+    host->browser_pty_enabled = browser_enabled;
+  }
+}
+void cai_cli_workspace_host_images(cai_cli_workspace_host *host,
+                                   const char *directory, size_t limit) {
+  if (host != NULL) {
+    host->clipboard_directory = directory;
+    host->image_limit = limit ? limit : CAI_CLI_IMAGE_DEFAULT;
   }
 }
 /** A single bounded transcript span, shared by ordinary dispatch and output
@@ -1487,9 +1694,12 @@ int cai_cli_workspace_host_prepare(cai_cli_workspace_host *host,
     }
     if (peer->detached && peer->pty == NULL)
       *timeout = 0L;
+    if (peer->image_deadline != 0U &&
+        (deadline == 0U || peer->image_deadline < deadline))
+      deadline = peer->image_deadline;
     if (peer->attachment != 0U && !peer->detached &&
         (peer->status_revision < host->status.revision ||
-         catalog_pending(peer)) &&
+         catalog_pending(peer) || commands_pending(peer)) &&
         cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                      NULL) == CAI_OK &&
         pending <= 65536U)
@@ -1595,6 +1805,7 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
     if (peer->attachment == 0U)
       continue;
     if (peer->detached) {
+      close_image(peer);
       close_pty(peer);
       if (peer->pty != NULL)
         continue;
@@ -1617,6 +1828,8 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
     }
     rc = cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                       &local);
+    if (rc == CAI_OK)
+      rc = expire_image(peer, &snapshot, now, &local);
     if (rc == CAI_OK)
       rc = pump_pty(peer, &snapshot, pending <= 65536U, &local);
     if (rc == CAI_OK && pending <= 65536U &&
@@ -1641,6 +1854,11 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
       int produced;
       rc = output_transcript(peer, &produced, &local);
     }
+    if (rc == CAI_OK && commands_pending(peer) &&
+        cai_workspace_server_pending(host->server, peer->attachment, &pending,
+                                     &local) == CAI_OK &&
+        pending <= 65536U)
+      rc = output_commands(peer, &local);
     if (rc != CAI_OK) {
       cai_cli_log_error(host->logger, "workspace input output", &local);
       (void)cai_workspace_server_disconnect(host->server, peer->attachment,
@@ -1694,6 +1912,7 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
     cai_cli_workspace_host_network_close(host);
     cai_cli_transcript_feed_close(host->history);
     for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
+      close_image(&host->peers[i]);
       while (host->peers[i].pty != NULL) {
         close_pty(&host->peers[i]);
         if (host->peers[i].pty != NULL)
@@ -1706,6 +1925,7 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
     }
     cai_workspace_server_close(host->server);
     cai_cli_status_cleanup(&host->status);
+    free(host->commands);
     free(host);
   }
 }

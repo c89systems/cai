@@ -25,4 +25,8 @@ int cai_cli_completions_open(cai_cli_completions *completions, sl_t *editor,
 /** Valid printable UTF-8, without decoded C0/C1/DEL controls. Shared by file
  * names and remote completion labels; bytes are never terminal escapes. */
 int cai_cli_completion_printable(const char *text);
+/** Resolve one directory of candidates. Workspace-only resolution refuses
+ * absolute paths, parent components and symlink traversal. */
+int cai_cli_completion_files(const char *workspace, const char *prefix,
+                             int workspace_only, sl_completion_emit_t, void *);
 #endif

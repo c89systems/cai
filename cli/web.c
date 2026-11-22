@@ -1,9 +1,16 @@
 #define _POSIX_C_SOURCE 200809L
 #include "web.h"
+#include "commands.h"
+#include "completion.h"
 #include "error.h"
 #include "input_wire.h"
 #include "log.h"
+#include "network_wire.h"
+#include "prompt_receipt.h"
+#include "pty_wire.h"
+#include "theme.h"
 #include <cai/app_client.h>
+#include <cai/skills.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -30,6 +37,7 @@
 #define WEB_OUTPUT_HIGH_WATER (128U * 1024U)
 #define WEB_DRAIN_INTERVAL_MS 20U
 
+typedef struct web_peer web_peer;
 typedef struct web_owner {
   const char *runtime, *workspace;
   int control;
@@ -38,6 +46,15 @@ typedef struct web_owner {
   pslog_logger *logger;
   unsigned int peers;
   long replay_turns;
+  const char *prompt_advertise;
+  long typing_ms;
+  int browser_shell;
+  cai_net *prompt_listener;
+  cai_cli_prompt_receipt prompt_receipt;
+  knurl_watch *listener_watch, *prompt_watch;
+  web_peer *controller;
+  cai_input_scope receipt_scope;
+  uint64_t simulation_id;
 } web_owner;
 
 typedef struct web_request {
@@ -53,7 +70,7 @@ typedef struct web_queue_row {
   char *text;
 } web_queue_row;
 
-typedef struct web_peer {
+struct web_peer {
   web_owner *owner;
   knurl_websocket *ws;
   cai_app_client *client;
@@ -74,9 +91,26 @@ typedef struct web_peer {
   size_t input_length;
   uint64_t message;
   uint64_t command_message;
+  uint64_t capability_generation, capability_epoch;
+  unsigned int capability_flags;
+  int terminal, terminal_started, terminal_ready, terminal_input_credit;
+  unsigned int terminal_rows, terminal_columns;
+  uint64_t terminal_generation;
+  size_t terminal_output_pending;
+  uint64_t image_id, image_offset;
+  cai_input_scope image_scope;
+  char image_browser_id[65];
+  int image_credit;
+  char *skills[CAI_SKILLS_MAX_PACKAGES];
+  size_t skill_count;
+  int skills_ready, skill_provider;
+  char simulation_id[32];
+  char *simulation_text;
+  cai_input_scope simulation_scope;
+  uint64_t simulation_until;
   const char *role;
   int emit_event, standalone;
-} web_peer;
+};
 
 static uint64_t now_ms(knurl_loop *loop) {
   knurl_u64 now;
@@ -136,6 +170,46 @@ static int emit_data(web_peer *peer, const char *type, const char *id,
   fields[3].value = role;
   fields[3].length = 0U;
   return emit(peer, type, fields, role != NULL ? 4U : 3U);
+}
+
+static int completion_provider(web_peer *peer, const char *trigger, int word,
+                               int strip, int expand) {
+  sl_www_field_t fields[] = {{"trigger", NULL, 0U},
+                             {"scope", NULL, 0U},
+                             {"strip", NULL, 0U},
+                             {"expand", NULL, 0U}};
+  fields[0].value = trigger;
+  fields[1].value = word ? "word" : "start";
+  fields[2].value = strip ? "1" : "0";
+  fields[3].value = expand ? "1" : "0";
+  return emit(peer, "completion_provider", fields,
+              sizeof(fields) / sizeof(fields[0]));
+}
+
+static void clear_skills(web_peer *peer) {
+  while (peer->skill_count != 0U)
+    free(peer->skills[--peer->skill_count]);
+  peer->skills_ready = 0;
+}
+
+static int completion_catalog(void *context, const cai_app_catalog_event *row,
+                              cai_error *error) {
+  web_peer *peer = context;
+  if (row->phase == CAI_APP_CATALOG_BEGIN ||
+      row->phase == CAI_APP_CATALOG_ERROR)
+    clear_skills(peer);
+  if (row->phase == CAI_APP_CATALOG_ITEM &&
+      cai_cli_completion_printable(row->text)) {
+    if (peer->skill_count >= CAI_SKILLS_MAX_PACKAGES)
+      return cai_cli_error(error, CAI_ERR_LIMIT, "Browser skill catalog limit");
+    peer->skills[peer->skill_count] = strdup(row->text);
+    if (peer->skills[peer->skill_count] == NULL)
+      return cai_cli_error(error, CAI_ERR_NOMEM, "Copy browser skill name");
+    ++peer->skill_count;
+  }
+  if (row->phase == CAI_APP_CATALOG_END || row->phase == CAI_APP_CATALOG_ERROR)
+    peer->skills_ready = 1;
+  return CAI_OK;
 }
 
 static int reply(web_peer *peer, const char *id, const char *reason) {
@@ -236,6 +310,16 @@ static int execution(void *context, const cai_app_execution_event *event,
     rc = emit_values(peer, "end", "id", id, NULL, NULL);
     peer->command_message = 0U;
   }
+  return rc == SL_OK ? CAI_OK : output_failure(error);
+}
+
+static int commands_output(void *context, int reset, const void *data,
+                           size_t length, cai_error *error) {
+  web_peer *peer = context;
+  int rc =
+      reset
+          ? emit_values(peer, "transcript_reset", "id", "commands", NULL, NULL)
+          : emit_data(peer, "transcript_data", "commands", NULL, data, length);
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
@@ -437,17 +521,353 @@ static int observe(void *context, const cai_app_client_event *event,
   return CAI_OK;
 }
 
-static int positive(const char *text, uint64_t *out) {
+static int number(const char *text, uint64_t *out) {
   char *end;
   unsigned long long value;
   if (text == NULL || text[0] < '0' || text[0] > '9')
     return 0;
   errno = 0;
   value = strtoull(text, &end, 10);
-  if (errno || *end != '\0' || value == 0U)
+  if (errno || *end != '\0')
     return 0;
   *out = value;
   return 1;
+}
+
+static int positive(const char *text, uint64_t *out) {
+  return number(text, out) && *out != 0U;
+}
+
+typedef struct web_completion_request {
+  web_peer *peer;
+  const char *id, *prefix;
+  char start[24], end[24];
+  size_t count;
+  int all;
+} web_completion_request;
+
+static int completion_item(const char *candidate, void *context) {
+  web_completion_request *completion = context;
+  int strip = candidate[0] == '@' || candidate[0] == '$';
+  int expand =
+      candidate[0] == '@' &&
+      (candidate[1] == '\0' || candidate[strlen(candidate) - 1U] == '/');
+  sl_www_field_t fields[] = {{"request", NULL, 0U}, {"candidate", NULL, 0U},
+                             {"value", NULL, 0U},   {"label", NULL, 0U},
+                             {"start", NULL, 0U},   {"end", NULL, 0U},
+                             {"continue", NULL, 0U}};
+  if (!completion->all &&
+      strncmp(candidate, completion->prefix, strlen(completion->prefix)))
+    return SL_OK;
+  if (++completion->count > 4096U ||
+      knurl_websocket_queued_bytes(completion->peer->ws) >=
+          WEB_OUTPUT_CAPACITY - 8192U)
+    return SL_ERROR_FULL;
+  fields[0].value = completion->id;
+  fields[1].value = fields[3].value = candidate;
+  fields[2].value = strip && !expand ? candidate + 1 : candidate;
+  fields[4].value = completion->start;
+  fields[5].value = completion->end;
+  fields[6].value = expand ? "1" : "0";
+  return emit(completion->peer, "complete", fields,
+              sizeof(fields) / sizeof(fields[0]));
+}
+
+static int completion_action(web_peer *peer, const sl_www_request_t *message,
+                             const char *id, const char *text) {
+  web_completion_request completion;
+  const char *resolve = sl_www_field(message, "resolve");
+  const char *cursor_text = sl_www_field(message, "cursor");
+  const char *all = sl_www_field(message, "all");
+  uint64_t cursor = 0U, start, end;
+  size_t length, i;
+  int rc = SL_OK;
+  if (id == NULL || text == NULL || !number(cursor_text, &cursor))
+    return SL_ERROR_INVALID;
+  length = strlen(text);
+  if (cursor > length || ((unsigned char)text[cursor] & 0xc0U) == 0x80U)
+    return SL_ERROR_INVALID;
+  start = end = cursor;
+  memset(&completion, 0, sizeof(completion));
+  completion.peer = peer;
+  completion.id = id;
+  completion.prefix = resolve;
+  completion.all = all != NULL && strcmp(all, "1") == 0;
+  if (!completion.all) {
+    const char *left = sl_www_field(message, "start");
+    size_t prefix = resolve != NULL ? strlen(resolve) : 0U;
+    if ((prefix == 0U || prefix > 4096U || !number(left, &start) ||
+         !positive(sl_www_field(message, "end"), &end) || start >= cursor ||
+         end < cursor || end > length || prefix > cursor - start ||
+         memcmp(text + start, resolve, prefix) ||
+         ((unsigned char)text[end] & 0xc0U) == 0x80U))
+      return emit_values(peer, "complete_end", "request", id, "status",
+                         "error");
+  }
+  snprintf(completion.start, sizeof(completion.start), "%" PRIu64, start);
+  snprintf(completion.end, sizeof(completion.end), "%" PRIu64, end);
+  if (completion.all || resolve[0] == '/') {
+    for (i = 0U; rc == SL_OK && i < cai_cli_command_count(); ++i)
+      rc = completion_item(cai_cli_command_at(i), &completion);
+    if (rc == SL_OK)
+      rc = completion_item("/takeover", &completion);
+    if (rc == SL_OK && !completion.all)
+      rc = cai_cli_theme_completions(completion_item, &completion);
+  }
+  if (rc == SL_OK && (completion.all || resolve[0] == '$') &&
+      peer->skills_ready) {
+    for (i = 0U; rc == SL_OK && i < peer->skill_count; ++i) {
+      char name[CAI_SKILL_NAME_MAX + 2U];
+      snprintf(name, sizeof(name), "$%s", peer->skills[i]);
+      rc = completion_item(name, &completion);
+    }
+  }
+  if (rc == SL_OK && (completion.all || resolve[0] == '@'))
+    rc = completion.all
+             ? completion_item("@", &completion)
+             : cai_cli_completion_files(peer->owner->workspace, resolve, 1,
+                                        completion_item, &completion);
+  return emit_values(peer, "complete_end", "request", id, "status",
+                     rc == SL_OK ? "ok" : "error");
+}
+
+static int terminal_send(web_peer *peer, cai_cli_pty_operation operation,
+                         unsigned int a, unsigned int b, const void *data,
+                         size_t length, cai_error *error) {
+  cai_cli_pty_frame request;
+  memset(&request, 0, sizeof(request));
+  request.operation = operation;
+  request.browser = operation == CAI_CLI_PTY_OPEN;
+  request.a = a;
+  request.b = b;
+  request.data = data;
+  request.length = length;
+  return cai_cli_app_client_pty(peer->client, 1U, peer->terminal_generation,
+                                &request, error);
+}
+
+static int terminal_receive(void *context, uint64_t id,
+                            const cai_cli_pty_frame *frame, cai_error *error) {
+  web_peer *peer = context;
+  int rc = SL_ERROR_INVALID;
+  if (id != 1U || !peer->terminal_started)
+    return output_failure(error);
+  switch (frame->operation) {
+  case CAI_CLI_PTY_READY:
+    peer->terminal_ready = 1;
+    peer->terminal_input_credit = 1;
+    rc = emit(peer, "ready", NULL, 0U);
+    if (rc == SL_OK)
+      rc = emit(peer, "input_credit", NULL, 0U);
+    break;
+  case CAI_CLI_PTY_INPUT_DONE:
+    peer->terminal_input_credit = 1;
+    rc = emit(peer, "input_credit", NULL, 0U);
+    break;
+  case CAI_CLI_PTY_OUTPUT:
+    if (peer->terminal_output_pending != 0U || frame->length == 0U)
+      break;
+    if (knurl_websocket_send_binary(peer->ws, frame->data, frame->length,
+                                    NULL) == KNURL_OK) {
+      peer->terminal_output_pending = frame->length;
+      rc = SL_OK;
+    }
+    break;
+  case CAI_CLI_PTY_EXIT:
+    peer->terminal_ready = 0;
+    if (frame->length != 0U)
+      rc = emit_values(peer, "error", "text", frame->data, NULL, NULL);
+    else {
+      char status[8];
+      snprintf(status, sizeof(status), "%u", frame->a);
+      rc = emit_values(peer, "exit", "status", status, NULL, NULL);
+    }
+    break;
+  default:
+    break;
+  }
+  return rc == SL_OK ? CAI_OK : output_failure(error);
+}
+
+static int terminal_action(web_peer *peer, const sl_www_request_t *message,
+                           const char *operation) {
+  uint64_t rows, columns, bytes;
+  if (operation == NULL)
+    return SL_ERROR_INVALID;
+  if (strcmp(operation, "open") == 0 || strcmp(operation, "resize") == 0) {
+    int opening = strcmp(operation, "open") == 0;
+    if ((opening ? peer->terminal_rows != 0U : !peer->terminal_ready) ||
+        !positive(sl_www_field(message, "rows"), &rows) || rows > 65535U ||
+        !positive(sl_www_field(message, "columns"), &columns) ||
+        columns > 65535U)
+      return SL_ERROR_INVALID;
+    if (!opening)
+      return terminal_send(peer, CAI_CLI_PTY_RESIZE, (unsigned int)rows,
+                           (unsigned int)columns, NULL, 0U, NULL) == CAI_OK
+                 ? SL_OK
+                 : SL_ERROR_IO;
+    peer->terminal_rows = (unsigned int)rows;
+    peer->terminal_columns = (unsigned int)columns;
+    return SL_OK;
+  }
+  if (strcmp(operation, "ack") == 0 && peer->terminal_started &&
+      positive(sl_www_field(message, "bytes"), &bytes) &&
+      bytes == peer->terminal_output_pending) {
+    peer->terminal_output_pending = 0U;
+    return terminal_send(peer, CAI_CLI_PTY_CREDIT, 0U, 0U, NULL, 0U, NULL) ==
+                   CAI_OK
+               ? SL_OK
+               : SL_ERROR_IO;
+  }
+  return SL_ERROR_INVALID;
+}
+
+static int image_send(web_peer *peer, cai_cli_image_operation operation,
+                      uint64_t offset, const void *data, size_t length) {
+  cai_cli_image_frame frame;
+  memset(&frame, 0, sizeof(frame));
+  frame.operation = operation;
+  frame.offset = offset;
+  frame.data = data;
+  frame.length = length;
+  return cai_cli_app_client_image(peer->client, peer->image_id,
+                                  &peer->image_scope, &frame, NULL) == CAI_OK
+             ? SL_OK
+             : SL_ERROR_IO;
+}
+
+static int image_result(void *context, uint64_t id,
+                        const cai_cli_image_frame *frame, cai_error *error) {
+  web_peer *peer = context;
+  int rc;
+  if (peer->image_browser_id[0] == '\0' || id != peer->image_id)
+    return CAI_OK;
+  if (frame->operation == CAI_CLI_IMAGE_CREDIT) {
+    if (frame->offset != peer->image_offset)
+      return output_failure(error);
+    peer->image_credit = 1;
+    rc = emit_values(peer, "image_credit", "id", peer->image_browser_id, NULL,
+                     NULL);
+  } else {
+    int stored = frame->operation == CAI_CLI_IMAGE_STORED;
+    rc = emit_values(peer, stored ? "image_done" : "image_error", "id",
+                     peer->image_browser_id, stored ? "path" : "text",
+                     frame->data);
+    peer->image_browser_id[0] = '\0';
+    peer->image_credit = 0;
+  }
+  return rc == SL_OK ? CAI_OK : output_failure(error);
+}
+
+static int image_action(web_peer *peer, const sl_www_request_t *message,
+                        const char *operation, const cai_input_scope *scope) {
+  const char *id = sl_www_field(message, "id");
+  if (id == NULL || id[0] == '\0' || strlen(id) > 64U)
+    return SL_ERROR_INVALID;
+  if (strcmp(operation, "image_begin") == 0) {
+    const char *media = sl_www_field(message, "media_type");
+    uint64_t size;
+    if (peer->image_browser_id[0] != '\0' || peer->image_id == UINT64_MAX ||
+        !positive(sl_www_field(message, "size"), &size) || media == NULL ||
+        (strcmp(media, "image/png") && strcmp(media, "image/jpeg")))
+      return emit_values(peer, "image_error", "id", id, "text",
+                         "Unsupported image or upload already in progress.");
+    strcpy(peer->image_browser_id, id);
+    ++peer->image_id;
+    peer->image_scope = *scope;
+    peer->image_offset = 0U;
+    peer->image_credit = 0;
+    return image_send(peer, CAI_CLI_IMAGE_BEGIN, size, media, strlen(media));
+  }
+  if (strcmp(id, peer->image_browser_id))
+    return SL_OK;
+  if (strcmp(operation, "image_cancel") == 0) {
+    peer->image_browser_id[0] = '\0';
+    return image_send(peer, CAI_CLI_IMAGE_ABORT, 0U, NULL, 0U);
+  }
+  if (strcmp(operation, "image_end") == 0 && peer->image_credit) {
+    peer->image_credit = 0;
+    return image_send(peer, CAI_CLI_IMAGE_END, peer->image_offset, NULL, 0U);
+  }
+  return SL_ERROR_INVALID;
+}
+
+static int image_binary(void *context, const sl_www_request_t *request,
+                        const void *bytes, size_t length) {
+  web_peer *peer = request->peer;
+  uint64_t offset = peer->image_offset;
+  (void)context;
+  if (peer->image_browser_id[0] == '\0')
+    return SL_OK; /* Late buffered bytes after a rejected or cancelled image. */
+  if (!peer->image_credit || length > CAI_CLI_IMAGE_CHUNK ||
+      length > UINT64_MAX - offset)
+    return SL_ERROR_INVALID;
+  peer->image_credit = 0;
+  peer->image_offset += length;
+  return image_send(peer, CAI_CLI_IMAGE_DATA, offset, bytes, length);
+}
+
+static void clear_simulation(web_peer *peer) {
+  free(peer->simulation_text);
+  peer->simulation_text = NULL;
+  peer->simulation_id[0] = '\0';
+  peer->simulation_until = 0U;
+}
+
+static int track_request(web_peer *peer, const cai_input_scope *scope,
+                         const char *id, cai_input_request *request,
+                         cai_error *error) {
+  size_t i;
+  int rc;
+  for (i = 0U; i < WEB_REQUESTS && peer->pending[i].sequence != 0U; ++i) {
+  }
+  if (i == WEB_REQUESTS)
+    return cai_cli_error(error, CAI_ERR_LIMIT,
+                         "Wait for the pending prompts to settle.");
+  request->request_id = ++peer->request_high;
+  rc = cai_app_client_request(peer->client, scope, request, error);
+  if (rc == CAI_OK && id != NULL) {
+    peer->pending[i].sequence = request->request_id;
+    strcpy(peer->pending[i].id, id);
+  }
+  return rc;
+}
+
+static int simulation_status(web_peer *peer, const sl_www_request_t *message,
+                             const cai_app_client_state *state) {
+  const char *id = sl_www_field(message, "id");
+  const char *status = sl_www_field(message, "status");
+  const char *reason = sl_www_field(message, "reason");
+  if (id == NULL || status == NULL || strcmp(id, peer->simulation_id) != 0)
+    return SL_OK;
+  if (strcmp(status, "started") == 0)
+    return SL_OK;
+  if (strcmp(status, "declined") == 0 && reason != NULL &&
+      strcmp(reason, "draft_present") == 0 && peer->simulation_text != NULL &&
+      state->transport.controller == state->transport.attachment &&
+      state->transport.generation == peer->simulation_scope.generation &&
+      state->conversation == peer->simulation_scope.conversation) {
+    cai_input_request request;
+    cai_error error;
+    int rc;
+    cai_error_init(&error);
+    memset(&request, 0, sizeof(request));
+    request.operation = CAI_INPUT_OFFER;
+    request.intent = CAI_INPUT_QUEUED;
+    request.text = peer->simulation_text;
+    rc = track_request(peer, &peer->simulation_scope, NULL, &request, &error);
+    if (rc != CAI_OK)
+      rc = reply(peer, NULL,
+                 error.message != NULL ? error.message
+                                       : "TCP prompt queue failed.");
+    cai_error_cleanup(&error);
+    clear_simulation(peer);
+    return rc == CAI_OK ? SL_OK : rc;
+  }
+  if (!strcmp(status, "submitted") || !strcmp(status, "declined") ||
+      !strcmp(status, "cancelled"))
+    clear_simulation(peer);
+  return SL_OK;
 }
 
 /** All new offers use the current attachment and its original generation.
@@ -465,17 +885,24 @@ static int action(void *context, const sl_www_request_t *message) {
   cai_error error;
   uint64_t sequence, value;
   int result, rc;
-  size_t i;
   (void)context;
+  if (peer->terminal)
+    return terminal_action(peer, message, operation);
   if (id != NULL && (strlen(id) > 64U || id[0] == '\0'))
     return SL_ERROR_INVALID;
   if (operation == NULL || !peer->ready ||
       cai_app_client_get_state(peer->client, &state, NULL) != CAI_OK ||
       state.transport.phase != CAI_WORKSPACE_CONNECTED || !state.ready)
     return reply(peer, id, "Workspace input is synchronizing.");
+  if (strcmp(operation, "simulation_status") == 0)
+    return simulation_status(peer, message, &state);
+  if (strcmp(operation, "complete") == 0)
+    return completion_action(peer, message, id, text);
   memset(&request, 0, sizeof(request));
   scope.conversation = state.conversation;
   scope.generation = state.transport.generation;
+  if (strncmp(operation, "image_", 6U) == 0)
+    return image_action(peer, message, operation, &scope);
   cai_error_init(&error);
   if (strcmp(operation, "cancel") == 0) {
     rc = cai_app_client_cancel(peer->client, ++peer->control, scope.generation,
@@ -494,7 +921,9 @@ static int action(void *context, const sl_www_request_t *message) {
     request.request_id = ++peer->request_high;
     rc = cai_app_client_request(peer->client, &scope, &request, &error);
   } else if (strcmp(operation, "send") == 0 ||
-             strcmp(operation, "steer") == 0) {
+             strcmp(operation, "steer") == 0 ||
+             strcmp(operation, "edit") == 0) {
+    int edit = strcmp(operation, "edit") == 0;
     if (id == NULL ||
         !positive(sl_www_field(message, "request_seq"), &sequence) ||
         text == NULL || text[0] == '\0' ||
@@ -503,7 +932,16 @@ static int action(void *context, const sl_www_request_t *message) {
     if (sequence <= peer->browser_high)
       return SL_OK;
     peer->browser_high = sequence;
-    if (strcmp(text, "/takeover") == 0) {
+    if (!edit && peer->simulation_text != NULL &&
+        !strcmp(text, peer->simulation_text)) {
+      /* The browser sends the actual prompt before its advisory status.
+       * Bind that prompt to the receipt even if the status is lost. */
+      scope = peer->simulation_scope;
+      clear_simulation(peer);
+      request.operation = CAI_INPUT_OFFER;
+      request.text = text;
+      rc = track_request(peer, &scope, id, &request, &error);
+    } else if (!edit && strcmp(text, "/takeover") == 0) {
       if (peer->takeover.sequence != 0U)
         return reply(peer, id, "Wait for the pending takeover.");
       rc = cai_app_client_takeover(peer->client, ++peer->control,
@@ -513,20 +951,19 @@ static int action(void *context, const sl_www_request_t *message) {
         strcpy(peer->takeover.id, id);
       }
     } else {
-      for (i = 0U; i < WEB_REQUESTS && peer->pending[i].sequence != 0U; ++i) {
+      if (edit) {
+        if (!positive(sl_www_field(message, "id"), &value))
+          return reply(peer, id, "Invalid queue item.");
+        request.item_id = value;
+        if (!positive(sl_www_field(message, "revision"), &value))
+          return reply(peer, id, "Invalid queue item revision.");
+        request.item_revision = value;
       }
-      if (i == WEB_REQUESTS)
-        return reply(peer, id, "Wait for the pending prompts to settle.");
-      request.request_id = ++peer->request_high;
-      request.operation = CAI_INPUT_OFFER;
+      request.operation = edit ? CAI_INPUT_REPLACE : CAI_INPUT_OFFER;
       request.intent = strcmp(operation, "steer") == 0 ? CAI_INPUT_STEERING
                                                        : CAI_INPUT_QUEUED;
       request.text = text;
-      rc = cai_app_client_request(peer->client, &scope, &request, &error);
-      if (rc == CAI_OK) {
-        peer->pending[i].sequence = request.request_id;
-        strcpy(peer->pending[i].id, id);
-      }
+      rc = track_request(peer, &scope, id, &request, &error);
     }
   } else
     return reply(peer, id, "Action unavailable in this view.");
@@ -556,6 +993,10 @@ static int synchronize(web_peer *peer, cai_error *error) {
   if (!peer->binding) {
     char epoch[CAI_WORKSPACE_INSTANCE_BYTES * 2U + 32U];
     size_t i;
+    static const sl_www_field_t commands[] = {{"id", "commands", 0U},
+                                              {"title", "Commands", 0U},
+                                              {"rows", "32", 0U},
+                                              {"columns", "120", 0U}};
     for (i = 0U; i < sizeof(state.transport.instance); ++i)
       snprintf(epoch + i * 2U, sizeof(epoch) - i * 2U, "%02x",
                (unsigned int)state.transport.instance[i]);
@@ -564,9 +1005,15 @@ static int synchronize(web_peer *peer, cai_error *error) {
     if (emit_values(peer, "session", "id", epoch, "disable_auto_resend", "1") !=
             SL_OK ||
         emit(peer, "reset", NULL, 0U) != SL_OK ||
+        emit(peer, "transcript_open", commands,
+             sizeof(commands) / sizeof(commands[0])) != SL_OK ||
         emit_values(peer, "prompt_state", "disabled", "1", "text",
                     "Synchronizing workspace") != SL_OK)
       return output_failure(error);
+    rc =
+        cai_cli_app_client_commands(peer->client, commands_output, peer, error);
+    if (rc != CAI_OK)
+      return rc;
     peer->binding = 1;
     peer->binding_epoch = view->conversation;
     return cai_app_client_bind(peer->client, 1U, 0U, 0U, NULL, error);
@@ -583,6 +1030,13 @@ static int synchronize(web_peer *peer, cai_error *error) {
     peer->ready = 1;
     if (emit_values(peer, "prompt_state", "disabled", "0", NULL, NULL) != SL_OK)
       return output_failure(error);
+    if (emit_values(peer, "capabilities", "edit", "1",
+                    peer->owner->browser_shell ? "terminal" : NULL,
+                    peer->owner->browser_shell ? "/terminal" : NULL) != SL_OK)
+      return output_failure(error);
+    if (completion_provider(peer, "/", 0, 0, 0) != SL_OK ||
+        completion_provider(peer, "@", 1, 1, 1) != SL_OK)
+      return output_failure(error);
     return send_status(peer, &state, view, error);
   }
   return rc;
@@ -592,8 +1046,64 @@ static void release_peer(void *context) {
   web_peer *peer = context;
   if (--peer->references == 0U) {
     clear_queue(peer);
+    clear_skills(peer);
+    clear_simulation(peer);
     free(peer->input);
     free(peer);
+  }
+}
+
+static int prompt_scope(web_peer *peer, cai_app_client_state *state) {
+  return peer != NULL && peer->ready && !peer->closing &&
+         cai_app_client_get_state(peer->client, state, NULL) == CAI_OK &&
+         state->ready && state->transport.phase == CAI_WORKSPACE_CONNECTED &&
+         state->transport.attachment == state->transport.controller;
+}
+
+static void finish_receipt(web_owner *owner, const char *reason) {
+  if (owner->prompt_watch != NULL) {
+    knurl_watch_cancel(owner->prompt_watch);
+    owner->prompt_watch = NULL;
+  }
+  cai_cli_prompt_receipt_close(&owner->prompt_receipt, reason != NULL);
+  if (reason != NULL && owner->logger != NULL)
+    owner->logger->warn(owner->logger, reason, NULL, 0U);
+}
+
+static int capability(web_peer *peer, const cai_app_client_state *state,
+                      int available, cai_error *error) {
+  cai_app_network_event capability;
+  int rc;
+  unsigned int flags = available ? CAI_APP_NETWORK_AVAILABLE : 0U;
+  if (peer->capability_generation == state->transport.generation &&
+      peer->capability_epoch == state->conversation &&
+      peer->capability_flags == flags)
+    return CAI_OK;
+  memset(&capability, 0, sizeof(capability));
+  capability.header.kind = CAI_PROTOCOL_NETWORK;
+  capability.header.attachment = state->transport.attachment;
+  capability.header.generation = state->transport.generation;
+  capability.header.conversation = state->conversation;
+  capability.operation = CAI_APP_NETWORK_CAPABILITY;
+  capability.flags = flags;
+  capability.address =
+      available ? cai_net_local(peer->owner->prompt_listener) : "";
+  capability.advertise = available ? peer->owner->prompt_advertise : "";
+  rc = cai_app_client_network_write(peer->client, &capability, error);
+  if (rc != CAI_OK)
+    return rc;
+  peer->capability_generation = state->transport.generation;
+  peer->capability_epoch = state->conversation;
+  peer->capability_flags = flags;
+  return CAI_OK;
+}
+
+static void remove_controller(web_peer *peer) {
+  if (peer->owner->controller == peer) {
+    peer->owner->controller = NULL;
+    if (peer->owner->prompt_receipt.peer != NULL)
+      finish_receipt(peer->owner, "Browser TCP prompt discarded: attachment "
+                                  "authority or active session changed.");
   }
 }
 
@@ -615,6 +1125,7 @@ static void close_peer(web_peer *peer, unsigned short code) {
   if (peer->closing)
     return;
   peer->closing = 1;
+  remove_controller(peer);
   unwatch(peer);
   cai_app_client_close(peer->client);
   peer->client = NULL;
@@ -622,6 +1133,109 @@ static void close_peer(web_peer *peer, unsigned short code) {
 }
 
 static void step(web_peer *peer, int pump);
+
+static int synchronize_terminal(web_peer *peer, cai_error *error) {
+  cai_app_client_state state;
+  int rc = cai_app_client_get_state(peer->client, &state, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (state.transport.phase == CAI_WORKSPACE_DISCONNECTED ||
+      state.transport.phase == CAI_WORKSPACE_FAILED)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT, "workspace disconnected");
+  if (state.transport.phase != CAI_WORKSPACE_CONNECTED ||
+      peer->terminal_started || peer->terminal_rows == 0U)
+    return CAI_OK;
+  peer->terminal_generation = state.transport.generation;
+  rc = terminal_send(peer, CAI_CLI_PTY_OPEN, peer->terminal_rows,
+                     peer->terminal_columns, NULL, 0U, error);
+  if (rc == CAI_OK)
+    peer->terminal_started = 1;
+  return rc;
+}
+
+static void receipt_ready(knurl_watch *watch, unsigned int events,
+                          void *context) {
+  web_owner *owner = context;
+  web_peer *peer = owner->controller;
+  cai_app_client_state state;
+  const char *reason = NULL;
+  int rc;
+  (void)watch;
+  (void)events;
+  if (!prompt_scope(peer, &state) ||
+      owner->receipt_scope.conversation != state.conversation ||
+      owner->receipt_scope.generation != state.transport.generation) {
+    finish_receipt(owner, "Browser TCP prompt discarded: attachment authority "
+                          "or active session changed.");
+    return;
+  }
+  rc = cai_cli_prompt_receipt_read(&owner->prompt_receipt, &reason);
+  if (rc == 0)
+    return;
+  if (rc > 0 && owner->prompt_receipt
+                    .text[strspn(owner->prompt_receipt.text, " \t\r\n")]) {
+    sl_prompt_simulation_options_t options;
+    uint64_t now = now_ms(knurl_websocket_loop(peer->ws));
+    if (peer->simulation_id[0] != '\0' && now >= peer->simulation_until) {
+      finish_receipt(owner, "Browser TCP simulation outcome unknown; "
+                            "reconnecting the attachment.");
+      close_peer(peer, 1008);
+      return;
+    }
+    if (peer->simulation_id[0] != '\0')
+      reason = "Browser TCP prompt rejected: simulation is already pending.";
+    else {
+      memset(&options, 0, sizeof(options));
+      options.mode = SL_PROMPT_QUEUE_MODE_QUEUED;
+      options.character_delay_ms = (unsigned long)owner->typing_ms;
+      snprintf(peer->simulation_id, sizeof(peer->simulation_id), "%" PRIu64,
+               ++owner->simulation_id);
+      if (sl_www_simulate_prompt_tracked(
+              owner->receiver, ws_write, peer, peer->simulation_id,
+              owner->prompt_receipt.text, &options) == SL_OK) {
+        peer->simulation_scope = owner->receipt_scope;
+        peer->simulation_text = owner->prompt_receipt.text;
+        peer->simulation_until =
+            now + 30000U +
+            owner->prompt_receipt.length * (uint64_t)owner->typing_ms;
+        owner->prompt_receipt.text = NULL;
+      } else {
+        clear_simulation(peer);
+        reason = "Browser TCP prompt handoff failed.";
+      }
+    }
+  }
+  finish_receipt(owner, reason);
+  if (reason != NULL)
+    (void)reply(peer, NULL, reason);
+}
+
+static void listener_ready(knurl_watch *watch, unsigned int events,
+                           void *context) {
+  web_owner *owner = context;
+  unsigned int accepted;
+  (void)watch;
+  (void)events;
+  for (accepted = 0U; accepted < 8U; ++accepted) {
+    cai_net *socket = NULL;
+    cai_app_client_state state;
+    if (cai_net_accept(owner->prompt_listener, &socket, NULL) != CAI_OK ||
+        socket == NULL)
+      break;
+    if (owner->prompt_receipt.peer != NULL ||
+        !prompt_scope(owner->controller, &state) ||
+        cai_cli_prompt_receipt_begin(&owner->prompt_receipt, socket) != 0) {
+      cai_net_close(socket, 1);
+      continue;
+    }
+    owner->receipt_scope.conversation = state.conversation;
+    owner->receipt_scope.generation = state.transport.generation;
+    if (knurl_loop_watch(knurl_websocket_loop(owner->controller->ws),
+                         cai_net_fd(socket), KNURL_READABLE, receipt_ready,
+                         NULL, owner, &owner->prompt_watch, NULL) != KNURL_OK)
+      finish_receipt(owner, "Cannot watch browser TCP prompt connection.");
+  }
+}
 
 static void watched(knurl_watch *watch, unsigned int events, void *context) {
   (void)watch;
@@ -652,8 +1266,40 @@ static void step(web_peer *peer, int pump) {
   rc = pump && !draining ? cai_app_client_pump(peer->client, now, &error)
                          : CAI_OK;
   if (rc == CAI_OK)
-    rc = synchronize(peer, &error);
+    rc = peer->terminal ? synchronize_terminal(peer, &error)
+                        : synchronize(peer, &error);
+  if (rc == CAI_OK && peer->owner->prompt_listener != NULL && peer->ready) {
+    cai_app_client_state state;
+    int available;
+    memset(&state, 0, sizeof(state));
+    available = prompt_scope(peer, &state);
+    if (peer->simulation_id[0] != '\0' &&
+        (!available ||
+         state.conversation != peer->simulation_scope.conversation ||
+         state.transport.generation != peer->simulation_scope.generation)) {
+      /* An ordinary browser send carries no simulation provenance. Retire
+       * the old attachment if authority changed during tracked typing. */
+      close_peer(peer, 1008);
+      goto done;
+    }
+    if (available) {
+      if (peer->owner->controller != NULL && peer->owner->controller != peer)
+        remove_controller(peer->owner->controller);
+      peer->owner->controller = peer;
+    } else
+      remove_controller(peer);
+    if (state.transport.phase == CAI_WORKSPACE_CONNECTED && !peer->closing)
+      rc = capability(peer, &state, available, &error);
+  }
   if (rc == CAI_OK && peer->ready && !draining) {
+    int skill_provider = peer->skills_ready && peer->skill_count != 0U;
+    if (skill_provider != peer->skill_provider) {
+      if (completion_provider(peer, "$", 1, skill_provider, 0) != SL_OK) {
+        close_peer(peer, 1011);
+        goto done;
+      }
+      peer->skill_provider = skill_provider;
+    }
     queue_rc = send_queue(peer);
     if (queue_rc != SL_OK && queue_rc != SL_ERROR_NOT_READY)
       rc = output_failure(&error);
@@ -708,8 +1354,8 @@ done:
   cai_error_cleanup(&error);
 }
 
-static knurl_status opened(knurl_websocket *ws, void *context,
-                           knurl_error *error) {
+static knurl_status open_peer(knurl_websocket *ws, void *context,
+                              knurl_error *error, int terminal) {
   web_owner *owner = context;
   web_peer *peer;
   cai_app_client_config config;
@@ -725,6 +1371,7 @@ static knurl_status opened(knurl_websocket *ws, void *context,
   }
   ++owner->peers;
   peer->owner = owner;
+  peer->terminal = terminal;
   peer->ws = ws;
   peer->watch_fd = -1;
   peer->references = 1U;
@@ -733,17 +1380,35 @@ static knurl_status opened(knurl_websocket *ws, void *context,
   config.runtime_directory = owner->runtime;
   config.expected_instance = owner->instance;
   config.handshake_timeout_ms = 5000U;
-  config.event = observe;
-  config.context = peer;
-  config.transcript = transcript;
-  config.transcript_context = peer;
-  config.execution = execution;
-  config.execution_context = peer;
+  if (!terminal) {
+    config.event = observe;
+    config.context = peer;
+    config.transcript = transcript;
+    config.transcript_context = peer;
+    config.execution = execution;
+    config.execution_context = peer;
+    config.catalog = completion_catalog;
+    config.catalog_context = peer;
+  }
   if (cai_app_client_open(&config, now_ms(knurl_websocket_loop(ws)),
                           &peer->client, NULL) != CAI_OK)
     return KNURL_IO;
+  if (terminal)
+    cai_cli_app_client_pty_receiver(peer->client, terminal_receive, peer);
+  else
+    cai_cli_app_client_image_receiver(peer->client, image_result, peer);
   step(peer, 0);
   return KNURL_OK;
+}
+
+static knurl_status opened(knurl_websocket *ws, void *context,
+                           knurl_error *error) {
+  return open_peer(ws, context, error, 0);
+}
+
+static knurl_status opened_terminal(knurl_websocket *ws, void *context,
+                                    knurl_error *error) {
+  return open_peer(ws, context, error, 1);
 }
 
 static void closed(knurl_websocket *ws, const knurl_websocket_outcome *outcome,
@@ -753,6 +1418,7 @@ static void closed(knurl_websocket *ws, const knurl_websocket_outcome *outcome,
   if (!outcome->opened || peer == NULL)
     return;
   --peer->owner->peers;
+  remove_controller(peer);
   unwatch(peer);
   cai_app_client_close(peer->client);
   release_peer(peer);
@@ -775,6 +1441,25 @@ static knurl_status frame(knurl_websocket *ws, knurl_websocket_opcode opcode,
   (void)error;
   if (peer == NULL || peer->closing)
     return KNURL_OK;
+  if (peer->terminal && opcode == KNURL_WEBSOCKET_BINARY) {
+    if (!final || !peer->terminal_ready || !peer->terminal_input_credit ||
+        bytes.length == 0U || bytes.length > CAI_CLI_PTY_CHUNK)
+      return KNURL_INVALID;
+    peer->terminal_input_credit = 0;
+    if (terminal_send(peer, CAI_CLI_PTY_INPUT, 0U, 0U, bytes.data, bytes.length,
+                      NULL) != CAI_OK)
+      return KNURL_IO;
+    step(peer, 0);
+    return KNURL_OK;
+  }
+  if (!peer->terminal && opcode == KNURL_WEBSOCKET_BINARY) {
+    if (!final || peer->input != NULL ||
+        sl_www_binary(peer->owner->receiver, peer, bytes.data, bytes.length,
+                      ws_write, peer) != SL_OK)
+      return KNURL_INVALID;
+    step(peer, 0);
+    return KNURL_OK;
+  }
   if (opcode != KNURL_WEBSOCKET_TEXT &&
       !(opcode == KNURL_WEBSOCKET_CONTINUATION && peer->input != NULL))
     return KNURL_INVALID;
@@ -894,11 +1579,27 @@ static void report_web(const web_owner *owner, unsigned short port,
   ssize_t count;
   memset(&message, 0, sizeof(message));
   message.port = port;
+  if (owner->prompt_listener != NULL)
+    snprintf(message.prompt_address, sizeof(message.prompt_address), "%s",
+             cai_net_local(owner->prompt_listener));
   if (failure != NULL)
     snprintf(message.failure, sizeof(message.failure), "%s", failure);
   do {
     count = send(owner->control, &message, sizeof(message), MSG_NOSIGNAL);
   } while (count < 0 && errno == EINTR);
+}
+
+static knurl_status start_prompt_listener(knurl_server *server,
+                                          const knurl_process_context *process,
+                                          void *context, knurl_error *error) {
+  web_owner *owner = context;
+  (void)process;
+  if (owner->prompt_listener == NULL)
+    return KNURL_OK;
+  return knurl_loop_watch(knurl_server_loop(server),
+                          cai_net_fd(owner->prompt_listener), KNURL_READABLE,
+                          listener_ready, NULL, owner, &owner->listener_watch,
+                          error);
 }
 
 static knurl_status listening(knurl_server *server,
@@ -912,17 +1613,23 @@ static knurl_status listening(knurl_server *server,
     report_web(owner, listener.port, NULL);
   if (rc == KNURL_OK && owner->logger != NULL) {
     char url[48];
-    pslog_field fields[2];
+    pslog_field fields[3];
     snprintf(url, sizeof(url), "http://127.0.0.1:%u/", (unsigned)listener.port);
     fields[0] = pslog_str("event", "web_ready");
     fields[1] = pslog_str("url", url);
-    owner->logger->info(owner->logger, "Web UI listening", fields, 2U);
+    fields[2] =
+        pslog_str("prompt_listener", cai_net_local(owner->prompt_listener));
+    owner->logger->info(owner->logger, "Web UI listening", fields,
+                        owner->prompt_listener != NULL ? 3U : 2U);
   }
   return rc;
 }
 
 int cai_cli_web_run(int control, const char *runtime, const char *workspace,
-                    unsigned short port, long replay_turns) {
+                    unsigned short port, long replay_turns,
+                    const char *prompt_listener, const char *prompt_advertise,
+                    long typing_ms, int prompt_ipv6, int browser_shell,
+                    size_t image_limit) {
   knurl_server_config config;
   knurl_server *server = NULL;
   knurl_listener_config listener;
@@ -949,6 +1656,9 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   owner.runtime = runtime;
   owner.workspace = workspace;
   owner.replay_turns = replay_turns;
+  owner.prompt_advertise = prompt_advertise;
+  owner.typing_ms = typing_ms;
+  owner.browser_shell = browser_shell;
   if (cai_cli_log_new(&log, PSLOG_LEVEL_INFO, 0, NULL, NULL) == CAI_OK)
     owner.logger = log->logger;
   sl_www_config_init(&ui);
@@ -956,10 +1666,31 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   ui.title = "CAI";
   ui.welcome = "CAI workspace";
   ui.action = action;
+  ui.binary = image_binary;
+  ui.image_max_bytes = image_limit ? image_limit : CAI_CLI_IMAGE_DEFAULT;
   owner.receiver = sl_www_create(&ui);
   knurl_error_clear(&error);
   if (owner.receiver == NULL || owner.logger == NULL)
     goto done;
+  if (prompt_listener[0] != '\0') {
+    cai_net_config input;
+    cai_error input_error;
+    cai_net_config_init(&input);
+    cai_error_init(&input_error);
+    input.address = prompt_listener;
+    input.ipv6 = prompt_ipv6;
+    if (cai_net_open(&input, &owner.prompt_listener, &input_error) != CAI_OK) {
+      snprintf(error.message, sizeof(error.message), "%s%s%s",
+               input_error.message != NULL ? input_error.message
+                                           : "Open browser TCP prompt listener",
+               input_error.detail != NULL ? ": " : "",
+               input_error.detail != NULL ? input_error.detail : "");
+      cai_error_cleanup(&input_error);
+      rc = KNURL_IO;
+      goto done;
+    }
+    cai_error_cleanup(&input_error);
+  }
 
   knurl_listener_config_init(&listener);
   listener.bind = "127.0.0.1";
@@ -975,6 +1706,7 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   config.limits.websocket_max_frame_bytes = SL_WWW_REQUEST_MAX;
   config.timeouts.websocket_idle.disabled = 1;
   config.callbacks.on_parent_ready = listening;
+  config.callbacks.on_worker_start = start_prompt_listener;
   config.callbacks.userdata = &owner;
   rc = knurl_server_new(&config, &server, &error);
   if (rc != KNURL_OK)
@@ -1014,6 +1746,14 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   websocket.websocket.userdata = &owner;
   rc = knurl_router_websocket(knurl_server_router(server), &websocket, NULL,
                               &error);
+  if (rc == KNURL_OK && owner.browser_shell) {
+    websocket.path = "/terminal/events";
+    websocket.websocket.on_open = opened_terminal;
+    websocket.websocket.max_frame_bytes = CAI_CLI_PTY_CHUNK;
+    websocket.websocket.max_message_bytes = CAI_CLI_PTY_CHUNK;
+    rc = knurl_router_websocket(knurl_server_router(server), &websocket, NULL,
+                                &error);
+  }
   if (rc != KNURL_OK)
     goto done;
   knurl_route_config_init(&asset_route);
@@ -1036,6 +1776,7 @@ done:
   }
   if (server != NULL)
     (void)knurl_server_destroy(server, NULL);
+  cai_net_close(owner.prompt_listener, 0);
   sl_www_destroy(owner.receiver);
   if (log != NULL)
     (void)cai_cli_log_release(log);

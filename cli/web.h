@@ -7,6 +7,7 @@
 /* One fixed-size, local process observation. Port is nonzero at readiness. */
 typedef struct cai_cli_web_observation {
   unsigned short port;
+  char prompt_address[192];
   char failure[192];
 } cai_cli_web_observation;
 
@@ -25,6 +26,9 @@ int cai_cli_web_entry(int argc, char **argv);
 
 /** Serve until the owner closes its control channel. Takes the socket. */
 int cai_cli_web_run(int control, const char *runtime, const char *workspace,
-                    unsigned short port, long replay_turns);
+                    unsigned short port, long replay_turns,
+                    const char *prompt_listener, const char *prompt_advertise,
+                    long typing_ms, int prompt_ipv6, int browser_shell,
+                    size_t image_limit);
 
 #endif

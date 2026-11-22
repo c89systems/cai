@@ -32,7 +32,7 @@ def send(sock, opcode, data):
     )
 
 
-def receive(source, sock):
+def receive(source, sock, terminal):
     first, size = exact(source, 2)
     if size == 126:
         size = struct.unpack("!H", exact(source, 2))[0]
@@ -49,15 +49,21 @@ def receive(source, sock):
         send(sock, 10, data)
     if opcode == 1:
         print(json.dumps(json.loads(data)), flush=True)
+    if opcode == 2:
+        print(json.dumps({"binary": base64.b64encode(data).decode("ascii")}), flush=True)
+        if terminal:
+            send(sock, 1, f"action=ack&bytes={len(data)}".encode("ascii"))
     return True
 
 
 url = urlsplit(sys.argv[1])
 origin = sys.argv[2] if len(sys.argv) > 2 else f"http://{url.netloc}"
+route = url.path if url.path != "/" else "/events"
+terminal = route == "/terminal/events"
 key = base64.b64encode(os.urandom(16)).decode("ascii")
 with socket.create_connection((url.hostname, url.port), 5) as sock:
     sock.sendall(
-        (f"GET /events?after=&view=test HTTP/1.1\r\nHost: {url.netloc}\r\n"
+        (f"GET {route}?after=&view=test HTTP/1.1\r\nHost: {url.netloc}\r\n"
          f"Origin: {origin}\r\n"
          f"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {key}\r\n"
          "Sec-WebSocket-Version: 13\r\n\r\n").encode("ascii")
@@ -85,7 +91,7 @@ with socket.create_connection((url.hostname, url.port), 5) as sock:
             for ready, _ in events.select():
                 if ready.fileobj is sock:
                     try:
-                        if not receive(wire, sock):
+                        if not receive(wire, sock, terminal):
                             sys.exit(0)
                     except EOFError:
                         sys.exit(0)
@@ -94,4 +100,7 @@ with socket.create_connection((url.hostname, url.port), 5) as sock:
                     if not line:
                         send(sock, 8, b"\x03\xe8")
                         sys.exit(0)
-                    send(sock, 1, line)
+                    if line.startswith(b"binary:"):
+                        send(sock, 2, base64.b64decode(line[7:], validate=True))
+                    else:
+                        send(sock, 1, line)

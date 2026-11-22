@@ -22,7 +22,13 @@ int cai_cli_workspace_host_open(const char *runtime_directory,
                                 cai_cli_workspace_host **out, cai_error *error);
 int cai_cli_workspace_host_ready(cai_cli_workspace_host *, cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
-                                int disabled);
+                                int tui_disabled, int browser_enabled);
+/** Append to the live, bounded workspace Commands view on the owner loop.
+ * Text is a display heading. Raw subprocess bytes retain terminal controls. */
+void cai_cli_workspace_host_commands(cai_cli_workspace_host *, int text,
+                                     const void *, size_t);
+void cai_cli_workspace_host_images(cai_cli_workspace_host *, const char *,
+                                   size_t);
 /** Owner work remains busy through its durable terminal record and settlement.
  * Returns the current lifetime, including a reconnect-cancellable drain. */
 int cai_cli_workspace_host_activity(cai_cli_workspace_host *, int busy,

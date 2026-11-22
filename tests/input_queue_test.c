@@ -138,6 +138,44 @@ static void clients(queue_fixture *fixture) {
     assert(cai_input_queue_client_id(fixture->clients[i]) != 0U);
   }
 }
+static void replace_without_edit_hold(queue_fixture *fixture) {
+  cai_input_entry initial, after;
+  size_t i;
+  open_queue(fixture, 0U, 0U);
+  clients(fixture);
+  assert(send(fixture, 0U, CAI_INPUT_OFFER, "original", NULL,
+              CAI_INPUT_STEERING, 1)
+             .outcome == CAI_INPUT_ACCEPTED);
+  initial = entry(fixture, 0U, 0U);
+  assert(initial.held);
+  assert(send(fixture, 1U, CAI_INPUT_REPLACE, "replacement", &initial,
+              CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_ACCEPTED);
+  after = entry(fixture, 0U, 0U);
+  assert(after.id == initial.id && after.client_id == initial.client_id &&
+         after.intent == CAI_INPUT_STEERING && after.held && !after.edit_held &&
+         strcmp(after.text, "replacement") == 0);
+  assert(send(fixture, 1U, CAI_INPUT_REPLACE, "stale", &initial,
+              CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_REJECTED);
+  assert(send(fixture, 0U, CAI_INPUT_BEGIN_EDIT, NULL, &after,
+              CAI_INPUT_STEERING, 0)
+             .outcome == CAI_INPUT_ACCEPTED);
+  after = entry(fixture, 0U, 0U);
+  assert(send(fixture, 1U, CAI_INPUT_REPLACE, "locked", &after,
+              CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_REJECTED);
+  close_queue(fixture);
+  open_queue(fixture, 0U, 0U);
+  for (i = 0U; i < fixture->count; ++i)
+    assert(cai_input_queue_restore(fixture->queue, &fixture->records[i], i + 1U,
+                                   NULL) == CAI_OK);
+  assert(cai_input_queue_lookup(fixture->queue, initial.id, &after, NULL) ==
+         CAI_OK);
+  assert(after.held && after.intent == CAI_INPUT_STEERING &&
+         strcmp(after.text, "replacement") == 0);
+  clear(fixture);
+}
 static void edit_and_claim(queue_fixture *fixture) {
   cai_input_result offered, result;
   cai_input_request duplicate;
@@ -908,6 +946,7 @@ int main(void) {
   checkpoint_restore(fixture);
   reconnect_receipts(fixture);
   edit_and_claim(fixture);
+  replace_without_edit_hold(fixture);
   held_recovery(fixture);
   uncertain_appends(fixture);
   lanes_and_stop(fixture);

@@ -1,9 +1,11 @@
 #ifndef CAI_CLI_INPUT_WIRE_H
 #define CAI_CLI_INPUT_WIRE_H
+#include "image_wire.h"
 #include "pty_wire.h"
 #include <cai/app_client.h>
 #include <cai/protocol.h>
 #define CAI_CLI_INPUT_TEXT_MAX 66048U
+#define CAI_CLI_COMMANDS_CHUNK 1536U
 typedef enum cai_cli_input_result_kind {
   CAI_CLI_INPUT_RECEIPT = 0,
   CAI_CLI_INPUT_BIND_REJECTED,
@@ -24,6 +26,10 @@ typedef struct cai_cli_input_wire_message {
   int select_session;
   cai_app_shell_request shell;
   cai_cli_pty_frame pty;
+  cai_cli_image_frame image;
+  const void *commands;
+  size_t commands_length;
+  int commands_reset;
   cai_cli_input_result_kind category;
 } cai_cli_input_wire_message;
 typedef struct cai_cli_input_wire_decoder cai_cli_input_wire_decoder;
@@ -45,4 +51,9 @@ typedef struct cai_cli_input_wire_output {
  * Borrowed input strings must remain valid through this call. */
 int cai_cli_input_wire_write(const cai_cli_input_wire_output *,
                              const cai_cli_input_wire_message *, cai_error *);
+typedef int (*cai_cli_commands_fn)(void *, int reset, const void *, size_t,
+                                   cai_error *);
+/** Subscribe once per attachment, independently of the session binding. */
+int cai_cli_app_client_commands(cai_app_client *, cai_cli_commands_fn, void *,
+                                cai_error *);
 #endif

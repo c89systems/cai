@@ -16,6 +16,26 @@ In a running standalone workspace, `/webui` shows the listener status.
 and closes the listener while the workspace and any active turn continue.
 Observers can query the status. Starting and stopping require the controller.
 
+Use `--browser-shell` or `[agent] browser_shell = true` to allow browser
+shells. The default is off. Each browser shell runs its own PTY on the owner
+and closes when its terminal panel disconnects. The independent
+`--disable-tui-shell` setting governs Alt-S. Both types of shell can run while
+the agent works.
+
+The **Commands** view shows a read-only tail of subprocess output from agent
+command tools and `!COMMAND`. Open it with Ctrl-T in the TUI or the transcript
+toggle in the browser. It retains the most recent 64 KiB for the workspace
+across session changes and lives as long as the owner. Private interactive
+shells have their own terminal surfaces.
+
+Clipboard paste accepts PNG and JPEG. Softline captures the image and CAI
+sends bounded chunks over the owner protocol. The owner stores the bytes
+under `[paths] clipboard_dir` and returns the absolute path to insert into
+the draft. Set `--image-max-bytes BYTES` or `[agent] image_max_bytes` on the
+owner. Zero selects the 10 MiB default. An upload must come from the
+controller. Temporary files belong to the owner and are removed on
+cancellation, disconnect or validation failure.
+
 Current implementation: core libcai supplies incremental CBOR, bounded records,
 canonical endpoint ownership, registry/probes, attachment roles and reusable
 server/client event loops. The application supplies a terminal-free owner via

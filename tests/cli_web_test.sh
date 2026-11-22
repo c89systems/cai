@@ -2,19 +2,23 @@
 cli_fixture_parent=$(realpath "$(dirname "$0")/../build")
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
-server_pid= browser_pid=
+server_pid= browser_pid= shell_pid=
 finish() {
   local result=$?
   if [[ -n "$browser_pid" ]]; then
     kill "$browser_pid" 2>/dev/null || true
     wait "$browser_pid" 2>/dev/null || true
   fi
+  if [[ -n "$shell_pid" ]]; then
+    kill "$shell_pid" 2>/dev/null || true
+    wait "$shell_pid" 2>/dev/null || true
+  fi
   if [[ -n "$server_pid" ]]; then
     kill -TERM "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
   fi
   if [[ "$result" != 0 ]]; then
-    for file in server.log browser.jsonl; do
+    for file in server.log browser.jsonl shell.jsonl; do
       tail -30 "$root/$file" >&2 || true
     done
   fi
@@ -29,12 +33,17 @@ contains "$root/stderr" 'require --headless'
 run -x --web-port 65536
 bad
 contains "$root/stderr" 'requires 0..65535'
-plan '{"plan":["BROWSER_ANSWER","MUST_NOT_REPEAT"]}'
-"${base[@]}" -x --web -N </dev/null >"$root/server.out" 2>"$root/server.log" &
+plan '{"plan":[{"pause":true,"pause_text":"BROWSER_IN_FLIGHT\n\n","text":"BROWSER_ANSWER"},"EDITED_QUEUE_ANSWER","MUST_NOT_REPEAT"]}'
+mkdir -p "$work/browser-files"
+touch "$work/browser-files/example.txt"
+ln -s "$root" "$work/outside"
+"${base[@]}" -x --web -N --prompt-listener 0 --simulate-typing 25 --image-max-bytes 128 </dev/null >"$root/server.out" 2>"$root/server.log" &
 server_pid=$!
 wait_for has "$root/server.log" '"event":"web_ready"'
 url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
+prompt=$(jq -er 'select(.event == "web_ready") | .prompt_listener' "$root/server.log")
 [[ "$url" == http://127.0.0.1:* ]]
+[[ "$prompt" == 127.0.0.1:* && "$prompt" != 127.0.0.1:0 ]]
 curl -fsS "$url" >"$root/index"
 contains "$root/index" './softline.js'
 curl -fsS "${url}config.json" >"$root/web-config"
@@ -45,6 +54,8 @@ contains "$root/softline.js" 'new WebSocket'
 python="${CAI_TEST_PYTHON:-python3}"
 "$python" "$support/fixtures/websocket_peer.py" "$url" 'http://other.example' </dev/null >"$root/denied"
 json "$root/denied" '.http_status == 403'
+"$python" "$support/fixtures/websocket_peer.py" "${url}terminal/events" </dev/null >"$root/no-shell"
+json "$root/no-shell" '.http_status == 404'
 
 browser_start() {
   mkfifo "$root/browser-input"
@@ -69,9 +80,21 @@ web_closed() {
 terminal_start
 send '/webui\r'
 expect "Web UI is running at $url"
+expect "Browser TCP prompt listener: $prompt"
 browser_start
 browser_sees 'any(.[]; .http_status == 101) and any(.[]; .type == "session" and .disable_auto_resend == "1")'
+wait_for browser_sees 'any(.[]; .type == "completion_provider" and .trigger == "@" and .strip == "1")'
+printf '%s\n' 'action=complete&request=slash&text=%2F&cursor=1&start=0&end=1&resolve=%2F&all=0' >&8
+wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "slash" and .status == "ok")'
+browser_sees 'any(.[]; .type == "complete" and .request == "slash" and .candidate == "/status")'
+printf '%s\n' 'action=complete&request=files&text=%40browser-files%2F&cursor=15&start=0&end=15&resolve=%40browser-files%2F&all=0' >&8
+wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "files" and .status == "ok")'
+browser_sees 'any(.[]; .type == "complete" and .request == "files" and .value == "browser-files/example.txt")'
+printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start=0&end=9&resolve=%40outside%2F&all=0' >&8
+wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
 wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+printf '%s\n' 'action=image_begin&id=observer-image&media_type=image%2Fpng&size=20' >&8
+wait_for browser_sees 'any(.[]; .type == "image_error" and .id == "observer-image")'
 printf '%s\n' 'action=send&text=%2Fwebui&request=status&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "note" and ((.data | @base64d) | startswith("Web UI is running at ")))'
 printf '%s\n' 'action=send&text=%2Fwebui+off&request=observer&request_seq=2' >&8
@@ -80,20 +103,87 @@ curl -fsS "$url" >/dev/null
 [[ $(requests) == 0 ]]
 printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=3' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
+base64 -d >"$root/browser-image.png" <<'EOF'
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII=
+EOF
+image_bytes=$(wc -c <"$root/browser-image.png")
+printf '%s\n' 'action=image_begin&id=oversize&media_type=image%2Fpng&size=129' >&8
+wait_for browser_sees 'any(.[]; .type == "image_error" and .id == "oversize" and (.text | contains("limit")))'
+printf 'action=image_begin&id=cancelled&media_type=image%%2Fpng&size=%s\n' "$image_bytes" >&8
+wait_for browser_sees 'any(.[]; .type == "image_credit" and .id == "cancelled")'
+printf '%s\n' 'action=image_cancel&id=cancelled' >&8
+printf 'action=image_begin&id=upload&media_type=image%%2Fpng&size=%s&filename=..%%2Fignored.png\n' "$image_bytes" >&8
+wait_for browser_sees 'any(.[]; .type == "image_credit" and .id == "upload")'
+printf 'binary:%s\n' "$(head -c 5 "$root/browser-image.png" | base64 -w0)" >&8
+wait_for browser_sees '[.[] | select(.type == "image_credit" and .id == "upload")] | length == 2'
+printf 'binary:%s\n' "$(tail -c +6 "$root/browser-image.png" | base64 -w0)" >&8
+wait_for browser_sees '[.[] | select(.type == "image_credit" and .id == "upload")] | length == 3'
+printf '%s\n' 'action=image_end&id=upload' >&8
+wait_for browser_sees 'any(.[]; .type == "image_done" and .id == "upload")'
+stored=$(jq -er 'select(.type == "image_done" and .id == "upload") | .path' "$root/browser.jsonl")
+[[ "$stored" == "$root/cache/cai/clipboard/"*.png && $(stat -c %a "$stored") == 600 ]]
+cmp "$stored" "$root/browser-image.png"
+[[ $(find "$root/cache/cai/clipboard" -type f | wc -l) == 1 ]]
 send='action=send&text=Browser+prompt&request=first&request_seq=4'
 printf '%s\n' "$send" >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "first")'
+wait_for has "$term/feed" 'BROWSER_IN_FLIGHT'
+printf '%s\n' 'action=send&text=Original+queue+text&request=queued&request_seq=5' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "queued") and any(.[]; .type == "queue_text" and (.data | @base64d) == "Original queue text")'
+read -r item revision < <(jq -r 'select(.type == "queue_item") | "\(.id) \(.revision)"' "$root/browser.jsonl" | tail -1)
+printf 'action=edit&text=Revised+queue+text&request=edit&id=%s&revision=%s&request_seq=6\n' "$item" "$revision" >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "edit")'
+printf 'action=edit&text=Stale+queue+edit&request=stale&id=%s&revision=%s&request_seq=7\n' "$item" "$revision" >&8
+wait_for browser_sees 'any(.[]; .type == "error" and .request == "stale")'
+release
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "BROWSER_ANSWER")'
 wait_for has "$term/feed" 'BROWSER_ANSWER'
+wait_for has "$term/feed" 'EDITED_QUEUE_ANSWER'
+contains "$root/peer/requests.jsonl" 'Revised queue text'
+absent "$root/peer/requests.jsonl" 'Original queue text'
 printf '%s\n' "$send" >&8
 browser_close
 browser_start
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "BROWSER_ANSWER")'
-[[ $(requests) == 1 ]]
+[[ $(requests) == 2 ]]
+
+printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
+plan '{"plan":["BROWSER DEMO ANSWER","BROWSER QUEUE ANSWER"]}'
+exec 9<>"/dev/tcp/${prompt%:*}/${prompt##*:}"
+printf 'Browser demo ' >&9
+browser_sees 'all(.[]; .type != "simulate_begin")'
+printf '\342\202\254' >&9
+exec 9>&-
+wait_for browser_sees 'any(.[]; .type == "simulate_end")'
+demo_id=$(jq -er 'select(.type == "simulate_begin" and .pace == "25" and .mode == "q") | .id' "$root/browser.jsonl")
+browser_sees 'any(.[]; .type == "simulate_text" and .text == "Browser demo €")'
+printf 'action=simulation_status&id=%s&status=started\n' "$demo_id" >&8
+printf '%s\n' 'action=send&text=Browser+demo+%E2%82%AC&request=demo&request_seq=2' >&8
+printf 'action=simulation_status&id=%s&status=submitted&request=demo\n' "$demo_id" >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "demo")'
+wait_for has "$term/feed" 'BROWSER DEMO ANSWER'
+printf 'Browser draft fallback' | "$cli" --feed-tcp "$prompt" >"$root/feeder.log"
+wait_for browser_sees '[.[] | select(.type == "simulate_end")] | length == 2'
+demo_id=$(jq -er 'select(.type == "simulate_begin") | .id' "$root/browser.jsonl" | tail -1)
+printf 'action=simulation_status&id=%s&status=declined&reason=draft_present\n' "$demo_id" >&8
+wait_for has "$term/feed" 'BROWSER QUEUE ANSWER'
+[[ $(requests) == 4 ]]
 
 # The web listener can stop while a provider response is held open.
 send '/takeover\r'
 wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+send '!printf "COMMANDS_VIEW_%s\\n" LIVE\r'
+expect 'Shell command exited 0'
+wait_for browser_sees 'any(.[]; .type == "transcript_open" and .title == "Commands")'
+commands_seen() {
+  jq -j 'select(.type == "transcript_data").data | @base64d' "$root/browser.jsonl" |
+    grep -Fq 'COMMANDS_VIEW_LIVE'
+}
+wait_for commands_seen
+send '\024'
+expect 'Commands'
+send '\024'
 plan '{"plan":[{"pause":true,"pause_text":"WEBUI_TURN_IN_FLIGHT\n\n","text":"TURN_FINISHED"}]}'
 send 'Continue while closing the browser gateway\r'
 expect 'WEBUI_TURN_IN_FLIGHT'
@@ -107,7 +197,7 @@ send '/webui off\r'
 expect 'Web UI is off.'
 release
 expect 'TURN_FINISHED'
-[[ $(requests) == 2 ]]
+[[ $(requests) == 5 ]]
 
 send '/webui now\r'
 expect 'Usage: /webui [on|off]'
@@ -118,6 +208,7 @@ curl -fsS "$url" >/dev/null
 send '/webui on\r'
 expect "Web UI is running at $url"
 browser_start
+wait_for commands_seen
 terminal_close
 run -X
 ok
@@ -136,7 +227,7 @@ bad
 jq -se 'any(.[]; .operation == "controller event" and (.msg | test("Address (already )?in use")))' "$root/stderr" >/dev/null
 
 # Plain interactive cai launches the same service from its quiet owner.
-terminal_start
+terminal_start --browser-shell --disable-tui-shell
 send '/webui\r'
 expect 'Web UI is off.'
 send '/webui on\r'
@@ -144,6 +235,26 @@ expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 curl -fsS "$url" >/dev/null
 browser_start
+wait_for browser_sees 'any(.[]; .type == "capabilities" and .terminal == "/terminal")'
+mkfifo "$root/shell-input"
+exec 6<>"$root/shell-input"
+"$python" "$support/fixtures/websocket_peer.py" "${url}terminal/events" <&6 >"$root/shell.jsonl" &
+shell_pid=$!
+printf '%s\n' 'action=open&rows=18&columns=60' >&6
+wait_for has "$root/shell.jsonl" '"input_credit"'
+printf '%s\n' 'action=resize&rows=29&columns=85' >&6
+printf 'binary:%s\n' "$(printf 'stty -echo; pwd; stty size; exit 17\n' | base64 -w0)" >&6
+shell_exited() { jq -se 'any(.[]; .type == "exit" and .status == "17")' "$root/shell.jsonl" >/dev/null 2>&1; }
+wait_for shell_exited
+jq -j 'select(.binary).binary | @base64d' "$root/shell.jsonl" >"$root/shell-output"
+contains "$root/shell-output" "$work"
+contains "$root/shell-output" '29 85'
+printf '\n' >&6
+wait "$shell_pid"
+shell_pid=
+exec 6>&-
+send '\033s'
+expect 'TUI shells are disabled'
 printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
 printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=2' >&8
@@ -161,4 +272,4 @@ expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 terminal_close
 wait_for web_closed "$url"
-[[ $(requests) == 2 ]]
+[[ $(requests) == 5 ]]

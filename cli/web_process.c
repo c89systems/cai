@@ -36,9 +36,10 @@ static int launch(cai_cli_web_child *child, const cai_cli_web_target *target,
   sigset_t empty;
   pid_t pid;
   int pair[2], rc, have_actions, have_attrs = 0;
-  char port[8], replay[32], detail[192];
+  char port[8], replay[32], delay[16], image_limit[24], detail[192];
+  char features[3] = {0};
   char program[] = "cai", entry[] = "--internal-web-gateway";
-  char *argv[7];
+  char *argv[12];
   ssize_t sent;
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0)
     return cai_cli_error(error, CAI_ERR_TRANSPORT,
@@ -73,14 +74,27 @@ static int launch(cai_cli_web_child *child, const cai_cli_web_target *target,
   argv[3] = strdup(target->workspace);
   argv[4] = port;
   argv[5] = replay;
-  argv[6] = NULL;
+  argv[6] = strdup(target->prompt_listener ? target->prompt_listener : "");
+  argv[7] = strdup(target->prompt_advertise ? target->prompt_advertise : "");
+  snprintf(delay, sizeof(delay), "%ld", target->typing_ms);
+  argv[8] = delay;
+  features[0] = target->prompt_ipv6 ? '6' : '4';
+  features[1] = target->browser_shell ? '1' : '0';
+  argv[9] = features;
+  snprintf(image_limit, sizeof(image_limit), "%lu",
+           (unsigned long)target->image_limit);
+  argv[10] = image_limit;
+  argv[11] = NULL;
   if (rc == 0)
-    rc = argv[2] != NULL && argv[3] != NULL
-             ? posix_spawn(&pid, "/proc/self/exe", &actions, &attrs, argv,
-                           environ)
-             : ENOMEM;
+    rc =
+        argv[2] != NULL && argv[3] != NULL && argv[6] != NULL && argv[7] != NULL
+            ? posix_spawn(&pid, "/proc/self/exe", &actions, &attrs, argv,
+                          environ)
+            : ENOMEM;
   free(argv[2]);
   free(argv[3]);
+  free(argv[6]);
+  free(argv[7]);
   if (have_attrs)
     posix_spawnattr_destroy(&attrs);
   if (have_actions)
@@ -121,6 +135,9 @@ static void receive_observations(cai_cli_web_child *child) {
       if (message.port != 0U && child->status.phase == CAI_CLI_WEB_STARTING) {
         child->status.phase = CAI_CLI_WEB_RUNNING;
         child->status.port = message.port;
+        message.prompt_address[sizeof(message.prompt_address) - 1U] = '\0';
+        memcpy(child->status.prompt_address, message.prompt_address,
+               sizeof(child->status.prompt_address));
         child->deadline = 0U;
       } else if (message.port == 0U) {
         message.failure[sizeof(message.failure) - 1U] = '\0';
@@ -233,10 +250,10 @@ void cai_cli_web_child_close(cai_cli_web_child *child) {
 
 int cai_cli_web_entry(int argc, char **argv) {
   char *end;
-  long port, replay, limit, fd;
+  long port, replay, delay, limit, fd, images;
   int type;
   socklen_t length = sizeof(type);
-  if (argc != 6 ||
+  if (argc != 11 ||
       getsockopt(WEB_FD, SOL_SOCKET, SO_TYPE, &type, &length) != 0 ||
       type != SOCK_SEQPACKET)
     return 2;
@@ -247,17 +264,28 @@ int cai_cli_web_entry(int argc, char **argv) {
   replay = strtol(argv[5], &end, 10);
   if (errno != 0 || end == argv[5] || *end != '\0' || replay < -1L)
     return 2;
+  delay = strtol(argv[8], &end, 10);
+  if (errno != 0 || end == argv[8] || *end != '\0' || delay < 0 ||
+      delay > 60000 || strlen(argv[9]) != 2U ||
+      (argv[9][0] != '4' && argv[9][0] != '6') ||
+      (argv[9][1] != '0' && argv[9][1] != '1'))
+    return 2;
+  images = strtol(argv[10], &end, 10);
+  if (errno != 0 || end == argv[10] || *end != '\0' || images < 0 ||
+      images > INT_MAX)
+    return 2;
   /* The gateway needs only stdio and the authenticated owner channel. */
 #ifdef SYS_close_range
   if (syscall(SYS_close_range, (unsigned int)WEB_FD + 1U, ~0U, 0U) == 0)
-    return cai_cli_web_run(WEB_FD, argv[2], argv[3], (unsigned short)port,
-                           replay);
+    limit = WEB_FD + 1L;
+  else
 #endif
-  limit = sysconf(_SC_OPEN_MAX);
+    limit = sysconf(_SC_OPEN_MAX);
   if (limit < WEB_FD + 1L || limit > INT_MAX)
     return 2;
   for (fd = WEB_FD + 1L; fd < limit; ++fd)
     close((int)fd);
-  return cai_cli_web_run(WEB_FD, argv[2], argv[3], (unsigned short)port,
-                         replay);
+  return cai_cli_web_run(WEB_FD, argv[2], argv[3], (unsigned short)port, replay,
+                         argv[6], argv[7], delay, argv[9][0] == '6',
+                         argv[9][1] == '1', (size_t)images);
 }

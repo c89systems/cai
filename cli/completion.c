@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 int cai_cli_completion_printable(const char *name) {
   const unsigned char *p = (const unsigned char *)name;
@@ -35,13 +36,36 @@ int cai_cli_completion_printable(const char *name) {
   return 1;
 }
 
-static int complete_files(cai_cli_completions *completions, const char *prefix,
-                          sl_completion_emit_t emit, void *context) {
-  size_t length = strlen(prefix), workspace = strlen(completions->workspace);
+static DIR *workspace_directory(const char *workspace, char *relative) {
+  int fd = open(workspace, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  char *part, *save;
+  DIR *directory;
+  for (part = strtok_r(relative, "/", &save); fd >= 0 && part != NULL;
+       part = strtok_r(NULL, "/", &save)) {
+    int next =
+        strcmp(part, "..") != 0 && strcmp(part, ".git") != 0
+            ? openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            : -1;
+    close(fd);
+    fd = next;
+  }
+  if (fd < 0)
+    return NULL;
+  directory = fdopendir(fd);
+  if (directory == NULL)
+    close(fd);
+  return directory;
+}
+
+int cai_cli_completion_files(const char *root, const char *prefix,
+                             int workspace_only, sl_completion_emit_t emit,
+                             void *context) {
+  size_t length = strlen(prefix), workspace = strlen(root);
   DIR *directory;
   char *path;
   int rc = SL_OK;
-  if (length > 1U && prefix[length - 1U] != '/')
+  if (prefix[0] != '@' || (length > 1U && prefix[length - 1U] != '/') ||
+      (workspace_only && prefix[1] == '/'))
     return SL_OK;
   if (workspace > (size_t)-1 - length - 2U)
     return SL_ERROR_NOMEM;
@@ -51,11 +75,12 @@ static int complete_files(cai_cli_completions *completions, const char *prefix,
   if (prefix[1] == '/')
     memcpy(path, prefix + 1U, length);
   else {
-    memcpy(path, completions->workspace, workspace);
+    memcpy(path, root, workspace);
     path[workspace] = '/';
     memcpy(path + workspace + 1U, prefix + 1U, length);
   }
-  directory = opendir(path);
+  directory = workspace_only ? workspace_directory(root, path + workspace + 1U)
+                             : opendir(path);
   free(path);
   if (directory == NULL)
     return SL_ERROR_IO;
@@ -108,15 +133,18 @@ static int complete(sl_t *editor, char trigger, sl_completion_emit_t emit,
                     void *emit_context, void *context) {
   cai_cli_completions *completions = context;
   (void)editor;
-  return trigger == '@' ? complete_files(completions, "@", emit, emit_context)
+  return trigger == '@' ? cai_cli_completion_files(completions->workspace, "@",
+                                                   0, emit, emit_context)
                         : completions->catalog(completions->context, trigger,
                                                emit, emit_context);
 }
 static int expand_files(sl_t *editor, const char *completed,
                         sl_completion_emit_t emit, void *emit_context,
                         void *context) {
+  cai_cli_completions *completions = context;
   (void)editor;
-  return complete_files(context, completed, emit, emit_context);
+  return cai_cli_completion_files(completions->workspace, completed, 0, emit,
+                                  emit_context);
 }
 /** An empty skill catalog is not a completion context. Registering it with
  * strip_trigger would remove literal '$' words despite offering no skill. */

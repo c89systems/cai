@@ -22,11 +22,16 @@ typedef struct cai_cli_web_target {
   const unsigned char *instance;
   unsigned short port;
   long replay_turns;
+  const char *prompt_listener, *prompt_advertise;
+  long typing_ms;
+  size_t image_limit;
+  int prompt_ipv6, browser_shell;
 } cai_cli_web_target;
 
 typedef struct cai_cli_web_status {
   cai_cli_web_phase phase;
   unsigned short port;
+  char prompt_address[192];
   char failure[192];
 } cai_cli_web_status;
 

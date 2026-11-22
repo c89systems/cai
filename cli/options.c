@@ -221,6 +221,31 @@ static int cli_read_options(int argc, char *const *argv,
                                  offsetof(cai_cli_options, disable_tui_shell));
       continue;
     }
+    if (strcmp(flag, "--browser-shell") == 0 ||
+        strcmp(flag, "--no-browser-shell") == 0) {
+      options->browser_shell = strcmp(flag, "--browser-shell") == 0;
+      cai_cli_options_mark_owner(options,
+                                 offsetof(cai_cli_options, browser_shell));
+      continue;
+    }
+    if (strcmp(flag, "--image-max-bytes") == 0) {
+      char *end;
+      if (++i >= argc || argv[i][0] < '0' || argv[i][0] > '9') {
+        cai_cli_option_error(options,
+                             "--image-max-bytes requires 0..2147483647");
+        return -1;
+      }
+      errno = 0;
+      options->image_max_bytes = strtoll(argv[i], &end, 10);
+      if (errno != 0 || *end != '\0' || options->image_max_bytes > INT_MAX) {
+        cai_cli_option_error(options,
+                             "--image-max-bytes requires 0..2147483647");
+        return -1;
+      }
+      cai_cli_options_mark_owner(options,
+                                 offsetof(cai_cli_options, image_max_bytes));
+      continue;
+    }
     if (strcmp(flag, "--simulate-typing") == 0) {
       char *end;
       options->simulate_typing_ms = 30;
@@ -1089,8 +1114,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
     return -1;
   }
   if (options->prompt_listener_explicit &&
-      (options->headless || options->non_interactive || options->review ||
-       options->review_and_fix || cai_cli_options_utility(options))) {
+      (options->non_interactive || options->review || options->review_and_fix ||
+       cai_cli_options_utility(options))) {
     cai_cli_option_error(
         options,
         "explicit prompt listener settings require a Softline frontend");

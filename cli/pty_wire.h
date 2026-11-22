@@ -23,7 +23,7 @@ typedef enum cai_cli_pty_operation {
 typedef struct cai_cli_pty_frame {
   cai_cli_pty_operation operation;
   unsigned int a, b;
-  int share;
+  int share, browser;
   uint64_t capture_first, capture_last;
   const char *data;
   size_t length;

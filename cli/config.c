@@ -61,6 +61,11 @@ static const cli_field fields[] = {
       "Disable on-demand multicast observation; default false."),
     B("agent", "disable_tui_shell", disable_tui_shell,
       "Disable terminal frontend shells on the workspace owner."),
+    B("agent", "browser_shell", browser_shell,
+      "Allow browser shells on the workspace owner; default false."),
+    {"agent", "image_max_bytes", offsetof(cai_cli_options, image_max_bytes),
+     CAI_CONFIG_INTEGER, 0U, NULL,
+     "Clipboard image size limit. Zero selects 10 MiB."},
     S("ui", "prompt_listener", prompt_listener, 0U,
       "Frontend TCP prompt endpoint; empty disables it. Omitted host is "
       "loopback."),
@@ -860,6 +865,8 @@ static int tool_environment(cai_config *cfg, const char *prefix,
         {"DISABLE_EVENT_STREAM_LISTENER", "agent",
          "disable_event_stream_listener"},
         {"DISABLE_TUI_SHELL", "agent", "disable_tui_shell"},
+        {"BROWSER_SHELL", "agent", "browser_shell"},
+        {"IMAGE_MAX_BYTES", "agent", "image_max_bytes"},
         {"PLUGINS", "plugins", "enabled"},
         {"TOOLS_DIR", "plugins", "directory"},
         {"WORKSPACE_TOOLS_DIR", "plugins", "workspace_directory"},
@@ -1343,6 +1350,11 @@ static int cai_cli_configure_at_with_scratch(
   if (scratch->defaults.simulate_typing_ms < 0 ||
       scratch->defaults.simulate_typing_ms > 60000)
     return fail(error, NULL, "ui.simulate_typing_ms must be 0..60000");
+  scratch->defaults.image_max_bytes =
+      cai_config_get_integer(cfg, "agent", "image_max_bytes", 0LL);
+  if (scratch->defaults.image_max_bytes < 0 ||
+      scratch->defaults.image_max_bytes > INT_MAX)
+    return fail(error, NULL, "agent.image_max_bytes must be 0..2147483647");
   scratch->defaults.theme_offset =
       cai_config_get_integer(cfg, "ui", "theme_offset", 0LL);
   scratch->defaults.subagent_theme_offset =

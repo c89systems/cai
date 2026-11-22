@@ -11,13 +11,24 @@ printf 'Explain the failing test\nThen suggest a fix.\n' | nc localhost 1911
 printf 'Explain the failing test\n' | cai --feed-tcp 1911
 ```
 
-One TCP connection carries one UTF-8 prompt. Normal EOF, including a sender's write-half close, submits it. Newlines remain part of the prompt. Empty connections do nothing. Invalid or incomplete UTF-8, NUL, oversized input and detected receive errors discard the entire receipt. Only one connection can be receiving or playing out a prompt at a time; additional connections are rejected.
+For a browser composer, start `cai -x --web --prompt-listener 0`. The
+`web_ready` log entry and `/webui` show the bound prompt address. Port
+`0` selects a free port, so the terminal and browser listeners can run
+independently. The browser listener needs a connected tab that controls the
+workspace. If the tab already has a draft, its draft-presence report lets CAI
+queue the complete TCP prompt while preserving the draft.
 
-When the ordinary draft is empty, incoming text appears there as it arrives. Enter cannot submit a partial receipt; Escape cancels it and clears its incoming draft. When a local draft or queue-item edit exists, that text is preserved and the complete incoming prompt enters the turn queue. The input uses ordinary backend admission and queue policies, never steering. A session switch or control takeover during receipt discards it. A parked controlling attachment receives through its own backend's queue; an observer cannot receive prompts.
+One TCP connection carries one UTF-8 prompt. Normal EOF, including a sender's
+write-half close, hands it to the editor or queue. Newlines and tabs remain
+part of the prompt. Empty connections do nothing. Invalid or incomplete UTF-8,
+other control characters, oversized input and detected receive errors discard
+the receipt. Each listener accepts one TCP connection at a time.
+
+CAI validates the complete receipt before handing it to Softline. When the ordinary draft is empty, Softline types the prompt and submits it through the ordinary turn queue. Escape cancels a pending receipt or simulated typing. When a local draft or queue-item edit exists, the complete prompt enters the turn queue and preserves the draft. A session switch or control takeover during receipt discards it. A parked controlling attachment receives through its own backend's queue. Observers cannot receive prompts.
 
 Addresses accept `PORT`, `:PORT`, `HOST:PORT`, or `[IPv6]:PORT`. An omitted host binds only to loopback. Hostnames are resolved when opening the endpoint. Use `--proto tcpv6` for IPv6, with an IPv6-only listener. A wildcard bind requires an explicit address, for example `--prompt-listener 0.0.0.0:1911`. Set `--prompt-advertise reachable-host:1911` if the bind address is unsuitable for replies; wildcard addresses are never advertised as usable reply destinations automatically.
 
-`--simulate-typing` selects 30 ms between Unicode characters. `--simulate-typing 5` selects 5 ms; zero disables it. Playback runs on readiness/deadline events with bounded pending bytes and TCP backpressure. It does not sleep in the UI event loop or wake an idle listener.
+`--simulate-typing` selects 30 ms between visible characters. `--simulate-typing 5` selects 5 ms. Zero hands the complete prompt to the editor at once. Softline owns typing and submission timing.
 
 The executable-only `--feed-tcp ADDRESS [--proto tcpv4|tcpv6]` utility bypasses CAI configuration, authentication, storage, the banner and agent startup. It forwards arbitrary stdin bytes unchanged and emits ordinary JSON diagnostics. It does not validate Unicode or simulate typing. Success means local TCP transmission completed, not that a prompt was admitted or an agent replied. Detected stdin/send errors use an abortive close so the receiver can reject incomplete input.
 
@@ -76,7 +87,15 @@ network_tools = false
 disable_event_stream_listener = false
 ```
 
-Server bootstrap settings accept application-prefixed environment variables, including `CAI_EVENT_MULTICAST`. Listener, typing and network-tool settings belong to the stored agent definition. The corresponding flags use hyphens; the delay flag is `--simulate-typing [MS]`. Boolean settings have the ordinary positive/negative flag forms. `cai --dump-config` describes the complete settings. An empty listener or multicast destination disables it; use `auto` in configuration to request automatic group allocation. Headless backends ignore inherited UI listener settings; explicit listener flags require a Softline frontend.
+Server bootstrap settings accept application-prefixed environment variables,
+including `CAI_EVENT_MULTICAST`. Listener, typing and network-tool settings
+belong to the stored agent definition. The corresponding flags use hyphens.
+The delay flag is `--simulate-typing [MS]`. Boolean settings have the
+ordinary positive and negative flag forms. `cai --dump-config` describes
+the complete settings. An empty listener or multicast destination disables
+it. Use `auto` to request automatic multicast group allocation. A persistent
+headless owner binds its prompt listener when it starts the Web UI. A
+terminal's automatic owner leaves that terminal's listener with the terminal.
 
 ## Embedding
 

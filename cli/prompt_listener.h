@@ -25,16 +25,14 @@ int cai_cli_prompt_listener_open(const char *, int, unsigned long,
 int cai_cli_prompt_listener_watch(cai_cli_prompt_listener *, sl_t *,
                                   cai_error *);
 const char *cai_cli_prompt_listener_address(const cai_cli_prompt_listener *);
-/** Nonzero only while an incoming receipt owns the ordinary draft. */
-int cai_cli_prompt_listener_draft(const cai_cli_prompt_listener *);
 int cai_cli_prompt_listener_active(const cai_cli_prompt_listener *);
-/** Settle the callback-driven sl_submit handoff and recover its original scope.
- * Called only from the native queue's OFFER callback, without editor reentry.
- */
-int cai_cli_prompt_listener_submission(cai_cli_prompt_listener *,
+/** Match the complete receipt on Softline's ordinary Enter path. */
+int cai_cli_prompt_listener_simulated(const cai_cli_prompt_listener *,
+                                      const char *);
+/** Recover the original authority at native queue admission. No editor
+ * methods are called from the OFFER callback. */
+int cai_cli_prompt_listener_submission(cai_cli_prompt_listener *, const char *,
                                        cai_cli_prompt_scope *);
-/** Native editor idle detects a callback-submit rejected before transport. */
-void cai_cli_prompt_listener_idle(cai_cli_prompt_listener *);
 void cai_cli_prompt_listener_cancel(cai_cli_prompt_listener *);
 void cai_cli_prompt_listener_close(cai_cli_prompt_listener *);
 #endif

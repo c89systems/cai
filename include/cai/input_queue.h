@@ -30,7 +30,10 @@ typedef enum cai_input_operation {
   CAI_INPUT_RESOLVE,
   /** Trusted producer acknowledges its consumed/withdrawn provenance receipt.
    * Frontend adapters expose only the ordinary operations above. */
-  CAI_INPUT_FORGET_ORIGIN
+  CAI_INPUT_FORGET_ORIGIN,
+  /** Atomically replace an unlocked entry at its current revision. A browser
+   * can edit its draft locally without holding the queue item open. */
+  CAI_INPUT_REPLACE
 } cai_input_operation;
 typedef enum cai_input_outcome {
   CAI_INPUT_ACCEPTED = 0,
