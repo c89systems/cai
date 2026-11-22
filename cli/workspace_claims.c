@@ -37,6 +37,15 @@ static int compare(const void *a, const void *b) {
   return strcmp(((const cai_workspace_claim *)a)->name,
                 ((const cai_workspace_claim *)b)->name);
 }
+void cai_cli_workspace_web_claims(cai_workspace_claim claims[2], int enabled,
+                                  unsigned short port) {
+  memset(claims, 0, 2U * sizeof(*claims));
+  claims[0].name = "server.web";
+  claims[0].digest[0] = enabled != 0;
+  claims[1].name = "server.web_port";
+  claims[1].digest[0] = (unsigned char)(port >> 8U);
+  claims[1].digest[1] = (unsigned char)port;
+}
 void cai_cli_workspace_claims_cleanup(cai_cli_workspace_claims *out) {
   size_t i;
   if (out == NULL)
@@ -379,6 +388,16 @@ int cai_cli_workspace_claims_build(const cai_cli_options *options,
   state.hash = hash;
   if (ok && rc == CAI_OK)
     rc = supplement(&state, requested, error);
+  if (ok && rc == CAI_OK && (!requested || options->web)) {
+    cai_workspace_claim web[2];
+    /* STARTING owners compare their intended listener. READY replaces the
+     * port with the bound value before any matching client can attach. */
+    cai_cli_workspace_web_claims(web, options->web, options->web_port);
+    if (requested)
+      rc = push(out, &web[options->web_port != 0U], error);
+    else
+      rc = cai_cli_workspace_claims_merge(out, web, 2U, error);
+  }
   EVP_MD_CTX_free(hash);
   freelocale(state.numeric_locale);
   if (!ok || rc != CAI_OK) {

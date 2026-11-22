@@ -1,8 +1,8 @@
 # Startup identity requirements
 
 Workspace transports accept application-defined named fingerprints through
-`workspace_claims.h`. The server copies an immutable inventory at open; clients
-copy only their requested subset. Core transport assigns no configuration
+`workspace_claims.h`. The server copies its inventory at open. Clients copy
+only their requested subset. Core transport assigns no configuration
 meaning to those names. Native hosts can reuse this admission boundary for a
 different application, and the typed application client forwards it unchanged.
 
@@ -16,10 +16,11 @@ protocol-version negotiation.
 
 The producer derives the frame length directly from known field lengths and
 emits tokens through the normal bounded writer. The receiver retains only its
-current/previous name, first mismatched name and comparison offsets, comparing
-digest fragments directly against the copied inventory. It does not collect
-the encoded greeting or a CBOR value. Metadata inventory copies are bounded;
-they contain no transcript, tool output or model context.
+current and previous names, the first mismatch, one digest, and a bit per
+matched field. It compares each completed digest against the copied inventory
+without collecting the encoded greeting. A host can update a declared field
+between pump calls. A pending greeting that matched a superseded value is
+rejected before it acquires attachment authority.
 
 A missing or unequal requested fingerprint is provisional until protocol
 COMPLETE. The server then emits REJECT with a byte-string payload containing
@@ -80,6 +81,11 @@ running server configuration is rewritten.
 Requirements are scoped to that initial target. A later explicit `/workspace`
 selection verifies its own directory/instance and does not inherit the first
 workspace's store/tool configuration or startup instructions.
+
+`--web` requires `server.web` to advertise a running Web UI. A nonzero
+`--web-port` requires `server.web_port` to match the bound port. The
+owner updates these two claims when its listener starts or stops. On initial
+startup with a requested Web UI, the owner waits for the listener before READY.
 
 Supplemental schema fields also supply per-field requirements: client TLS and
 transport settings, usage limits, named MCP/store definitions, review allowlists

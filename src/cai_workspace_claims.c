@@ -164,14 +164,21 @@ int cai_workspace_claim_read(cai_workspace_claim_reader *r,
     if (t->type == C89CBOR_DATA) {
       if (t->length > CAI_WORKSPACE_CLAIM_DIGEST - r->offset)
         return -1;
-      if (t->length && r->expected != NULL && !r->mismatch[0] &&
-          memcmp(r->expected->digest + r->offset, t->data, t->length) != 0)
-        strcpy(r->mismatch, r->name);
+      if (t->length)
+        memcpy(r->digest + r->offset, t->data, t->length);
       r->offset += t->length;
     } else if (t->type == C89CBOR_END && t->argument == C89CBOR_BYTES &&
-               r->offset == CAI_WORKSPACE_CLAIM_DIGEST)
+               r->offset == CAI_WORKSPACE_CLAIM_DIGEST) {
+      if (r->expected != NULL && !r->mismatch[0]) {
+        if (memcmp(r->expected->digest, r->digest, sizeof(r->digest)) != 0)
+          strcpy(r->mismatch, r->name);
+        else {
+          size_t index = (size_t)(r->expected - r->claims);
+          r->matched[index / 8U] |= (unsigned char)(1U << (index % 8U));
+        }
+      }
       r->phase = 6;
-    else
+    } else
       return -1;
     break;
   case 6:

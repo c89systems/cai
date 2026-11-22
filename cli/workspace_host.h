@@ -22,6 +22,8 @@ int cai_cli_workspace_host_open(const char *runtime_directory,
                                 struct pslog_logger *logger,
                                 cai_cli_workspace_host **out, cai_error *error);
 int cai_cli_workspace_host_ready(cai_cli_workspace_host *, cai_error *);
+int cai_cli_workspace_host_web_port(cai_cli_workspace_host *, unsigned short,
+                                    cai_error *);
 /** Publish a workspace typing profile to subscribed browser attachments. */
 void cai_cli_workspace_host_typing(cai_cli_workspace_host *,
                                    const cai_cli_typing *);

@@ -11,6 +11,12 @@ terminal to observe it, or enter `/takeover` to control the workspace. The Web
 UI trusts local users and accepts only same-origin browser connections to its
 IPv4 loopback listener.
 
+`cai --web` also starts the Web UI when the terminal launches a workspace
+server. Use `/webui` in the terminal for its URL. If a server already exists,
+`--web` requires its Web UI to be running and `--web-port PORT` also requires
+the bound port to match when `PORT` is nonzero. A rejected attachment leaves
+the running server alone. Automatic startup retains its normal lifetime rules.
+
 In a running standalone workspace, `/webui` shows the listener status.
 `/webui on` starts it and prints the URL. `/webui off` disconnects browser tabs
 and closes the listener while the workspace and any active turn continue.

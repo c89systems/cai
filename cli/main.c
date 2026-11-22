@@ -54,8 +54,15 @@ int main(int argc, char **argv) {
   /* Reuse the primary parser so a value such as -i '--headless' cannot
    * accidentally select a process mode. Help/version/dump remain utilities. */
   rc = cai_cli_read_options(argc, argv, NULL, &options);
-  if (rc > 0 && options.server != NULL && !cai_cli_batch_mode(&options) &&
+  if (rc > 0 && options.web && !options.headless &&
       (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))) {
+    error.code = CAI_ERR_INVALID;
+    error.message =
+        strdup("--web and --web-port require the TUI or --headless");
+    rc = CAI_ERR_INVALID;
+  } else if (rc > 0 && options.server != NULL &&
+             !cai_cli_batch_mode(&options) &&
+             (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))) {
     error.code = CAI_ERR_INVALID;
     error.message = strdup("--server requires an interactive terminal");
     rc = CAI_ERR_INVALID;

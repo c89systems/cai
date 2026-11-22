@@ -10,6 +10,7 @@
 #include "pouch_stream.h"
 #include "status_wire.h"
 #include "transcript_feed.h"
+#include "workspace_claims.h"
 #include <cai/workspace_server.h>
 #include <limits.h>
 #include <openssl/sha.h>
@@ -1604,6 +1605,16 @@ int cai_cli_workspace_host_ready(cai_cli_workspace_host *host,
       rc = cai_workspace_server_ready(host->server, now, error);
   }
   return rc == CAI_OK ? publish(host, error) : rc;
+}
+int cai_cli_workspace_host_web_port(cai_cli_workspace_host *host,
+                                    unsigned short port, cai_error *error) {
+  cai_workspace_claim claims[2];
+  int rc;
+  cai_cli_workspace_web_claims(claims, port != 0U, port);
+  rc = cai_workspace_server_set_claim(host->server, &claims[0], error);
+  return rc == CAI_OK
+             ? cai_workspace_server_set_claim(host->server, &claims[1], error)
+             : rc;
 }
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *host,
                                 cai_environment *environment, int tui_disabled,

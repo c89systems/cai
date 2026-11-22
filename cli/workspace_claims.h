@@ -7,6 +7,9 @@ typedef struct cai_cli_workspace_claims {
   cai_workspace_claim *values;
   size_t count, capacity;
 } cai_cli_workspace_claims;
+/** Encode loopback listener availability and its port. */
+void cai_cli_workspace_web_claims(cai_workspace_claim claims[2], int enabled,
+                                  unsigned short port);
 /** Build bounded named fingerprints from resolved startup identity. requested
  * selects only explicit settings; false builds the owner's complete inventory.
  * Initialize out to zero. A repeated build replaces its owned prior inventory;

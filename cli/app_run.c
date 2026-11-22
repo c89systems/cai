@@ -112,6 +112,7 @@ typedef struct cli_state {
   char webui_call[256];
   cai_cli_web_action webui_action;
   int webui_boot;
+  unsigned short webui_port;
   cai_cli_typing remote_typing;
   cai_cli_workspace_host *workspace_host;
   int host_stopped;
@@ -1951,7 +1952,7 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     cai_cli_workspace_host_images(state->workspace_host,
                                   state->clipboard_directory,
                                   (size_t)state->options.image_max_bytes);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && !state->webui_boot)
     rc = cai_cli_workspace_host_ready(state->workspace_host, error);
   if (rc == CAI_OK) {
     cai_app_bridge_bind_input(state->bridge, state->input_admin != NULL
@@ -2088,23 +2089,35 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
   const cai_cli_web_control *web = state->bridge->web;
   cai_cli_web_target target;
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
-  if (action != CAI_CLI_WEB_ON)
-    return web->update(web->context, action, NULL, status, error);
-  target.runtime = state->options.runtime_dir;
-  target.workspace = state->workspace;
-  target.instance = instance;
-  target.port = state->normal_options.web_port;
-  target.replay_turns = state->options.replay_turns;
-  target.prompt_listener =
-      state->normal_options.headless ? state->options.prompt_listener : NULL;
-  target.prompt_advertise = state->options.prompt_advertise;
-  target.prompt_ipv6 = strcmp(state->options.proto, "tcpv6") == 0;
-  target.browser_shell = state->options.browser_shell;
-  target.image_limit = (size_t)state->options.image_max_bytes;
-  pthread_mutex_lock(&state->bridge->lock);
-  memcpy(instance, state->bridge->status.server_instance, sizeof(instance));
-  pthread_mutex_unlock(&state->bridge->lock);
-  return web->update(web->context, action, &target, status, error);
+  unsigned short port;
+  int rc;
+  if (action == CAI_CLI_WEB_ON) {
+    target.runtime = state->options.runtime_dir;
+    target.workspace = state->workspace;
+    target.instance = instance;
+    target.port = state->normal_options.web_port;
+    target.replay_turns = state->options.replay_turns;
+    target.prompt_listener =
+        state->normal_options.headless ? state->options.prompt_listener : NULL;
+    target.prompt_advertise = state->options.prompt_advertise;
+    target.prompt_ipv6 = strcmp(state->options.proto, "tcpv6") == 0;
+    target.browser_shell = state->options.browser_shell;
+    target.image_limit = (size_t)state->options.image_max_bytes;
+    pthread_mutex_lock(&state->bridge->lock);
+    memcpy(instance, state->bridge->status.server_instance, sizeof(instance));
+    pthread_mutex_unlock(&state->bridge->lock);
+  }
+  rc = web->update(web->context, action,
+                   action == CAI_CLI_WEB_ON ? &target : NULL, status, error);
+  if (rc == CAI_OK) {
+    port = status->phase == CAI_CLI_WEB_RUNNING ? status->port : 0U;
+    if (port != state->webui_port) {
+      rc = cai_cli_workspace_host_web_port(state->workspace_host, port, error);
+      if (rc == CAI_OK)
+        state->webui_port = port;
+    }
+  }
+  return rc;
 }
 
 static int cli_webui_document(cli_state *state,
@@ -2172,7 +2185,10 @@ static int cli_webui_pump(cli_state *state, cai_error *error) {
   if (state->webui_boot) {
     state->webui_boot = 0;
     if (status.phase != CAI_CLI_WEB_RUNNING)
-      return cai_cli_error(error, CAI_ERR_TRANSPORT, status.failure);
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           status.failure[0] ? status.failure
+                                             : "Web UI failed during startup");
+    return cai_cli_workspace_host_ready(state->workspace_host, error);
   }
   if (state->webui_call[0] == '\0')
     return CAI_OK;
@@ -2942,6 +2958,11 @@ static int cli_pump(cli_state *state, long timeout, cai_error *error) {
     web_awake = descriptors[11].revents != 0 || rc == 0 || timeout == 0L;
     timeout = 0L;
   }
+  if (web_awake || state->webui_boot || state->webui_call[0] != '\0') {
+    rc = cli_webui_pump(state, error);
+    if (rc != CAI_OK)
+      return rc;
+  }
   rc = cai_cli_workspace_host_pump(state->workspace_host, &stopping, error);
   if (rc != CAI_OK)
     return rc;
@@ -2972,9 +2993,6 @@ static int cli_pump(cli_state *state, long timeout, cai_error *error) {
     rc = cli_shell_pump(state, error);
   if (rc == CAI_OK)
     rc = cli_export_pump(state, error);
-  if (rc == CAI_OK &&
-      (web_awake || state->webui_boot || state->webui_call[0] != '\0'))
-    rc = cli_webui_pump(state, error);
   if (rc == CAI_OK)
     rc = cli_messages_process(state, 0, error);
   if (rc == CAI_OK &&
@@ -4838,6 +4856,7 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
     cli_print_error(state, "open agent services", &error);
     goto cleanup;
   }
+  state->webui_boot = state->options.web;
   rc = cli_open_runtime(state, state->options.resume_id,
                         state->options.new_session, &error);
   if (rc != CAI_OK) {
@@ -4861,7 +4880,6 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
     rc = cli_webui_update(state, CAI_CLI_WEB_ON, &status, &error);
     if (rc != CAI_OK)
       goto cleanup;
-    state->webui_boot = 1;
   }
   rc = cli_host_process(state, &error);
   if (rc != CAI_OK)

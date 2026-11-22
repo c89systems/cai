@@ -686,5 +686,6 @@ cai_workspace_server_pending
 cai_workspace_server_prepare
 cai_workspace_server_pump
 cai_workspace_server_ready
+cai_workspace_server_set_claim
 cai_workspace_server_stop
 cai_workspace_server_write

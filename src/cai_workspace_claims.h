@@ -6,6 +6,8 @@ typedef struct cai_workspace_claim_reader {
   const cai_workspace_claim *claims, *expected;
   size_t count, remaining, offset, length;
   int phase;
+  unsigned char digest[CAI_WORKSPACE_CLAIM_DIGEST];
+  unsigned char matched[(CAI_WORKSPACE_CLAIM_LIMIT + 7U) / 8U];
   char name[CAI_WORKSPACE_CLAIM_NAME + 1U];
   char previous[CAI_WORKSPACE_CLAIM_NAME + 1U];
   char mismatch[CAI_WORKSPACE_CLAIM_NAME + 1U];

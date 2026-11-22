@@ -40,7 +40,7 @@ typedef struct cai_workspace_server_config {
    * NULL/empty leaves the owner discoverable by canonical path and stable ID.
    */
   const char *name;
-  /** Immutable sorted application fingerprints, copied at open. Requested
+  /** Sorted application fingerprints, copied at open. Requested
    * missing/mismatched claims reject HELLO before authority or lifetime
    * changes. Discovery never publishes these values. No application policy
    * lives in the generic transport; hosts define each claim's semantics. */
@@ -65,6 +65,10 @@ int cai_workspace_server_open(const cai_workspace_server_config *config,
                               cai_workspace_server **out, cai_error *error);
 int cai_workspace_server_ready(cai_workspace_server *server, uint64_t now_ms,
                                cai_error *error);
+/** Update a declared fingerprint on the owner loop between pump calls.
+ * An incomplete attachment that matched the previous value is rejected. */
+int cai_workspace_server_set_claim(cai_workspace_server *,
+                                   const cai_workspace_claim *, cai_error *);
 /** Borrow poll interests, including POLLOUT only for queued output. Capacity
  * must be CAI_WORKSPACE_SERVER_FDS. deadline is an absolute monotonic time,
  * zero if none. Use it to schedule a single timer; no idle polling required.

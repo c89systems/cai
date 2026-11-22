@@ -1207,8 +1207,11 @@ int cai_cli_validate_options(cai_cli_options *options) {
                          "or utility modes");
     return -1;
   }
-  if (options->web && !options->headless) {
-    cai_cli_option_error(options, "--web and --web-port require --headless");
+  if (options->web && !options->headless &&
+      (options->temporary || options->non_interactive || options->review ||
+       options->review_and_fix || cai_cli_options_utility(options))) {
+    cai_cli_option_error(options,
+                         "--web and --web-port require the TUI or --headless");
     return -1;
   }
   if (options->export_out != NULL && options->export_id == NULL) {

@@ -27,9 +27,9 @@ finish() {
 trap finish EXIT
 export LOG_LEVEL=info
 base+=(--runtime-dir "$root/run")
-run --web
+run --list --web
 bad
-contains "$root/stderr" 'require --headless'
+contains "$root/stderr" 'require the TUI or --headless'
 run -x --web-port 65536
 bad
 contains "$root/stderr" 'requires 0..65535'

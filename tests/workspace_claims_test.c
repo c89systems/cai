@@ -162,6 +162,17 @@ int main(void) {
   unchanged(server, &before);
   cai_workspace_client_close(c);
   requested[0].name = names[0];
+  c = client(root, workspace, requested, 1U, 0);
+  for (i = 0U; i < 4U; ++i) {
+    assert(cai_workspace_client_pump(c, 0U, NULL) == CAI_OK);
+    assert(cai_workspace_server_pump(server, 0U, NULL) == CAI_OK);
+  }
+  /* A greeting waiting for READY cannot retain a superseded match. */
+  assert(cai_workspace_server_set_claim(server, &claims[0], NULL) == CAI_OK);
+  connect(server, c, 1, names[0]);
+  unchanged(server, &before);
+  cai_workspace_client_close(c);
+  assert(cai_workspace_server_set_claim(server, &requested[0], NULL) == CAI_OK);
   assert(cai_workspace_server_ready(server, 0U, NULL) == CAI_OK);
   assert(cai_workspace_server_get_state(server, &before, NULL) == CAI_OK);
   requested[0].digest[0] ^= 1U;

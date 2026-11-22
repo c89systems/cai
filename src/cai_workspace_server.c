@@ -255,6 +255,18 @@ static int roles(cai_workspace_server *server, uint64_t requester,
   }
   return CAI_OK;
 }
+static int reject_claim(server_peer *peer, cai_error *error) {
+  cai_protocol_header header;
+  size_t n = strlen(peer->claims.mismatch);
+  int rc;
+  memset(&header, 0, sizeof(header));
+  header.kind = CAI_PROTOCOL_REJECT;
+  peer->rejected = 1;
+  rc = cai_protocol_peer_begin(peer->wire, &header, string_size(n), error);
+  if (rc == CAI_OK)
+    rc = write_bytes(peer, peer->claims.mismatch, n, error);
+  return rc == CAI_OK ? cai_protocol_peer_end(peer->wire, error) : rc;
+}
 static int greeting(server_peer *peer, const cai_protocol_event *event,
                     cai_error *error) {
   const c89cbor_token *token = event->token;
@@ -278,20 +290,9 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
     if (peer->part != (peer->probe ? 7U : 9U))
       goto invalid;
     peer->greeted = 1;
-    if (peer->claims.mismatch[0]) {
-      cai_protocol_header header;
-      size_t n = strlen(peer->claims.mismatch);
-      int rc;
-      memset(&header, 0, sizeof(header));
-      header.kind = CAI_PROTOCOL_REJECT;
-      peer->rejected = 1;
-      rc = cai_protocol_peer_begin(peer->wire, &header, string_size(n), error);
-      if (rc == CAI_OK)
-        rc = write_bytes(peer, peer->claims.mismatch, n, error);
-      return rc == CAI_OK ? cai_protocol_peer_end(peer->wire, error) : rc;
-    }
     if (peer->probe)
-      return identity(peer, error);
+      return peer->claims.mismatch[0] ? reject_claim(peer, error)
+                                      : identity(peer, error);
     peer->deadline = 0U;
     return CAI_OK;
   }
@@ -536,6 +537,34 @@ int cai_workspace_server_ready(cai_workspace_server *server, uint64_t now,
              ? cai_attachment_controller_ready(server->attachments, now, error)
              : rc;
 }
+int cai_workspace_server_set_claim(cai_workspace_server *server,
+                                   const cai_workspace_claim *claim,
+                                   cai_error *error) {
+  size_t index, i;
+  int rc = valid(server, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (server->pumping || claim == NULL || claim->name == NULL)
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "claim update requires the workspace owner boundary");
+  for (index = 0U; index < server->config.claim_count; ++index)
+    if (strcmp(claim->name, server->claims[index].name) == 0)
+      break;
+  if (index == server->config.claim_count)
+    return cai_set_error(error, CAI_ERR_INVALID, "unknown workspace claim");
+  if (memcmp(server->claims[index].digest, claim->digest,
+             sizeof(claim->digest)) == 0)
+    return CAI_OK;
+  memcpy(server->claims[index].digest, claim->digest, sizeof(claim->digest));
+  for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
+    server_peer *peer = &server->peers[i];
+    if (peer->wire != NULL && peer->attachment == 0U &&
+        !peer->claims.mismatch[0] &&
+        (peer->claims.matched[index / 8U] & (1U << (index % 8U))))
+      strcpy(peer->claims.mismatch, server->claims[index].name);
+  }
+  return CAI_OK;
+}
 int cai_workspace_server_prepare(cai_workspace_server *server,
                                  struct pollfd *fds, size_t capacity,
                                  size_t *count, uint64_t *deadline,
@@ -650,6 +679,10 @@ int cai_workspace_server_pump(cai_workspace_server *server, uint64_t now,
       rc = cai_wire_peer_read(peer->wire, 0U, &eof, &local);
     (void)cai_attachment_controller_get_state(server->attachments, &state,
                                               NULL);
+    if (rc == CAI_OK && !eof && !peer->detach && peer->greeted &&
+        !peer->probe && !peer->rejected && peer->attachment == 0U &&
+        peer->claims.mismatch[0])
+      rc = reject_claim(peer, &local);
     if (rc == CAI_OK && !eof && !peer->detach && peer->greeted &&
         !peer->probe && !peer->rejected && peer->attachment == 0U &&
         state.phase == CAI_ATTACHMENT_READY) {
