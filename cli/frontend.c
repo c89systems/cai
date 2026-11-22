@@ -3107,22 +3107,33 @@ int cai_cli_frontend_run(const cai_app_config *application,
       f->failed = 1;
   }
   if (f->failed) {
+    const char *reason = f->error.message;
+    if (reason == NULL)
+      reason = sl_last_error(f->ui->sl);
+    if (reason == NULL)
+      reason = "terminal attachment failed";
     rc = cai_cli_error(
         error, f->error.code != CAI_OK ? f->error.code : CAI_ERR_TRANSPORT,
-        f->error.message != NULL           ? f->error.message
-        : sl_last_error(f->ui->sl) != NULL ? sl_last_error(f->ui->sl)
-                                           : "terminal attachment failed");
+        reason);
+    if (error != NULL && error->message != NULL)
+      reason = error->message;
     /* Keep unexpected transport failures visible in the rendered feed before
      * releasing the editor. Return the original error while acknowledging a
      * successful presentation so the executable does not print it again.
      * An unusable output sink cannot be repaired by another diagnostic write.
      */
-    if (!f->ui->sink_failed && group.active == f && !group.terminal_active &&
-        notice(f, f->error.message != NULL
-                      ? f->error.message
-                      : "terminal attachment failed") == 0 &&
-        options->diagnostic_presented != NULL)
-      *options->diagnostic_presented = 1;
+    if (!f->ui->sink_failed && group.active == f && !group.terminal_active) {
+      char *startup_failure = NULL;
+      (void)activity(f, 0);
+      (void)sl_set_status_message(f->ui->sl, NULL);
+      if (!f->welcomed && asprintf(&startup_failure,
+                                   "Workspace startup failed. %s", reason) < 0)
+        startup_failure = NULL;
+      if (notice(f, startup_failure != NULL ? startup_failure : reason) == 0 &&
+          options->diagnostic_presented != NULL)
+        *options->diagnostic_presented = 1;
+      free(startup_failure);
+    }
   }
 done:
   *exit_code = rc == CAI_OK ? 0 : 1;

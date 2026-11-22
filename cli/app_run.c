@@ -1462,8 +1462,9 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
       if (rc == CAI_OK && saved == NULL &&
           strcmp(state->options.provider, "chatgpt") == 0)
         rc = cai_cli_error(error, CAI_ERR_INVALID,
-                           "selected agent has no native credentials; use "
-                           "--login or explicitly select --auth-json FILE");
+                           "selected agent has no native credentials. Use "
+                           "--login or supply an external file with "
+                           "--auth-json FILE or [paths] auth_json");
       cai_source_close(saved);
       if (rc != CAI_OK) {
         goto done;

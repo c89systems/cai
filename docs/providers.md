@@ -1,7 +1,7 @@
 # Providers and authentication
 
 The default `chatgpt` provider uses native credentials in the selected stored agent. `cai --login` opens browser login, updates that agent object in encrypted lockd storage, and exits. Add `--use NAME` to log into a named agent.
-`--make DIR --from-auth-json FILE` explicitly imports existing credentials. Runtime refresh updates the agent object without changing the import source. `--auth-json FILE` explicitly selects the core file-backed authentication path instead. External files, including `~/.codex/auth.json`, are never discovered automatically.
+`--make DIR --from-auth-json FILE` explicitly imports existing credentials. Runtime refresh updates the agent object without changing the import source. To use an external file directly, pass `--auth-json FILE` or set `auth_json` under `[paths]` in the agent configuration. External files, including `~/.codex/auth.json`, are never discovered automatically. The `[agent] codex_agents_md` setting controls Codex instruction files.
 `-l` means `--list`, not login.
 The `openai` provider uses `OPENAI_API_KEY`, `openrouter` uses `OPENROUTER_API_KEY`, `berget` uses `BERGET_API_KEY`, and `custom` requires `--endpoint` and `--model` with `CAI_API_KEY` by default or a variable selected by `--api-key-env`.
 `--provider`/`-p` selects a provider.
