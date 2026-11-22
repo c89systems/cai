@@ -6,6 +6,7 @@
 #include "log.h"
 #include "options.h"
 #include "process.h"
+#include "web.h"
 #include <cai/app.h>
 #include <pslog.h>
 #include <stdio.h>
@@ -30,6 +31,8 @@ int main(int argc, char **argv) {
   int code = 1;
   int diagnostic_presented = 0;
   int rc;
+  if (argc > 1 && strcmp(argv[1], "--internal-web-gateway") == 0)
+    return cai_cli_web_entry(argc, argv);
   rc = cai_cli_feed_tcp(argc, argv);
   if (rc >= 0)
     return rc;
@@ -57,7 +60,8 @@ int main(int argc, char **argv) {
     error.message = strdup("--server requires an interactive terminal");
     rc = CAI_ERR_INVALID;
   } else if (rc > 0 && options.headless)
-    rc = cai_cli_headless_run(&config, argc, argv, &options, &code, &error);
+    rc = cai_cli_headless_run(&config, argc - 1,
+                              (const char *const *)(argv + 1), &code, &error);
   else if (rc > 0 && (cai_cli_batch_mode(&options) ||
                       (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
                        !options.non_interactive && !options.review &&

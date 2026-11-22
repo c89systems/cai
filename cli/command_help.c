@@ -100,6 +100,8 @@ static const char *const help[] = {
     "immediately. |\n"
     "| `/log` | Show the full path of this session's log file, when "
     "configured. Also shown in `/status`. |\n"
+    "| `/webui [on\\|off]` | Show, start or stop the workspace's loopback Web "
+    "UI. |\n"
     "| `/tools` | List installed tools, MCP servers, discovery errors and "
     "tool descriptions. |\n",
     "| `/mcp [COMMAND]` | List connections, inspect NAME, enable/disable "

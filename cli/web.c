@@ -32,6 +32,7 @@
 
 typedef struct web_owner {
   const char *runtime, *workspace;
+  int control;
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
   sl_www_t *receiver;
   pslog_logger *logger;
@@ -72,6 +73,7 @@ typedef struct web_peer {
   char *input;
   size_t input_length;
   uint64_t message;
+  uint64_t command_message;
   const char *role;
   int emit_event, standalone;
 } web_peer;
@@ -192,6 +194,47 @@ static int transcript(void *context, const cai_transcript_event *event,
              peer->standalone) {
     snprintf(id, sizeof(id), "%" PRIu64, peer->message);
     rc = emit_values(peer, "end", "id", id, NULL, NULL);
+  }
+  return rc == SL_OK ? CAI_OK : output_failure(error);
+}
+
+/** Commands reach all frontends through the typed execution journal. Each
+ * command document has its own stream alongside any active assistant reply. */
+static int execution(void *context, const cai_app_execution_event *event,
+                     cai_error *error) {
+  web_peer *peer = context;
+  const cai_execution_record *record = event->record;
+  const char *role, *data;
+  char id[32];
+  size_t length;
+  int rc = SL_OK;
+  if (record == NULL || event->subagent)
+    return CAI_OK;
+  if (strcmp(record->kind, "command.input") == 0)
+    role = "user";
+  else if (strcmp(record->kind, "command.markdown") == 0 ||
+           (strcmp(record->kind, "command.failed") == 0 &&
+            record->field != NULL && strcmp(record->field, "message") == 0))
+    role = "note";
+  else
+    return CAI_OK;
+  if (record->offset == 0U || peer->command_message == 0U) {
+    peer->command_message = event->boundary->sequence;
+    snprintf(id, sizeof(id), "%" PRIu64, peer->command_message);
+    rc = emit_values(peer, "begin", "id", id, "role", role);
+  } else
+    snprintf(id, sizeof(id), "%" PRIu64, peer->command_message);
+  data = record->data;
+  length = strlen(data);
+  while (length > 0U && rc == SL_OK) {
+    size_t amount = length < WEB_CHUNK ? length : WEB_CHUNK;
+    rc = emit_data(peer, "delta", id, role, data, amount);
+    data += amount;
+    length -= amount;
+  }
+  if (record->final && rc == SL_OK) {
+    rc = emit_values(peer, "end", "id", id, NULL, NULL);
+    peer->command_message = 0U;
   }
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
@@ -694,6 +737,8 @@ static knurl_status opened(knurl_websocket *ws, void *context,
   config.context = peer;
   config.transcript = transcript;
   config.transcript_context = peer;
+  config.execution = execution;
+  config.execution_context = peer;
   if (cai_app_client_open(&config, now_ms(knurl_websocket_loop(ws)),
                           &peer->client, NULL) != CAI_OK)
     return KNURL_IO;
@@ -843,6 +888,19 @@ static knurl_status owner_closed(knurl_server *server, unsigned int events,
   return knurl_server_request_stop(server, error);
 }
 
+static void report_web(const web_owner *owner, unsigned short port,
+                       const char *failure) {
+  cai_cli_web_observation message;
+  ssize_t count;
+  memset(&message, 0, sizeof(message));
+  message.port = port;
+  if (failure != NULL)
+    snprintf(message.failure, sizeof(message.failure), "%s", failure);
+  do {
+    count = send(owner->control, &message, sizeof(message), MSG_NOSIGNAL);
+  } while (count < 0 && errno == EINTR);
+}
+
 static knurl_status listening(knurl_server *server,
                               const knurl_process_context *process,
                               void *context, knurl_error *error) {
@@ -850,6 +908,8 @@ static knurl_status listening(knurl_server *server,
   knurl_bound_listener listener;
   knurl_status rc = knurl_server_listener_at(server, 0U, &listener, error);
   (void)process;
+  if (rc == KNURL_OK)
+    report_web(owner, listener.port, NULL);
   if (rc == KNURL_OK && owner->logger != NULL) {
     char url[48];
     pslog_field fields[2];
@@ -876,7 +936,9 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   cai_cli_log *log = NULL;
   web_owner owner;
   ssize_t count;
+  int supervisor_fd = -1;
   memset(&owner, 0, sizeof(owner));
+  owner.control = control;
   do {
     count = recv(control, owner.instance, sizeof(owner.instance), MSG_WAITALL);
   } while (count < 0 && errno == EINTR);
@@ -907,6 +969,7 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   config.listener_count = 1U;
   config.workers.count = 1U;
   config.workers.affinity_disabled = 1;
+  config.workers.shutdown_timeout_ms = 1000L;
   config.signals.mode = KNURL_SIGNALS_LIBRARY;
   config.http.backend_quiet = 1;
   config.limits.websocket_max_frame_bytes = SL_WWW_REQUEST_MAX;
@@ -919,15 +982,24 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   rc = server->set_pslog(server, owner.logger, NULL, &error);
   if (rc != KNURL_OK)
     goto done;
+  /* Libknurl takes and may close its control descriptor before reporting a
+   * listener failure. Keep the original available for the final observation. */
+  supervisor_fd = fcntl(control, F_DUPFD_CLOEXEC, control + 1);
+  if (supervisor_fd < 0) {
+    snprintf(error.message, sizeof(error.message), "monitor Web UI owner: %s",
+             strerror(errno));
+    rc = KNURL_IO;
+    goto done;
+  }
   memset(&supervision, 0, sizeof(supervision));
   supervision.enabled = 1;
-  supervision.control_fd = control;
+  supervision.control_fd = supervisor_fd;
   supervision.interest = KNURL_CONTROL_READ;
   supervision.on_event = owner_closed;
   rc = knurl_server_supervision_take(server, &supervision, &error);
   if (rc != KNURL_OK)
     goto done;
-  control = -1;
+  supervisor_fd = -1;
 
   knurl_websocket_route_config_init(&websocket);
   websocket.path = "/events";
@@ -955,17 +1027,20 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   if (rc == KNURL_OK)
     rc = knurl_server_run(server, &outcome, &error);
 done:
-  if (rc != KNURL_OK && owner.logger != NULL)
-    owner.logger->error(owner.logger,
-                        error.message[0] != '\0' ? error.message
-                                                 : knurl_status_string(rc),
-                        NULL, 0U);
+  if (rc != KNURL_OK) {
+    const char *message =
+        error.message[0] != '\0' ? error.message : knurl_status_string(rc);
+    report_web(&owner, 0U, message);
+    if (owner.logger != NULL)
+      owner.logger->error(owner.logger, message, NULL, 0U);
+  }
   if (server != NULL)
     (void)knurl_server_destroy(server, NULL);
   sl_www_destroy(owner.receiver);
   if (log != NULL)
     (void)cai_cli_log_release(log);
-  if (control >= 0)
-    close(control);
+  if (supervisor_fd >= 0)
+    close(supervisor_fd);
+  close(control);
   return rc == KNURL_OK ? 0 : 1;
 }

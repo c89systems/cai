@@ -3,9 +3,8 @@
 #include <cai/app.h>
 /* Executable-only process/signal/logging owner. The library never calls this
  * helper and never implicitly forks or installs these signal handlers. */
-struct cai_cli_options;
-int cai_cli_headless_run(const cai_app_config *, int argc, char *const *argv,
-                         const struct cai_cli_options *, int *, cai_error *);
+int cai_cli_headless_run(const cai_app_config *, int argc,
+                         const char *const *argv, int *, cai_error *);
 /* Forked-child entry. Constructs a new app and owns descriptor on entry,
  * including failure. The private socket reports startup; the app listens on
  * the public workspace endpoint for all later attachments. */

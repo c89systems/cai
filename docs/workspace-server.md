@@ -11,6 +11,11 @@ terminal to observe it, or enter `/takeover` to control the workspace. The Web
 UI trusts local users and accepts only same-origin browser connections to its
 IPv4 loopback listener.
 
+In a running standalone workspace, `/webui` shows the listener status.
+`/webui on` starts it and prints the URL. `/webui off` disconnects browser tabs
+and closes the listener while the workspace and any active turn continue.
+Observers can query the status. Starting and stopping require the controller.
+
 Current implementation: core libcai supplies incremental CBOR, bounded records,
 canonical endpoint ownership, registry/probes, attachment roles and reusable
 server/client event loops. The application supplies a terminal-free owner via

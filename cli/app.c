@@ -88,6 +88,9 @@ int cai_app_write_help(const cai_app *self, cai_sink *sink, cai_error *error) {
 static cai_app_server *owner(const cai_app *self) {
   return self != NULL ? ((app_impl *)self->impl)->owner : NULL;
 }
+void cai_cli_app_web_control(cai_app *self, const cai_cli_web_control *web) {
+  owner(self)->bridge->web = web;
+}
 int cai_app_start(cai_app *self, const cai_config_context *context, int argc,
                   const char *const *argv, cai_error *error) {
   return cai_app_owner_start(owner(self), context, argc, argv, 0, NULL, 0,
