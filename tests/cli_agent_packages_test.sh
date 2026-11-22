@@ -23,6 +23,8 @@ contains "$root/By Default/config.ini" 'name = "by_default"'
 run -C "$root/By Default" --make; ok
 run -C "$root/By Default" --dump-agent by_default; ok
 [[ -f "$root/By Default/by_default/SYSTEM_PROMPT.md" ]]
+contains "$root/By Default/by_default/config.ini" '# provider = "chatgpt"'
+contains "$root/By Default/by_default/config.ini" '# prompt_history_limit = 200'
 
 # User edits override both the build-time inferred name and directory name.
 sed -i 's/name = "new_agent"/name = "Engineer Name!"/' "$source_dir/config.ini"
@@ -158,6 +160,14 @@ contains "$root/stdout" ROLLBACK_AGENT_USABLE
 
 run --dump-agents "$root/all-agents"; ok
 [[ -f "$root/all-agents/engineer_name/config.ini" && -f "$root/all-agents/other/config.ini" ]]
+for name in engineer_name other; do
+  dumped_config="$root/all-agents/$name/config.ini"
+  contains "$dumped_config" "name = \"$name\""
+  contains "$dumped_config" 'provider = "custom"'
+  contains "$dumped_config" '# prompt_history_limit = 200'
+  contains "$dumped_config" '# [mcp.example]'
+  absent "$dumped_config" '# provider = "chatgpt"'
+done
 absent "$root/all-agents/engineer_name/config.ini" agent-package-private-key
 
 # Attaching with --use activates through the owner, preserving the live

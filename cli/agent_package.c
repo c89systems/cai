@@ -1182,8 +1182,7 @@ static int write_literal_file(int root, const char *path, const char *text,
 }
 
 static int write_configuration(int root, cai_config *config, const char *name,
-                               int credentials, int defaults, int editing,
-                               cai_error *error) {
+                               int credentials, int editing, cai_error *error) {
   cai_sink *sink = NULL;
   FILE *file = NULL;
   int fd = open_path(root, "config.ini", O_WRONLY | O_CREAT | O_EXCL, 0600, 0,
@@ -1197,8 +1196,8 @@ static int write_configuration(int root, cai_config *config, const char *name,
   if (rc == CAI_OK)
     rc = cai_sink_file(file, 0, &sink, error);
   if (rc == CAI_OK)
-    rc = cai_cli_agent_configuration_export(config, name, credentials, defaults,
-                                            editing, sink, error);
+    rc = cai_cli_agent_configuration_export(config, name, credentials, editing,
+                                            sink, error);
   cai_sink_close(sink);
   if (file != NULL && fclose(file) != 0 && rc == CAI_OK)
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
@@ -1297,11 +1296,10 @@ static int export_package(agent_package *package, const char *selected,
   if (rc == CAI_OK && config != NULL)
     rc = cai_config_load(parsed, config, origin, error);
   if (rc == CAI_OK)
-    rc = write_configuration(
-        root, parsed, output_name,
-        package->editing || package->options->include_credentials,
-        package->editing || package->options->agent_build != NULL,
-        package->editing, error);
+    rc = write_configuration(root, parsed, output_name,
+                             package->editing ||
+                                 package->options->include_credentials,
+                             package->editing, error);
   if (rc == CAI_OK && selected != NULL && !package->editing &&
       package->options->include_credentials &&
       package->record.authentication.kind != LONEJSON_JSON_VALUE_NULL) {

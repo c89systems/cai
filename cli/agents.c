@@ -458,32 +458,14 @@ int cai_cli_agent_configuration_write(void *context, cai_sink *sink,
 }
 
 int cai_cli_agent_configuration_export(cai_config *config, const char *name,
-                                       int include_credentials, int defaults,
-                                       int editing, cai_sink *sink,
-                                       cai_error *error) {
+                                       int include_credentials, int editing,
+                                       cai_sink *sink, cai_error *error) {
   configuration_writer writer;
-  int rc;
   writer.sink = sink;
   writer.secrets = include_credentials;
   writer.package = 1;
   writer.section = NULL;
-  if (defaults)
-    return write_documented_configuration(config, name, editing, &writer,
-                                          error);
-  writer.globals = 1;
-  rc = cai_config_visit(config, write_entry, &writer, error);
-  if (rc == CAI_OK)
-    rc = write_text(sink,
-                    "[agent]\n# Edit this name before --make; empty uses the "
-                    "source directory basename.\nname = \"",
-                    error);
-  if (rc == CAI_OK)
-    rc = write_text(sink, name, error);
-  if (rc == CAI_OK)
-    rc = write_text(sink, "\"\n", error);
-  writer.globals = 0;
-  return rc == CAI_OK ? cai_config_visit(config, write_entry, &writer, error)
-                      : rc;
+  return write_documented_configuration(config, name, editing, &writer, error);
 }
 
 static int copy_host(void *context, const char *section, const char *key,

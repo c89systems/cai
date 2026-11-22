@@ -52,10 +52,10 @@ cai_cli_log *cai_cli_agent_configuration_log(cai_config *, int interactive);
 void cai_cli_agent_configuration_detach(cai_config *configuration);
 /** Internal streaming producer for the configuration attachment. */
 int cai_cli_agent_configuration_write(void *, cai_sink *, cai_error *);
-/** Editable package config, with canonical name and optional secret fields.
+/** Editable package config with documented defaults and optional secret fields.
  * Runtime serialization above always retains secret values in encrypted
  * storage. */
 int cai_cli_agent_configuration_export(cai_config *, const char *name,
-                                       int include_credentials, int defaults,
-                                       int editing, cai_sink *, cai_error *);
+                                       int include_credentials, int editing,
+                                       cai_sink *, cai_error *);
 #endif
