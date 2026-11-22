@@ -97,6 +97,15 @@ an explicit socket shutdown also stops it. Duplicate ownership fails without
 opening another runtime. The terminal attach/autostart cutover remains in progress.
 Native embedding uses cai_app_start_server, not this executable process mode.
 .TP
+.BR \-\-web
+Serve the local Softline Web UI with --headless. The loopback URL is logged
+when ready. The first workspace attachment controls it; an observer can
+enter /takeover to take control.
+.TP
+.BI \-\-web-port " PORT"
+Enable the headless Web UI on the given IPv4 loopback port. Port 0, the
+default, selects a free port automatically.
+.TP
 .BR \-\-persist , " " \-\-no-persist
 Keep a workspace server after its last client disconnects, or stop it on last
 detach. The normal default is false; --headless defaults to true. Explicit

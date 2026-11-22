@@ -57,8 +57,7 @@ int main(int argc, char **argv) {
     error.message = strdup("--server requires an interactive terminal");
     rc = CAI_ERR_INVALID;
   } else if (rc > 0 && options.headless)
-    rc = cai_cli_headless_run(&config, argc - 1,
-                              (const char *const *)(argv + 1), &code, &error);
+    rc = cai_cli_headless_run(&config, argc, argv, &options, &code, &error);
   else if (rc > 0 && (cai_cli_batch_mode(&options) ||
                       (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
                        !options.non_interactive && !options.review &&

@@ -56,6 +56,9 @@ typedef struct cai_cli_options {
   const char *state_dir, *cache_dir, *data_dir;
   const char *clipboard_dir, *log_dir, *pouch_key_file;
   int help, version, headless, terminate_headless, all;
+  /** Executable-only loopback Web UI. Zero port asks the OS for a free port. */
+  int web;
+  unsigned short web_port;
   int no_banner;
   int server_persist;
   int list_themes;

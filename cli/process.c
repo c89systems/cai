@@ -2,7 +2,9 @@
 #include "process.h"
 #include "app_internal.h"
 #include "bootstrap.h"
+#include "config.h"
 #include "error.h"
+#include "web.h"
 #include <cai/workspace.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -169,14 +173,17 @@ static int bootstrap_step(cai_app *app, cai_wire_peer **bootstrap,
 }
 static int server_wait(cai_app *app, process_signals *signals,
                        pslog_logger *logger, cai_app_status *status,
-                       cai_wire_peer **bootstrap, cai_error *error) {
-  struct pollfd interests[3];
+                       cai_wire_peer **bootstrap, int web_fd,
+                       cai_error *error) {
+  struct pollfd interests[4];
   int announced = 0, read_closed = 0, stopping = 0, rc;
   unsigned long long stop_id;
   interests[0].fd = cai_app_status_fd(app);
   interests[0].events = POLLIN;
   interests[1].fd = signals->pipe[0];
   interests[1].events = POLLIN;
+  interests[3].fd = web_fd;
+  interests[3].events = POLLIN;
   for (;;) {
     rc = read_closed == 2
              ? CAI_OK
@@ -202,6 +209,10 @@ static int server_wait(cai_app *app, process_signals *signals,
         if (rc != CAI_OK)
           return rc;
       }
+      if (web_fd >= 0 &&
+          send(web_fd, status->server_instance, sizeof(status->server_instance),
+               MSG_NOSIGNAL) != (ssize_t)sizeof(status->server_instance))
+        return cai_cli_error(error, CAI_ERR_TRANSPORT, "start headless Web UI");
       announced = 1;
     }
     if (stop_signal != 0 && !stopping) {
@@ -229,13 +240,16 @@ static int server_wait(cai_app *app, process_signals *signals,
     if (*bootstrap != NULL && read_closed != 2 &&
         cai_wire_peer_pending(*bootstrap))
       interests[2].events |= POLLOUT;
-    rc = poll(interests, 3U, -1);
+    rc = poll(interests, 4U, -1);
     if (rc < 0 && errno == EINTR)
       continue;
     if (rc < 0 || ((interests[0].revents | interests[1].revents) &
                    (POLLERR | POLLHUP | POLLNVAL)) != 0)
       return cai_cli_error(error, CAI_ERR_TRANSPORT,
                            "wait for workspace server status");
+    if (interests[3].revents != 0 && stop_signal == 0)
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "headless Web UI stopped unexpectedly");
     if ((interests[1].revents & POLLIN) != 0) {
       char bytes[32];
       while (read(interests[1].fd, bytes, sizeof(bytes)) > 0 ||
@@ -247,7 +261,8 @@ static int server_wait(cai_app *app, process_signals *signals,
 
 static int process_run(const cai_app_config *base, int argc,
                        const char *const *argv, cai_wire_peer *bootstrap,
-                       int quiet, int *exit_code, cai_error *error) {
+                       int quiet, int web_fd, int *exit_code,
+                       cai_error *error) {
   cai_app_config config = *base;
   cai_app *app = NULL;
   cai_app_status *status = calloc(1U, sizeof(*status));
@@ -286,7 +301,7 @@ static int process_run(const cai_app_config *base, int argc,
   if (rc == CAI_OK)
     rc = signals_enable(&signals, error);
   if (rc == CAI_OK)
-    rc = server_wait(app, &signals, logger, status, &bootstrap, error);
+    rc = server_wait(app, &signals, logger, status, &bootstrap, web_fd, error);
   if (started) {
     if (rc != CAI_OK)
       (void)cai_app_control(app, CAI_APP_STOP, NULL, &stop_id, NULL);
@@ -348,9 +363,62 @@ static int process_run(const cai_app_config *base, int argc,
   return rc;
 }
 int cai_cli_headless_run(const cai_app_config *base, int argc,
-                         const char *const *argv, int *exit_code,
-                         cai_error *error) {
-  return process_run(base, argc, argv, NULL, 0, exit_code, error);
+                         char *const *argv, const cai_cli_options *parsed,
+                         int *exit_code, cai_error *error) {
+  int control[2], rc, status, saved_errno;
+  pid_t child, collected;
+  cai_cli_options *options;
+  cai_config *configuration = NULL;
+  if (!parsed->web)
+    return process_run(base, argc - 1, (const char *const *)(argv + 1), NULL, 0,
+                       -1, exit_code, error);
+  options = calloc(1U, sizeof(*options));
+  if (options == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate Web UI startup");
+  rc = cai_cli_configure_bootstrap_at(argc, argv, options, &configuration, base,
+                                      NULL, error);
+  if (rc != 1) {
+    if (error->code == CAI_OK)
+      cai_cli_error(error, CAI_ERR_INVALID, "invalid Web UI configuration");
+    free(options);
+    cai_config_close(configuration);
+    return error->code;
+  }
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, control) != 0) {
+    free(options);
+    cai_config_close(configuration);
+    return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "create Web UI control socket");
+  }
+  /* Libknurl can replace HTTP workers for the entire run. Give it a
+   * thread-quiescent process before starting CAI's asynchronous owner. */
+  child = fork();
+  if (child == 0) {
+    close(control[0]);
+    _exit(cai_cli_web_run(control[1], options->runtime_dir, options->directory,
+                          options->web_port, options->replay_turns));
+  }
+  saved_errno = errno;
+  close(control[1]);
+  free(options);
+  cai_config_close(configuration);
+  if (child < 0) {
+    char detail[192];
+    close(control[0]);
+    snprintf(detail, sizeof(detail), "fork headless Web UI: %s",
+             strerror(saved_errno));
+    return cai_cli_error(error, CAI_ERR_TRANSPORT, detail);
+  }
+  rc = process_run(base, argc - 1, (const char *const *)(argv + 1), NULL, 0,
+                   control[0], exit_code, error);
+  close(control[0]);
+  do {
+    collected = waitpid(child, &status, 0);
+  } while (collected < 0 && errno == EINTR);
+  if (rc == CAI_OK &&
+      (collected < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0))
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "headless Web UI failed");
+  return rc;
 }
 int cai_cli_owner_run(const cai_app_config *base, int descriptor, int argc,
                       const char *const *argv, int *exit_code,
@@ -370,5 +438,5 @@ int cai_cli_owner_run(const cai_app_config *base, int descriptor, int argc,
       close(descriptor);
     return rc;
   }
-  return process_run(base, argc, argv, peer, 1, exit_code, error);
+  return process_run(base, argc, argv, peer, 1, -1, exit_code, error);
 }

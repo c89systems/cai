@@ -1308,10 +1308,12 @@ verify_cli_archive() {
     require_file "$root_dir/$doc"
   done
   local dependency
-  for dependency in liblockdc liblql softline libmdf libpslog liblonejson libcbor curl openssl zlib nghttp2 libssh2; do
+  for dependency in liblockdc liblql softline libmdf libpslog liblonejson libcbor libknurl curl openssl zlib nghttp2 libssh2 libxml2; do
     require_file "$root_dir/share/doc/libcai/third_party/$dependency/LICENSE"
   done
   require_file "$root_dir/share/doc/libcai/third_party/libyaml/LICENSE"
+  require_file "$root_dir/share/doc/libcai/third_party/libknurl/BSD-queue.txt"
+  require_file "$root_dir/share/doc/libcai/third_party/libknurl/kore/LICENSE"
   verify_cli_binary "$root_dir/bin/cai" "$target"
   verify_no_host_paths "$root_dir"
   verify_no_sanitizer_artifacts "$root_dir"

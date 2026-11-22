@@ -266,6 +266,27 @@ static int cli_read_options(int argc, char *const *argv,
       options->headless = 1;
       continue;
     }
+    if (strcmp(flag, "--web") == 0) {
+      options->web = 1;
+      continue;
+    }
+    if (strcmp(flag, "--web-port") == 0) {
+      char *end;
+      long port;
+      if (++i >= argc || argv[i][0] < '0' || argv[i][0] > '9') {
+        cai_cli_option_error(options, "--web-port requires 0..65535");
+        return -1;
+      }
+      errno = 0;
+      port = strtol(argv[i], &end, 10);
+      if (errno || *end || port > 65535L) {
+        cai_cli_option_error(options, "--web-port requires 0..65535");
+        return -1;
+      }
+      options->web = 1;
+      options->web_port = (unsigned short)port;
+      continue;
+    }
     if (strcmp(flag, "--terminate-headless") == 0 || strcmp(flag, "-X") == 0) {
       options->terminate_headless = 1;
       continue;
@@ -1147,6 +1168,10 @@ int cai_cli_validate_options(cai_cli_options *options) {
     cai_cli_option_error(options,
                          "--headless cannot be combined with batch, review "
                          "or utility modes");
+    return -1;
+  }
+  if (options->web && !options->headless) {
+    cai_cli_option_error(options, "--web and --web-port require --headless");
     return -1;
   }
   if (options->export_out != NULL && options->export_id == NULL) {

@@ -1015,12 +1015,16 @@ if(CAI_BUILD_CLI)
     set_property(SOURCE cli/main.c APPEND PROPERTY OBJECT_DEPENDS "${_cai_banner_output}")
   endforeach()
   set_property(SOURCE cli/main.c APPEND PROPERTY INCLUDE_DIRECTORIES "${_cai_banner_dir}")
+  include(CaiKnurl)
+  add_library(cai_cli_web STATIC cli/web.c)
+  target_link_libraries(cai_cli_web PRIVATE cai_app_static knurl::static)
+  cai_configure_cli_target(cai_cli_web)
   add_executable(cai_cli cli/main.c cli/feed_tcp.c cli/process.c cli/bootstrap.c cli/spawn.c cli/attach.c)
   set_target_properties(cai_cli PROPERTIES OUTPUT_NAME cai)
   if(CAI_TARGET_ID MATCHES "-linux-musl$")
     set_target_properties(cai_cli PROPERTIES SKIP_BUILD_RPATH ON)
   endif()
-  target_link_libraries(cai_cli PRIVATE cai_app_static)
+  target_link_libraries(cai_cli PRIVATE cai_app_static cai_cli_web)
   cai_configure_cli_target(cai_cli)
   if(CAI_INSTALL)
     install(TARGETS cai_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
@@ -1062,7 +1066,10 @@ if(CAI_BUILD_CLI)
     install(FILES "${CAI_CBOR_PREFIX}/share/doc/C89Cbor/LICENSE"
       DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libcbor"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
-    foreach(_cai_cli_core_dep curl openssl zlib nghttp2 libssh2)
+    install(DIRECTORY "${CAI_KNURL_PREFIX}/share/licenses/knurl/"
+      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libknurl"
+      COMPONENT cai-cli EXCLUDE_FROM_ALL)
+    foreach(_cai_cli_core_dep curl openssl zlib nghttp2 libssh2 libxml2)
       install(FILES
         "${CAI_CPKT_PREFIX}/share/doc/cpkt/core/third_party/${_cai_cli_core_dep}/LICENSE"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/${_cai_cli_core_dep}"

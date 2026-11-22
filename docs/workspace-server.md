@@ -1,6 +1,15 @@
 # Workspace servers and attachable clients
 
-This reference describes the implemented workspace server and Unix-socket/CBOR attachment contract. HTTP/Web UI and a user-wide daemon remain future adapters.
+This reference describes the workspace server and its Unix-socket/CBOR
+attachment contract. The executable also offers a local browser client.
+
+Run `cai -x --web` to serve the Softline Web UI. Open the loopback URL from the
+`web_ready` log entry. The default port is allocated by the operating system.
+Use `cai -x --web-port 8090` for a fixed port. Browser tabs and terminals
+attach to the same owner, with one controller at a time. Open a tab after the
+terminal to observe it, or enter `/takeover` to control the workspace. The Web
+UI trusts local users and accepts only same-origin browser connections to its
+IPv4 loopback listener.
 
 Current implementation: core libcai supplies incremental CBOR, bounded records,
 canonical endpoint ownership, registry/probes, attachment roles and reusable

@@ -110,7 +110,7 @@
     add_test(NAME cai_cli_bootstrap COMMAND cai_cli_bootstrap_test)
     set_tests_properties(cai_cli_bootstrap PROPERTIES LABELS "unit;local;offline" TIMEOUT 10)
     add_executable(cai_cli_spawn_test tests/cli_spawn_test.c cli/spawn.c cli/bootstrap.c cli/process.c)
-    target_link_libraries(cai_cli_spawn_test PRIVATE cai_app_static)
+    target_link_libraries(cai_cli_spawn_test PRIVATE cai_app_static cai_cli_web)
     target_link_options(cai_cli_spawn_test PRIVATE -Wl,--wrap=lc_client_open -Wl,--wrap=execv)
     cai_configure_cli_target(cai_cli_spawn_test)
     target_compile_options(cai_cli_spawn_test PRIVATE -UNDEBUG)
@@ -140,6 +140,10 @@
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_headless_test.sh"
       "$<TARGET_FILE:cai_cli>" "$<TARGET_FILE:cai_cli_headless_client_test>")
     set_tests_properties(cai_cli_headless PROPERTIES TIMEOUT 45)
+    add_test(NAME cai_cli_web COMMAND bash
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_test.sh" "$<TARGET_FILE:cai_cli>")
+    set_tests_properties(cai_cli_web PROPERTIES TIMEOUT 45 LABELS "cli;local;offline"
+      ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
     add_test(NAME cai_cli_terminate_headless COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_terminate_headless_test.sh"
       "$<TARGET_FILE:cai_cli>")
@@ -167,7 +171,7 @@
     set_tests_properties(cai_cli_batch_shell PROPERTIES TIMEOUT 30 LABELS "cli;local;offline")
     add_executable(cai_cli_attach_boot_test tests/cli_attach_boot_test.c
       cli/attach.c cli/spawn.c cli/bootstrap.c cli/process.c)
-    target_link_libraries(cai_cli_attach_boot_test PRIVATE cai_app_static)
+    target_link_libraries(cai_cli_attach_boot_test PRIVATE cai_app_static cai_cli_web)
     target_link_options(cai_cli_attach_boot_test PRIVATE -Wl,--wrap=lc_client_open)
     cai_configure_cli_target(cai_cli_attach_boot_test)
     target_compile_options(cai_cli_attach_boot_test PRIVATE -UNDEBUG)
@@ -193,7 +197,7 @@
     endforeach()
     add_executable(cai_cli_progress_owner tests/cli_catalog_client_fixture.c tests/export_gate_fixture.c
       cli/main.c cli/feed_tcp.c cli/process.c cli/bootstrap.c cli/spawn.c cli/attach.c)
-    target_link_libraries(cai_cli_progress_owner PRIVATE cai_app_static)
+    target_link_libraries(cai_cli_progress_owner PRIVATE cai_app_static cai_cli_web)
     target_link_options(cai_cli_progress_owner PRIVATE -Wl,--wrap=cai_client_open)
     target_link_options(cai_cli_progress_owner PRIVATE -Wl,--wrap=cai_cli_journal_view_open)
     cai_configure_cli_target(cai_cli_progress_owner)
