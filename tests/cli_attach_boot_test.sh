@@ -27,8 +27,7 @@ mkdir "$root/other"
 wait_for has "$root/stall.out" STALLED
 base+=(--runtime-dir "$runtime_root")
 terminal_launch
-wait_for test -f "$term/text"
-wait_for test -f "$term/feed"
+wait_for has "$term/prompt" '>'
 send 'EDIT_WHILE_DISCOVERING'
 editing_deadline=$((SECONDS+3))
 while ! has "$term/prompt" EDIT_WHILE_DISCOVERING; do
@@ -50,16 +49,14 @@ stall_pid=
 wait_for has "$root/stall.out" STALLED
 plan '{"plan":["RACE FIRST RESPONSE","RACE SECOND RESPONSE"]}'
 terminal_launch -i FIRST_STARTUP
-wait_for test -f "$term/text"
-wait_for test -f "$term/feed"
+wait_for has "$term/prompt" '>'
 send FIRST_DRAFT
 expect_prompt FIRST_DRAFT
 first_term=$term first_pid=$terminal_pid first_event=$terminal_event_fd
 extra_terminal_pid=$first_pid
 exec {first_input}>&7
 terminal_launch -i SECOND_STARTUP
-wait_for test -f "$term/text"
-wait_for test -f "$term/feed"
+wait_for has "$term/prompt" '>'
 send SECOND_DRAFT
 expect_prompt SECOND_DRAFT
 second_term=$term second_pid=$terminal_pid second_event=$terminal_event_fd
