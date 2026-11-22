@@ -32,6 +32,10 @@ wait_for has "${pane_dirs[a]}/feed" 'REPLY FLOW DONE'
 jq -se 'any(.[] | .. | objects; .text? == "REPLY_FROM_B")' "$root/peer/requests.jsonl" >/dev/null
 
 # Observers reject TCP input; takeover cancels a receipt already in progress.
+receiving() {
+  run --list
+  [[ $rc == 0 ]] && grep -F "127.0.0.1:$1" "$root/stdout" | grep -F unavailable >/dev/null
+}
 port_o=$("$network_fixture" port)
 pane_start observer -s network-a --prompt-listener "$port_o"
 printf 'OBSERVER MUST REJECT' | "$feeder" --feed-tcp "$port_o" >"$root/observer-send.log" 2>&1 || :
@@ -40,7 +44,8 @@ expect 'cannot admit input'
 pane_use a
 exec 9<>"/dev/tcp/127.0.0.1/$port_a"
 printf 'INTERRUPTED_TAKEOVER' >&9
-expect_prompt 'INTERRUPTED_TAKEOVER'
+wait_for receiving "$port_a"
+absent "$term/prompt" 'INTERRUPTED_TAKEOVER'
 pane_use observer
 send '/takeover\r'
 wait_for has "${pane_dirs[a]}/feed" 'TCP prompt discarded'
@@ -63,8 +68,7 @@ send 'LOCAL DRAFT'
 expect_prompt 'LOCAL DRAFT'
 exec 9<>"/dev/tcp/127.0.0.1/$port_o"
 printf 'INTERRUPTED_SESSION' >&9
-receiving() { run --list; [[ $rc == 0 ]] && grep -F "127.0.0.1:$port_o" "$root/stdout" | grep -F unavailable >/dev/null; }
-wait_for receiving
+wait_for receiving "$port_o"
 send '\025/new\r'
 expect 'TCP prompt discarded'
 expect 'Session resumed'
