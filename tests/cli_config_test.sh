@@ -3,6 +3,7 @@ source "$(dirname "$0")/cli_test_common.sh"
 base=("$cli" -C "$work")
 config="$root/config/cai/config.ini"
 run --help; ok; contains "$root/stdout" --config; [[ ! -e "$config" ]]
+[[ $(grep -Fc '(default 0:50:1:q)' "$root/stdout") == 2 ]]
 run --version; ok; [[ ! -e "$config" ]]
 run --dump-config; ok; [[ ! -e "$config" && ! -e "$root/state" && ! -e "$root/cache" ]]
 contains "$root/stdout" '## Configuration.'
@@ -12,7 +13,7 @@ absent "$root/stdout" '# lazy ='
 contains "$root/stdout" '# conversation_retention_days = 30'
 absent "$root/stdout" history_dir
 contains "$root/stdout" '# status_fields = "model:ctx:dir:branch:weekly:crd:yolo:goal"'
-[[ $(grep -Fxc '# type_settings = "0:0:0:q"' "$root/stdout") == 2 ]]
+[[ $(grep -Fxc '# type_settings = "0:50:1:q"' "$root/stdout") == 2 ]]
 contains "$root/stdout" "# agents_md = \"$root/config/cai/AGENTS.md\""
 cp "$root/stdout" "$root/default.ini"
 printf 'invalid config!\n' >"$root/broken.ini"

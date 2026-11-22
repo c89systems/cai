@@ -9,11 +9,20 @@
 #include <string.h>
 
 static int typing_profiles(void) {
+  cai_cli_options options;
   cai_cli_typing profile;
   static const char *const invalid[] = {
       "",           "0:50:s",        "-1:50:1:q",        "0:50:1:Q",
       "0:50:1:q:0", "2147484:0:0:q", "0:2147483648:0:q", "0:0:2147484:q"};
   size_t i;
+  cai_cli_options_init(&options);
+  if (strcmp(options.type_settings, "0:50:1:q") ||
+      strcmp(options.remote_type_settings, "0:50:1:q") ||
+      !cai_cli_typing_parse(NULL, &profile) || profile.start_ms != 0UL ||
+      profile.pace_ms != 50UL || profile.enter_ms != 1000UL || profile.steer ||
+      !cai_cli_typing_parse("0:0:0:q", &profile) || profile.start_ms != 0UL ||
+      profile.pace_ms != 0UL || profile.enter_ms != 0UL || profile.steer)
+    return 1;
   if (!cai_cli_typing_parse("2147483:2147483647:1:s", &profile))
     return 1;
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); ++i)

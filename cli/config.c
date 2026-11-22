@@ -74,9 +74,11 @@ static const cli_field fields[] = {
       "Usable reply endpoint; empty uses a concrete listener bind address."),
     S("ui", "proto", proto, 0U, "TCP family: tcpv4 (default) or tcpv6."),
     S("ui", "type_settings", type_settings, 0U,
-      "TUI typing profile " CAI_CLI_TYPING_FORMAT " (default 0:0:0:q)."),
+      "TUI typing profile " CAI_CLI_TYPING_FORMAT
+      " (default " CAI_CLI_TYPING_DEFAULT ")."),
     S("server", "type_settings", remote_type_settings, 0U,
-      "Browser typing profile " CAI_CLI_TYPING_FORMAT " (default 0:0:0:q)."),
+      "Browser typing profile " CAI_CLI_TYPING_FORMAT
+      " (default " CAI_CLI_TYPING_DEFAULT ")."),
     S("agent", "developer_instructions_file", developer_instructions_file,
       CAI_CONFIG_PATH,
       "Literal base instructions file for ordinary agents; empty uses model "

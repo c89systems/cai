@@ -1,4 +1,5 @@
 #include "app_internal.h"
+#include "typing.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -36,9 +37,11 @@ static const cai_app_option options[] = {
     {"--proto", '\0', CAI_APP_STRING, "tcpv4|tcpv6",
      "TCP address family (default tcpv4, omitted host is loopback)", 0, 0},
     {"--type-settings", '\0', CAI_APP_STRING, "PROFILE",
-     "Set the TUI typing profile (default 0:0:0:q)", 0, 0},
+     "Set the TUI typing profile (default " CAI_CLI_TYPING_DEFAULT ")", 0, 0},
     {"--remote-type-settings", '\0', CAI_APP_STRING, "PROFILE",
-     "Set the owner's browser typing profile (default 0:0:0:q)", 0, 0},
+     "Set the owner's browser typing profile (default " CAI_CLI_TYPING_DEFAULT
+     ")",
+     0, 0},
     {"--feed-tcp", '\0', CAI_APP_STRING, "ADDRESS",
      "Raw stdin-to-TCP utility; bypass configuration and agent startup", 0, 0},
     {"--terminate-headless", 'X', CAI_APP_FLAG, NULL,

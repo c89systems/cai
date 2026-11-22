@@ -35,10 +35,10 @@ Addresses accept `PORT`, `:PORT`, `HOST:PORT`, or `[IPv6]:PORT`. An omitted host
 
 ### Typing profiles
 
-Use `START_S:PACE_MS:ENTER_S:q|s`. For example, `0:50:1:q` starts
+Use `START_S:PACE_MS:ENTER_S:q|s`. The default `0:50:1:q` starts
 immediately, waits 50 ms between visible characters, and waits one second
-before queued submission. Use `s` for steering. The default `0:0:0:q`
-inserts and submits at once. Softline owns all delays.
+before queued submission. Use `s` for steering, or `0:0:0:q` to insert
+and submit at once. Softline owns all delays.
 
 | Surface | Flag | Config | Live command |
 | --- | --- | --- | --- |
@@ -92,10 +92,10 @@ Publication uses the same JSONL event representation as the session journal, aft
 prompt_listener =
 prompt_advertise =
 proto = tcpv4
-type_settings = 0:0:0:q
+type_settings = 0:50:1:q
 
 [server]
-type_settings = 0:0:0:q
+type_settings = 0:50:1:q
 event_multicast =
 event_multicast_base = 239.193.89.1
 event_multicast_count = 254
