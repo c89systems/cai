@@ -20,6 +20,8 @@ static const cai_app_option options[] = {
     {"--network-tools", '\0', CAI_APP_FLAG, NULL,
      "Enable registry discovery and frontend TCP prompt tools (default off)", 0,
      1},
+    {"--disable-tui-shell", '\0', CAI_APP_FLAG, NULL,
+     "Disable terminal frontend shells on the workspace owner", 0, 0},
     {"--disable-event-stream-listener", '\0', CAI_APP_FLAG, NULL,
      "Disable the on-demand multicast receive tool (default enabled)", 0, 1},
     {"--prompt-listener", '\0', CAI_APP_STRING, "ADDRESS",

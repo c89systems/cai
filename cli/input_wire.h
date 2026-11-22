@@ -1,5 +1,6 @@
 #ifndef CAI_CLI_INPUT_WIRE_H
 #define CAI_CLI_INPUT_WIRE_H
+#include "pty_wire.h"
 #include <cai/app_client.h>
 #include <cai/protocol.h>
 #define CAI_CLI_INPUT_TEXT_MAX 66048U
@@ -22,6 +23,7 @@ typedef struct cai_cli_input_wire_message {
   int managed_delivery;
   int select_session;
   cai_app_shell_request shell;
+  cai_cli_pty_frame pty;
   cai_cli_input_result_kind category;
 } cai_cli_input_wire_message;
 typedef struct cai_cli_input_wire_decoder cai_cli_input_wire_decoder;

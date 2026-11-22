@@ -72,7 +72,7 @@ contains "$journal" SHARED_PIPE_RESULT
 logs
 absent "$root/logs.jsonl" PRIVATE_PTY_RESULT
 absent "$root/logs.jsonl" PRIVATE_GAME_FRAME
-# The owner logs accepted commands; local PTY lifetime belongs to the frontend.
+# The owner logs accepted commands and owns the attachment's PTY.
 jq -se 'any(.[]; .event == "command_input" and .msg == "/shell")' "$root/logs.jsonl" >/dev/null
 
 # Explicit opt-in aliases share a rolling tail even when ordinary bang sharing

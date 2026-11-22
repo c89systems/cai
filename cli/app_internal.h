@@ -1,5 +1,6 @@
 #ifndef CAI_APP_INTERNAL_H
 #define CAI_APP_INTERNAL_H
+#include "pty_host.h"
 #include "web_control.h"
 #include <cai/app.h>
 #include <pthread.h>
@@ -36,6 +37,7 @@ typedef struct cai_app_bridge {
   const cai_app_config *config;
   cai_input_controller *input;
   const cai_cli_web_control *web;
+  const cai_cli_pty_host_ops *pty;
 } cai_app_bridge;
 int cai_app_bridge_open(cai_app_bridge **out, const cai_app_config *config,
                         cai_error *error);

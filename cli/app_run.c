@@ -1910,6 +1910,10 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     cai_cli_workspace_host_selection(state->workspace_host, cli_select_startup,
                                      state);
   if (rc == CAI_OK)
+    cai_cli_workspace_host_pty(state->workspace_host,
+                               state->options.environment,
+                               state->options.disable_tui_shell);
+  if (rc == CAI_OK)
     rc = cai_cli_workspace_host_ready(state->workspace_host, error);
   if (rc == CAI_OK) {
     cai_app_bridge_bind_input(state->bridge, state->input_admin != NULL

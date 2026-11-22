@@ -40,6 +40,7 @@ IFS= read -r reply
 printf 'PAGER_INPUT_%s\n' "$reply"
 SH
 chmod 700 "$SHELL" "$root/programs/less"
+cp "$SHELL" "$root/server-shell"
 printf '[env]\nCAI_HANDOFF_CONFIG = derived value\n' >"$root/handoff.ini"
 base+=(--runtime-dir "$runtime_root" --persist --config "$root/handoff.ini")
 native_base=("${base[@]}")
@@ -101,7 +102,7 @@ send 'printf AFTER_INTERRUPT; exit\r'
 expect AFTER_INTERRUPT
 expect 'Shell exited 0.'
 send '!sh\r'; expect NATIVE_SHELL_READY
-send 'kill -KILL $$\r'; expect 'Shell terminated by signal 9.'
+send 'kill -KILL $$\r'; expect 'Shell exited 137.'
 send '/shell\r'; expect NATIVE_SHELL_READY
 send '\r~.'; expect 'Shell escaped.'
 send '/log -p\r'; expect "NATIVE_PAGER_READY|$work|"
@@ -118,7 +119,7 @@ plan '{"plan":["NEWSESSIONHANDOFF"]}'
 prompt 'continue in the new session' NEWSESSIONHANDOFF
 jq -se '.[-1].input | tostring | contains("one turn before handing off") | not' "$root/peer/requests.jsonl" >/dev/null
 rm "$SHELL"
-send '/shell\r'; expect 'execute local terminal program'
+send '/shell\r'; expect 'Workspace shell launch or I/O failed'
 send '/status\r'; expect 'Session ID'
 rm "$root/programs/less"
 pager_offset=$(wc -c <"$term/raw")
@@ -181,11 +182,29 @@ wait_for no_publication
 
 # A foreground headless owner logs to its explicit sink, so no session log is
 # available. Rejecting the pager action must leave transcript delivery alive.
+cp "$root/server-shell" "$SHELL"
 "${native_base[@]}" --headless -N </dev/null >"$root/owner.out" 2>"$root/owner.log" & owner_pid=$!
 wait_for has "$root/owner.log" 'Workspace server ready'
-terminal_start
+export SHELL="$root/shell-must-not-run-on-frontend"
+terminal_start --replay-turns 1
 send '/log -p\r'; expect 'No log file is configured'
 send '/status\r'; expect 'Session ID'
+send 'REMOTE DRAFT\033s'
+expect NATIVE_SHELL_READY
+for answer in MISSED_ONE MISSED_TWO MISSED_LATEST; do
+  plan "$(jq -cn --arg text "$answer" '{plan:[$text]}')"
+  "$controller" "$runtime_root" "$work" work >"$root/cap-control.out" 2>"$root/cap-control.err"
+done
+absent "$term/feed" MISSED_LATEST
+send 'exit\r'; expect 'Shell exited 0.'
+expect 'Showing the latest 1 missed turn.'
+expect 'earlier entries omitted.'
+expect MISSED_LATEST
+expect_prompt 'REMOTE DRAFT'
+absent "$term/feed" MISSED_ONE
+absent "$term/feed" MISSED_TWO
+[[ $(grep -o MISSED_LATEST "$term/feed" | wc -l) == 1 ]]
+send '\025/takeover\r'; wait_for not_observing
 terminal_close /shutdown
 wait "$owner_pid"; owner_pid=
 wait_for no_publication

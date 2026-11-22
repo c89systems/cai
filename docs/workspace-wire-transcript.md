@@ -56,8 +56,10 @@ An initial replay selects `replay_turns`: -1 reads all, zero suppresses historic
 presentation, and a positive count selects the newest whole presentation entries.
 The terminal uses its configured `ui.replay_turns` (default 10); this affects
 neither restored context nor other attachments. `omitted` reports earlier entries
-excluded by selection. Cursor continuation requires -1, so reconnecting cannot
-silently omit work produced while an attachment was parked.
+excluded by selection. A cursor and a positive limit select the newest unseen
+entries, with the original collection position as the lower bound. A limit of
+-1 requests the entire unseen journal range. Shell handoff uses the configured
+limit and reports omitted entries. Other cursor continuations use -1.
 
 The owner maintains transient sequence ranges and pending input identities during
 the existing restoration pass and durable appends. It never retains their text

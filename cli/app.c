@@ -166,6 +166,7 @@ int cai_app_open(const cai_app_config *config, cai_app **out,
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate application facade");
   }
   app->owner = server;
+  server->bridge->pty = &cai_cli_softline_pty;
   app->shell.impl = app;
   app->shell.run = cai_app_run;
   app->shell.option_count = cai_app_option_count;

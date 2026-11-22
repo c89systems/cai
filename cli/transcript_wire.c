@@ -94,7 +94,7 @@ static int pack(const cai_cli_transcript_message *m, field *f,
     f[4].length = e->length;
     break;
   case CAI_PROTOCOL_SUBSCRIBE:
-    if (m->replay_turns < -1 || (e->position != 0U && m->replay_turns != -1))
+    if (m->replay_turns < -1)
       return invalid(error);
     f[4].integer = m->replay_turns;
     /* fall through */
@@ -172,8 +172,7 @@ static int unpack(cai_cli_transcript_decoder *d, cai_error *error) {
     break;
   case CAI_PROTOCOL_SUBSCRIBE:
     d->message.replay_turns = f[4].integer;
-    if (d->message.replay_turns < -1 ||
-        (f[2].value != 0U && d->message.replay_turns != -1))
+    if (d->message.replay_turns < -1)
       return invalid(error);
     /* fall through */
   case CAI_PROTOCOL_HISTORY_GET:

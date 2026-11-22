@@ -45,7 +45,7 @@ send '\022/shell\r'; expect '/shell'; wait_for canonical 0
 send '\r'; expect SHELL_HANDOFF_READY; wait_for shell_ready
 send 'exit 7\r'; expect 'Shell exited 7.'; wait_for canonical 0
 send '\025!sh\r'; expect SHELL_HANDOFF_READY; wait_for shell_ready
-send 'kill -KILL $$\r'; expect 'Shell terminated by signal 9.'; wait_for canonical 0
+send 'kill -KILL $$\r'; expect 'Shell exited 137.'; wait_for canonical 0
 send '!sh\r'; expect SHELL_HANDOFF_READY
 send 'exit 137\r'; expect 'Shell exited 137.'
 plan '{"plan":[{"text":"BusyHandoffDone","pause":true}]}'
@@ -72,7 +72,7 @@ if [[ -s "$root/background-pid" ]]; then kill "$(cat "$root/background-pid")" 2>
 terminal_close
 export SHELL="$root/missing; touch injected"
 terminal_start -N
-send '/shell\r'; expect 'execute local terminal program'; [[ ! -e "$work/injected" ]]
+send '/shell\r'; expect 'Workspace shell launch or I/O failed'; [[ ! -e "$work/injected" ]]
 terminal_close
 for fallback in unset empty; do
   if [[ "$fallback" == unset ]]; then unset SHELL; else export SHELL=; fi

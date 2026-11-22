@@ -64,7 +64,7 @@ See [command policies](interactive-command-audit.md) for the complete boundary i
 | Alt-E | Edit pending queue input. |
 | Alt-A / Alt-Y / Alt-N | Focus approvals / approve / reject or discard the selected entry. |
 | Alt-K / Alt-J | Stash the draft / append the stashed draft. |
-| Alt-S | Open a local shell while retaining the draft. |
+| Alt-S | Open a workspace shell while retaining the draft. |
 | Alt-Q | Save the draft as the last prompt-history entry and detach. |
 | Ctrl-Y | Yank from the editor's kill ring. |
 | Ctrl-V | Paste an X11 clipboard image as a private file path. |
@@ -196,25 +196,24 @@ The C API's zero-initialized review request and Lua's `submit_review()` or `star
 
 ## Shell commands and handoff
 
-Exact `!sh` and `/shell` commands hand the real terminal to `$SHELL -i` (`/bin/sh -i` when unset or empty) between turns.
+Exact `!sh` and `/shell` commands open the workspace owner's `$SHELL -i` (`/bin/sh -i` when unset or empty) between turns.
 They require terminal input and output.
 While busy, typed shell commands remain editable in Softline's queue until a whole-turn boundary; Alt-Enter cannot interrupt a turn to hand off the terminal.
 The shell runs with normal user permissions in the workspace.
 On exit, CAI restores terminal ownership, prompt settings and current geometry, including after a screen clear or resize.
-The shell uses the terminal directly, with native window changes and foreground-job control.
-Terminal output stays local: it is neither journaled, logged nor sent to the model, including with `--shell-context` enabled.
-Logs retain only shell start/exit metadata.
+The owner runs the shell in a dedicated PTY. Softline relays terminal input, output and window changes over the existing workspace connection. Foreground-job control belongs to that shell.
+Unshared shell output is private to its attachment, including with `--shell-context` enabled. It stays out of the journal, logs and model context.
 A failed launch or nonzero shell exit reports details and returns to CAI.
+Signal exits use the conventional status of 128 plus the signal number.
 
-**Alt-S** opens that same local shell between turns while retaining the current draft, cursor and native editing state, including undo.
+**Alt-S** opens the same workspace shell during generation, retaining the draft, cursor and undo state. The TUI pauses at the next complete journal event while the owner continues working. On return, the TUI restores the active thinking title and replays unseen journal entries in order, up to the configured replay limit (10 turns by default).
 Exit the shell to resume editing; the shortcut does not submit the draft or add it to prompt history.
 The command forms return to an empty prompt. **Ctrl-L** refreshes terminal layout without discarding the draft, queues or transcript.
 
-`/shellshare` and `!sh+` explicitly share the shell's newest sanitized output when it exits.
-These shared variants use a PTY relay for capture.
+`/shellshare` and `!sh+` ask the owner to record the shell's newest sanitized output for the model when it exits.
 This applies to that invocation even if ordinary bang-command sharing is disabled.
 The same rolling-tail storage described below applies; older output is discarded as new text arrives.
-A shell that has not finished does not save its captured output.
+Set `[agent] disable_tui_shell = true` or pass `--disable-tui-shell` to the owner to disable TUI shells.
 
 Other `!COMMAND` inputs run captured commands as described below.
 

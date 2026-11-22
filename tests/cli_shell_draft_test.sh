@@ -39,13 +39,18 @@ plan '{"plan":["UNDO PRESERVED"]}'
 send '\037\r'; expect_turn "$send_offset" 'UNDO PRESERVED'
 tail -1 "$root/peer/requests.jsonl" >"$root/request"
 json "$root/request" 'any(.. | objects; .text? == "undo draft")'
-# Local shellout lends only the attachment's terminal. The owner continues
+# Shellout lends only the attachment's terminal. The owner continues
 # generating and its unseen suffix appears on return with the draft intact.
-plan '{"plan":[{"pause":true,"pause_text":"BUSY WAITING\n","text":"BUSY DONE"}]}'
+plan '{"plan":[{"reasoning":["**Preserve thinking title**\n\nReasoning body."],"pause":true,"pause_text":"BUSY WAITING\n","text":"BUSY DONE"}]}'
 send 'work\r'; expect BUSY
+wait_for has "$term/message" 'Preserve thinking title'
 before=$(requests)
 send 'retained busy\033s'; expect DRAFT_SHELL_READY
 [[ $(wc -c <"$root/launches") == 3 && $(requests) == "$before" ]]
+send 'exit\r'; expect 'Shell exited 0.'
+wait_for has "$term/message" 'Preserve thinking title'
+expect_prompt 'retained busy'
+send '\033s'; expect DRAFT_SHELL_READY
 release
 wait_for assistant_logged 'BUSY DONE'
 send 'exit\r'; expect 'Shell exited 0.'; expect 'BUSY DONE'
@@ -55,7 +60,12 @@ terminal_close
 # An executable failure must return to the same draft as well.
 export SHELL="$root/missing-shell"
 terminal_start -N
-send 'failure draft\033s'; expect 'execute local terminal program'
+send 'failure draft\033s'; expect 'Workspace shell launch or I/O failed'
 wait_for canonical 0; expect_prompt 'failure draft'
+[[ $(requests) == "$before" ]]
+terminal_close
+terminal_start -N --disable-tui-shell
+send 'policy draft\033s'; expect 'TUI shells are disabled on this workspace owner'
+expect_prompt 'policy draft'
 [[ $(requests) == "$before" ]]
 terminal_close

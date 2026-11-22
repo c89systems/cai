@@ -15,6 +15,8 @@ struct cai_app_client {
   cai_cli_network_decoder *network_decoder;
   cai_app_network_event_fn network_handler;
   void *network_context;
+  cai_cli_pty_receive_fn pty_handler;
+  void *pty_context;
   cai_workspace_client *socket;
   cai_cli_input_wire_decoder *decoder;
   cai_cli_transcript_decoder *transcript_decoder;
@@ -227,11 +229,18 @@ static int receive(void *context, const cai_protocol_event *event,
       event->header->kind != CAI_PROTOCOL_QUEUE_ITEM &&
       event->header->kind != CAI_PROTOCOL_QUEUE_END &&
       event->header->kind != CAI_PROTOCOL_QUEUE_CHANGE &&
+      event->header->kind != CAI_PROTOCOL_PTY &&
       event->header->kind != CAI_PROTOCOL_RESULT)
     return invalid(error);
   rc = cai_cli_input_wire_decode(client->decoder, event, &m, error);
   if (rc != CAI_OK || m == NULL)
     return rc;
+  if (m->header.kind == CAI_PROTOCOL_PTY)
+    return m->pty.operation < CAI_CLI_PTY_READY ? invalid(error)
+           : client->pty_handler != NULL
+               ? client->pty_handler(client->pty_context, m->header.request,
+                                     &m->pty, error)
+               : CAI_OK;
   o = m->observation;
   rc = cai_workspace_client_get_state(client->socket, &client->state.transport,
                                       error);
@@ -490,6 +499,26 @@ static int send(cai_app_client *client, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+int cai_cli_app_client_pty(cai_app_client *client, uint64_t id,
+                           uint64_t generation, const cai_cli_pty_frame *frame,
+                           cai_error *error) {
+  cai_cli_input_wire_message m;
+  int rc = valid(client, error);
+  if (rc != CAI_OK)
+    return rc;
+  memset(&m, 0, sizeof(m));
+  m.header.kind = CAI_PROTOCOL_PTY;
+  m.header.request = id;
+  m.header.generation = generation;
+  m.pty = *frame;
+  return send(client, &m, error);
+}
+void cai_cli_app_client_pty_receiver(cai_app_client *client,
+                                     cai_cli_pty_receive_fn receive_frame,
+                                     void *context) {
+  client->pty_handler = receive_frame;
+  client->pty_context = context;
 }
 static int receive_transcript(cai_app_client *c,
                               const cai_protocol_event *event,
@@ -834,8 +863,7 @@ int cai_app_client_subscribe(cai_app_client *c, uint64_t request,
       request <= c->stream_high ||
       ((after != 0U || sequence != 0U) &&
        (collection == NULL || collection[0] == '\0')) ||
-      (after == 0U && sequence != 0U) || replay_turns < -1LL ||
-      (after != 0U && replay_turns != -1LL))
+      (after == 0U && sequence != 0U) || replay_turns < -1LL)
     return cai_cli_error(
         error, CAI_ERR_INVALID,
         "Connected client and verified transcript cursor required");

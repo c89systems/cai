@@ -67,6 +67,7 @@ typedef struct cai_cli_options {
   long long simulate_typing_ms;
   int prompt_listener_explicit;
   int network_tools, disable_event_stream_listener;
+  int disable_tui_shell;
   const char *event_multicast, *event_multicast_base, *ip_multicast_if;
   long event_multicast_count, event_multicast_port, ip_multicast_ttl;
   int disable_multicast_loop;

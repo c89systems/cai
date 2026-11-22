@@ -65,6 +65,7 @@
   X("server", "disable_multicast_loop", disable_multicast_loop, 'b') \
   X("agent", "network_tools", network_tools, 'b') \
   X("agent", "disable_event_stream_listener", disable_event_stream_listener, 'b') \
+  X("agent", "disable_tui_shell", disable_tui_shell, 'b') \
   X("storage", "disable_compression", disable_compression, 'b') \
   X("agent", "insecure", insecure, 'b') \
   X("plugins", "enabled", plugins, 'b') \

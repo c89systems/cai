@@ -35,7 +35,7 @@ void cai_cli_transcript_presenter_reset(cai_cli_transcript_presenter *);
  * frontend owns status placement; the journal remains the source. */
 int cai_cli_transcript_presenter_title(cai_cli_transcript_presenter *,
                                        const char **);
-/** Suppress only shell records already shown by this terminal's local PTY.
+/** Suppress only shell records already shown during this attachment's PTY.
  * Applied to the next catch-up stream; unrelated messages remain visible.
  * last=0 ends suppression at that recording's completion. Reset outside a
  * replay-begin discards the range. No journal events or cursors are removed. */

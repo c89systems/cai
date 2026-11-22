@@ -312,7 +312,7 @@ orphaned edits before selecting the queue. Application command replies use the
 [semantic execution channel](workspace-commands.md); the terminal receiver
 renders those replies through the shared presenter. Owner startup does not
 fork or install signals. Explicit frontend shell/pager actions follow the
-[terminal handoff contract](terminal-attachment.md#local-terminal-handoff).
+[terminal handoff contract](terminal-attachment.md#terminal-handoff).
 
 Synchronous `run` composes the same owner and a terminal or batch socket client;
 plain redirected input uses bounded lines and live transcript rendering. An

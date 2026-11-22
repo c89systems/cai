@@ -1,9 +1,14 @@
-# Frontend-owned shell recording
+# Workspace shell transport
 
-`/shellshare` and `!sh+` run in the frontend's local PTY and explicitly send
-output to the controller's existing bounded-tail runtime capture. `/shell`,
-`!sh`, Alt-S and pagers send no output to this channel. Ordinary backend bang
-commands retain their separate execution path.
+The TUI opens one private PTY per authenticated attachment on the workspace owner. The `PTY` record uses the existing CBOR connection, with a nonzero attachment-local terminal ID in the request field and zero session, sequence and stream fields. Its payload is `[operation, a, b, share, first, last, bytes]`.
+
+`OPEN` (0) supplies rows, columns, an optional terminal type and the explicit share flag. The owner returns `READY` (5). `INPUT` (1) and `OUTPUT` (7) each carry up to 4096 raw bytes. `INPUT_DONE` (6) and `CREDIT` (3) replenish one chunk in the corresponding direction after consumption. `RESIZE` (2) supplies the new rows and columns. `CLOSE` (4) asks the owner to terminate and reap the PTY. `EXIT` (8) reports the normalized exit code in `a` (256 if unavailable), an error indicator in `b`, and an optional diagnostic. For shared shells it also reports the committed journal range in `first` and `last`. Unused fields are zero or empty.
+
+The owner uses its own shell, workspace and effective environment. Private output is ephemeral. `/shellshare` and `!sh+` require the controller and opt into the existing bounded-tail capture on the owner. Model work and the other attachment channels continue during private shell handoff.
+
+## Native recording API
+
+Host applications may also submit a recording produced by a frontend-owned terminal through the separate `USER_SHELL` recording API.
 
 `USER_SHELL` carries the authenticated session epoch, original authority
 generation, nonzero request ID, and zero envelope sequence/stream fields.

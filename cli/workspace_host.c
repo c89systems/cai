@@ -44,10 +44,16 @@ typedef struct host_peer {
       shell_conversation, shell_started;
   uint64_t catalog_revision, catalog_index;
   int catalog_phase;
+  void *pty;
+  uint64_t pty_id, pty_generation;
+  int pty_closing, pty_shared;
 } host_peer;
 struct cai_cli_workspace_host {
   cai_workspace_server *server;
   cai_app_bridge *bridge;
+  const char *directory;
+  cai_environment *pty_environment;
+  int pty_disabled;
   pslog_logger *logger;
   cai_input_controller_config admission;
   cai_input_controller *input;
@@ -92,6 +98,34 @@ static int send_message(host_peer *peer, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+static int send_pty(host_peer *peer, uint64_t id,
+                    const cai_cli_pty_frame *frame, cai_error *error) {
+  cai_cli_input_wire_message message;
+  memset(&message, 0, sizeof(message));
+  message.header.kind = CAI_PROTOCOL_PTY;
+  message.header.request = id;
+  message.pty = *frame;
+  return send_message(peer, &message, error);
+}
+static void close_pty(host_peer *peer) {
+  if (peer->pty != NULL) {
+    peer->pty_closing = 1;
+    peer->host->bridge->pty->close(&peer->pty);
+  }
+}
+static int reject_pty(host_peer *peer, uint64_t id, const char *reason,
+                      cai_error *error) {
+  cai_cli_pty_frame reply;
+  memset(&reply, 0, sizeof(reply));
+  reply.operation = CAI_CLI_PTY_EXIT;
+  reply.a = 256U;
+  reply.b = 1U;
+  reply.data = reason;
+  reply.length = strlen(reason);
+  if (reply.length > 191U)
+    reply.length = 191U;
+  return send_pty(peer, id, &reply, error);
 }
 static int send_status(host_peer *peer, uint64_t now, cai_error *error) {
   cai_cli_input_wire_output output;
@@ -447,6 +481,168 @@ static int authorize_control(cai_cli_workspace_host *host, uint64_t attachment,
     rc =
         host->admission.authorize(host->admission.authorize_context, &a, error);
   }
+  return rc;
+}
+
+static int finish_pty_capture(host_peer *peer, int code,
+                              cai_cli_pty_frame *reply, cai_error *error) {
+  cai_agent_runtime *runtime = peer->shell_runtime;
+  unsigned long long first, last;
+  uint64_t now;
+  int rc;
+  if (!peer->pty_shared || runtime == NULL)
+    return CAI_OK;
+  rc = clock_ms(&now, error);
+  if (rc == CAI_OK)
+    rc = cai_agent_runtime_user_shell_finish(runtime, code,
+                                             now - peer->shell_started, error);
+  if (rc == CAI_OK) {
+    peer->shell_runtime = NULL;
+    peer->pty_shared = 0;
+    if (reply != NULL) {
+      rc = cai_agent_runtime_user_shell_range(runtime, &first, &last, error);
+      if (rc == CAI_OK) {
+        reply->capture_first = first;
+        reply->capture_last = last;
+      }
+    }
+  }
+  return rc;
+}
+
+static int pty_request(host_peer *peer, const cai_cli_input_wire_message *m,
+                       cai_error *error) {
+  cai_cli_workspace_host *host = peer->host;
+  const cai_cli_pty_host_ops *ops =
+      host->bridge != NULL ? host->bridge->pty : NULL;
+  uint64_t id = m->header.request;
+  uint64_t now;
+  cai_error local;
+  int rc;
+  if (m->pty.operation >= CAI_CLI_PTY_READY)
+    return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                         "Invalid terminal request direction");
+  if (m->pty.operation != CAI_CLI_PTY_OPEN &&
+      (id != peer->pty_id || peer->pty == NULL || peer->pty_closing))
+    return CAI_OK; /* Late credit or close after the shell has exited. */
+  if (m->pty.operation == CAI_CLI_PTY_CLOSE) {
+    cai_cli_pty_frame reply;
+    memset(&reply, 0, sizeof(reply));
+    reply.operation = CAI_CLI_PTY_EXIT;
+    reply.a = 129U;
+    rc = finish_pty_capture(peer, 129, &reply, error);
+    close_pty(peer);
+    return rc == CAI_OK ? send_pty(peer, id, &reply, error) : rc;
+  }
+  cai_error_init(&local);
+  if (m->pty.operation == CAI_CLI_PTY_OPEN) {
+    if (id <= peer->pty_id || peer->pty != NULL)
+      rc = cai_cli_error(&local, CAI_ERR_INVALID,
+                         "An attachment shell is already open or closing");
+    else if (ops == NULL || host->pty_disabled || host->pty_environment == NULL)
+      rc = cai_cli_error(&local, CAI_ERR_INVALID,
+                         "TUI shells are disabled on this workspace owner");
+    else if (m->pty.share)
+      rc = authorize_control(host, peer->attachment, m->header.generation,
+                             &local);
+    else
+      rc = CAI_OK; /* A private PTY belongs to this authenticated attachment. */
+    if (rc == CAI_OK && m->pty.share &&
+        (peer->shell_runtime != NULL || host->catalog_runtime == NULL))
+      rc = cai_cli_error(&local, CAI_ERR_INVALID,
+                         "Shell recording is unavailable");
+    if (rc == CAI_OK) {
+      peer->pty_id = id;
+      peer->pty_generation = m->header.generation;
+      peer->pty_closing = 0;
+      peer->pty_shared = 0;
+      rc = ops->open(&peer->pty, host->directory, host->pty_environment,
+                     &m->pty, &local);
+      if (rc == CAI_OK && m->pty.share) {
+        const char *shell = cai_environment_get(host->pty_environment, "SHELL");
+        rc = clock_ms(&now, &local);
+        if (rc == CAI_OK)
+          rc = cai_agent_runtime_user_shell_begin(
+              host->catalog_runtime,
+              shell != NULL && *shell ? shell : "/bin/sh", 1, &local);
+        if (rc == CAI_OK) {
+          peer->shell_runtime = host->catalog_runtime;
+          peer->shell_generation = m->header.generation;
+          peer->shell_started = now;
+          peer->pty_shared = 1;
+        }
+      }
+      if (rc != CAI_OK)
+        close_pty(peer);
+    }
+  } else if (m->header.generation != peer->pty_generation ||
+             (peer->pty_shared &&
+              authorize_control(host, peer->attachment, m->header.generation,
+                                &local) != CAI_OK)) {
+    close_pty(peer);
+    (void)finish_pty_capture(peer, 129, NULL, NULL);
+    rc = cai_cli_error(&local, CAI_ERR_INVALID,
+                       "Workspace shell lost its controller");
+  } else {
+    rc = ops->receive(peer->pty, &m->pty, &local);
+    if (rc != CAI_OK)
+      close_pty(peer);
+    if (rc != CAI_OK)
+      (void)finish_pty_capture(peer, 129, NULL, NULL);
+  }
+  if (rc != CAI_OK)
+    rc = reject_pty(peer, id,
+                    local.message != NULL ? local.message
+                                          : "Workspace shell request failed",
+                    error);
+  cai_error_cleanup(&local);
+  return rc;
+}
+
+static int pump_pty(host_peer *peer, const cai_attachment_state *state,
+                    int can_send, cai_error *error) {
+  cai_cli_pty_frame frame;
+  cai_error local;
+  int produced, rc;
+  if (peer->pty == NULL)
+    return CAI_OK;
+  if (peer->pty_closing || peer->detached) {
+    close_pty(peer);
+    return finish_pty_capture(peer, 129, NULL, error);
+  }
+  if (peer->host->pty_disabled ||
+      (peer->pty_shared && (peer->pty_generation != state->generation ||
+                            peer->attachment != state->controller ||
+                            peer->shell_runtime == NULL))) {
+    close_pty(peer);
+    (void)finish_pty_capture(peer, 129, NULL, NULL);
+    return reject_pty(peer, peer->pty_id, "Workspace shell authority changed",
+                      error);
+  }
+  memset(&frame, 0, sizeof(frame));
+  cai_error_init(&local);
+  rc = peer->host->bridge->pty->pump(peer->pty, can_send, &frame, &produced,
+                                     &local);
+  if (rc == CAI_OK && produced && frame.operation == CAI_CLI_PTY_OUTPUT &&
+      peer->pty_shared && peer->shell_runtime != NULL)
+    rc = cai_agent_runtime_user_shell_write(peer->shell_runtime, frame.data,
+                                            frame.length, &local);
+  if (rc == CAI_OK && produced && frame.operation == CAI_CLI_PTY_EXIT)
+    rc = finish_pty_capture(peer, frame.a <= 255U ? (int)frame.a : 127, &frame,
+                            &local);
+  if (rc != CAI_OK) {
+    close_pty(peer);
+    (void)finish_pty_capture(peer, 127, NULL, NULL);
+    rc = reject_pty(peer, peer->pty_id,
+                    local.message != NULL ? local.message
+                                          : "Workspace shell failed",
+                    error);
+  } else if (produced) {
+    rc = send_pty(peer, peer->pty_id, &frame, error);
+    if (frame.operation == CAI_CLI_PTY_EXIT)
+      close_pty(peer);
+  }
+  cai_error_cleanup(&local);
   return rc;
 }
 /** A recording belongs to this attachment/context, never to a replacement
@@ -823,6 +1019,8 @@ static int message(void *context, const cai_workspace_server_event *event,
     return append_prompt(peer, m, error);
   if (m->header.kind == CAI_PROTOCOL_USER_SHELL)
     return shell_request(peer, m, error);
+  if (m->header.kind == CAI_PROTOCOL_PTY)
+    return pty_request(peer, m, error);
   if (m->header.kind == CAI_PROTOCOL_SYNCHRONIZE) {
     unsigned long long epoch = 0U;
     cai_error binding;
@@ -1097,6 +1295,7 @@ int cai_cli_workspace_host_open(
   if (host == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate workspace host");
   host->bridge = bridge;
+  host->directory = workspace;
   host->logger = logger;
   if (admission != NULL)
     host->admission = *admission;
@@ -1151,6 +1350,13 @@ int cai_cli_workspace_host_ready(cai_cli_workspace_host *host,
       rc = cai_workspace_server_ready(host->server, now, error);
   }
   return rc == CAI_OK ? publish(host, error) : rc;
+}
+void cai_cli_workspace_host_pty(cai_cli_workspace_host *host,
+                                cai_environment *environment, int disabled) {
+  if (host != NULL) {
+    host->pty_environment = environment;
+    host->pty_disabled = disabled;
+  }
 }
 /** A single bounded transcript span, shared by ordinary dispatch and output
  * continuation. Readiness is advisory; next() owns the atomic dequeue. */
@@ -1257,6 +1463,21 @@ int cai_cli_workspace_host_prepare(cai_cli_workspace_host *host,
   for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
     host_peer *peer = &host->peers[i];
     size_t pending;
+    if (peer->pty != NULL) {
+      if (peer->pty_closing || peer->detached) {
+        if (*timeout < 0L || *timeout > 10L)
+          *timeout = 10L;
+      } else {
+        struct pollfd fd;
+        int writable =
+            cai_workspace_server_pending(host->server, peer->attachment,
+                                         &pending, NULL) == CAI_OK &&
+            pending <= 65536U;
+        host->bridge->pty->prepare(peer->pty, &fd, timeout, writable);
+        if (fd.fd >= 0)
+          fds[(*count)++] = fd;
+      }
+    }
     if (peer->input != NULL && !peer->detached &&
         cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                      NULL) == CAI_OK &&
@@ -1264,7 +1485,7 @@ int cai_cli_workspace_host_prepare(cai_cli_workspace_host *host,
       fds[*count].fd = cai_input_connection_fd(peer->input);
       fds[(*count)++].events = POLLIN;
     }
-    if (peer->detached)
+    if (peer->detached && peer->pty == NULL)
       *timeout = 0L;
     if (peer->attachment != 0U && !peer->detached &&
         (peer->status_revision < host->status.revision ||
@@ -1374,6 +1595,9 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
     if (peer->attachment == 0U)
       continue;
     if (peer->detached) {
+      close_pty(peer);
+      if (peer->pty != NULL)
+        continue;
       rc = release_peer(peer, error);
       cai_cli_input_wire_decoder_close(peer->decoder);
       cai_cli_network_decoder_close(peer->network_decoder);
@@ -1393,6 +1617,8 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
     }
     rc = cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                       &local);
+    if (rc == CAI_OK)
+      rc = pump_pty(peer, &snapshot, pending <= 65536U, &local);
     if (rc == CAI_OK && pending <= 65536U &&
         peer->status_revision < host->status.revision) {
       rc = send_status(peer, now, &local);
@@ -1468,6 +1694,11 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
     cai_cli_workspace_host_network_close(host);
     cai_cli_transcript_feed_close(host->history);
     for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
+      while (host->peers[i].pty != NULL) {
+        close_pty(&host->peers[i]);
+        if (host->peers[i].pty != NULL)
+          (void)poll(NULL, 0U, 10);
+      }
       cai_input_connection_close(host->peers[i].input);
       cai_cli_input_wire_decoder_close(host->peers[i].decoder);
       cai_cli_network_decoder_close(host->peers[i].network_decoder);

@@ -20,8 +20,8 @@ void cai_cli_attach_boot_close(cai_cli_attach_boot *);
 /** Executable discovery/forked-app composition. Resolved temporary mode uses
  * the common in-process ephemeral owner/terminal composition instead. The
  * reusable terminal
- * frontend never starts an owner or opens storage. Explicit local shell/pager
- * actions may start a foreground program through Softline's PTY adapter. */
+ * frontend never starts an owner or opens storage. Shell actions use the
+ * owner's PTY service. The frontend may start a local log pager. */
 int cai_cli_attach_run(const cai_app_config *, int, char **, int *, int *,
                        cai_error *);
 #endif

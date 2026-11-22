@@ -214,6 +214,13 @@ static int cli_read_options(int argc, char *const *argv,
           options, offsetof(cai_cli_options, disable_event_stream_listener));
       continue;
     }
+    if (strcmp(flag, "--disable-tui-shell") == 0 ||
+        strcmp(flag, "--no-disable-tui-shell") == 0) {
+      options->disable_tui_shell = strcmp(flag, "--disable-tui-shell") == 0;
+      cai_cli_options_mark_owner(options,
+                                 offsetof(cai_cli_options, disable_tui_shell));
+      continue;
+    }
     if (strcmp(flag, "--simulate-typing") == 0) {
       char *end;
       options->simulate_typing_ms = 30;

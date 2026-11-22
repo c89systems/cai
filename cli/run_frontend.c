@@ -106,6 +106,7 @@ int cai_cli_run_frontend(const cai_app_config *application,
     return CAI_OK;
   if (!agent_mode(&early))
     return CAI_OK;
+  bridge->pty = &cai_cli_softline_pty;
   r = calloc(1U, sizeof(*r));
   if (r == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate frontend composition");

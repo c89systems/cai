@@ -190,7 +190,7 @@ static const char *const help[] = {
     "| Ctrl-R | Search history; Enter selects for editing, Enter again "
     "sends. |\n"
     "| Ctrl-G | Cancel history search and restore the original draft. |\n",
-    "| Alt-S | Open a local shell; retain your draft, "
+    "| Alt-S | Open a workspace shell during generation and retain your draft, "
     "cursor and undo state when it exits. |\n"
     "| Ctrl-L | Refresh terminal layout while retaining the draft. |\n"
     "| Alt-Q | Save the draft to prompt history and quit without sending "
@@ -240,7 +240,8 @@ int cai_cli_help_reader_open(const char *invocation, int attached,
         "owners; nonpersistent owners stop after their last attachment "
         "leaves.\n\n";
     reader->tail[1] =
-        "Alt-S opens a local shell while retaining the editor draft and undo "
+        "Alt-S opens a workspace shell while retaining the editor draft and "
+        "undo "
         "state, including while the owner generates a response. `/shell` "
         "and `!sh` use the ordinary turn queue. To escape a local program, "
         "press Enter then `~.`. `/log -p` (or `/log less`) opens `less`, "

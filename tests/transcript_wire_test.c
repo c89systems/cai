@@ -216,8 +216,13 @@ static void roundtrips(void) {
   }
   for (i = 0U; i < sizeof(limits) / sizeof(limits[0]); ++i) {
     message(&m, CAI_PROTOCOL_SUBSCRIBE);
-    m.event.position = m.event.sequence = 0U;
     m.replay_turns = limits[i];
+    open_fixture(f);
+    assert(send(f, &m) == CAI_OK && f->complete->replay_turns == limits[i]);
+    assert(f->complete->event.position == m.event.position &&
+           f->complete->event.sequence == m.event.sequence);
+    close_fixture(f);
+    m.event.position = m.event.sequence = 0U;
     open_fixture(f);
     assert(send(f, &m) == CAI_OK && f->complete->replay_turns == limits[i]);
     close_fixture(f);
@@ -243,7 +248,7 @@ static void rejected(void) {
   assert(f != NULL);
   memset(oversized, 'x', sizeof(oversized) - 1U);
   oversized[sizeof(oversized) - 1U] = '\0';
-  for (i = 0U; i < 15U; ++i) {
+  for (i = 0U; i < 14U; ++i) {
     message(&m, CAI_PROTOCOL_STREAM_BEGIN);
     switch (i) {
     case 0U:
@@ -294,10 +299,6 @@ static void rejected(void) {
       message(&m, CAI_PROTOCOL_SUBSCRIBE);
       m.event.position = m.event.sequence = 0U;
       m.replay_turns = -2;
-      break;
-    case 14U:
-      message(&m, CAI_PROTOCOL_SUBSCRIBE);
-      m.replay_turns = 1; /* A cursor must preserve all missed work. */
       break;
     }
     open_fixture(f);

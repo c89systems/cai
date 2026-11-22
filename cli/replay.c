@@ -403,6 +403,32 @@ unsigned long long cai_cli_replay_last(const cai_cli_replay *r) {
   return r->through;
 }
 size_t cai_cli_replay_omitted(const cai_cli_replay *r) { return r->omitted; }
+uint64_t cai_cli_replay_catchup(const cai_cli_replay *r, uint64_t after,
+                                long long limit, uint64_t *omitted) {
+  const replay_entry *entry;
+  uint64_t retained = 0U, first = 0U;
+  *omitted = 0U;
+  for (entry = r->last; entry != NULL; entry = entry->previous) {
+    size_t i;
+    if (entry->count == 0U)
+      continue;
+    if (entry->ranges[entry->count - 1U].last <= after)
+      break;
+    if (retained >= (uint64_t)limit) {
+      ++*omitted;
+      continue;
+    }
+    ++retained;
+    for (i = 0U; i < entry->count; ++i)
+      if (entry->ranges[i].last > after) {
+        uint64_t start = entry->ranges[i].first > after ? entry->ranges[i].first
+                                                        : after + 1U;
+        if (first == 0U || start < first)
+          first = start;
+      }
+  }
+  return *omitted != 0U ? first : 0U;
+}
 int cai_cli_replay_child_text_visible(const cai_cli_replay *r, const char *id,
                                       unsigned long long sequence) {
   const replay_child *child;

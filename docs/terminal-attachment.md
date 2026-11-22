@@ -31,8 +31,8 @@ policy then applies. A persistent owner remains running.
 Native hosts can use `cai_app_terminal_run` from `cai/app_terminal.h` with an
 explicit transport target. It uses the same terminal implementation, resolves
 frontend preferences and opens no runtime, authentication store or SDK client.
-It never starts a server process. Explicit local shell/pager actions use the
-same PTY adapter as the executable. The CLI's discovery/fork/exec scaffolding is separate
+It never starts a server process. Shells use the attached owner's PTY service.
+The CLI's discovery/fork/exec scaffolding is separate
 from this library receiver. Interactive `cai_app.run` now
 composes the same controller and socket frontend in-process: the calling
 thread owns runtime callbacks and a default-stack worker owns the terminal.
@@ -141,30 +141,29 @@ status; root thinking titles come from the transcript presenter. Manual review
 headers come from the accepted backend command;
 model-invoked review tools use the shared formatter's lifecycle presentation.
 
-## Local terminal handoff
+## Terminal handoff
 
-Alt-S opens a local shell while retaining Softline's draft, undo state and native
+Alt-S opens an owner-side shell while retaining Softline's draft, undo state and native
 queue receipts. It is available during generation: presentation stops at the
 next complete journal entry, while the workspace owner continues working.
-`/shell` and `!sh` still pass through the ordinary turn queue. Enter followed by
-`~.` escapes a local foreground program. Resize and interrupt bytes reach its
-PTY. The program runs in the selected workspace with the resolved configuration
-environment, without changing its embedding host's cwd or environment.
+`/shell` and `!sh` pass through the ordinary turn queue. Enter followed by
+`~.` escapes the foreground shell. Resize and interrupt bytes reach the PTY
+over the existing workspace connection. Each private PTY belongs to one
+authenticated attachment and uses the owner's workspace and effective environment.
 
 `/log -p` and `/log less` invoke an available `less` directly with the authenticated session log path.
 Without `less`, libmdf reads the log on demand with a bounded rendered-content cache (1 MiB by default).
 Seekable input lets it recover evicted pages without retaining the entire log.
 Its cooperative cancellation hook keeps owner connections progressing and exits if the active owner fails.
 No terminal callback reenters Softline queue/history/status APIs.
-After return, the original producer synchronizes receipts and resumes from its displayed journal position.
+After return, the original producer synchronizes receipts and resumes from its displayed journal position. Shell catch-up uses the configured replay limit and reports omitted unseen turns. Status comes from the current owner view, with the previously displayed thinking title retained for the same active turn.
 Takeover or session changes during handoff retain their normal authority and context rules.
 A focused real-terminal fixture holds the native help pager open until a paused provider finishes, then verifies that the unseen response appears exactly once after the pager closes.
-Unshared shell bytes never enter model context.
+Unshared shell bytes are ephemeral and private to the attachment.
 `/shellshare` and `!sh+` explicitly opt into bounded-tail capture through the
-[shell recording channel](workspace-wire-shell.md). They run the same local
-PTY, with at most one 4 KiB chunk awaiting owner acknowledgement. Unshared
-shells send no output over the socket. Local PTY lifetime belongs to the
-frontend; the owner logs its accepted slash/bang commands.
+[shell channel](workspace-wire-shell.md). The owner captures the bounded tail
+directly from its PTY. Credit limits the relay to one outstanding 4 KiB chunk
+in each direction. The owner closes and reaps the PTY on detach.
 Returning from a handoff reconciles the current session before entering
 its editor again, including when a completed status update arrived before the
 old producer's reset. The old view retains its local draft and queue receipts;

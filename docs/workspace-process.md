@@ -63,9 +63,10 @@ and require omitting `--all`. Resuming still uses the session's workspace:
 use `cai -C DIR -R ID` for an ID from a global listing.
 Other uses of `--all` are rejected.
 
-An explicit local shell/pager action is a separate terminal operation, available
-to native embedding too. Softline relays its PTY while native owner connections
-continue progressing quietly. The adapter prepares argv and captured environment
+Interactive workspace shells run in a PTY on the owner, with Softline relaying
+bytes over the existing workspace connection. A local `less` viewer uses a
+separate frontend PTY while owner connections keep progressing. The local
+viewer prepares argv and captured environment
 before fork; the child uses only async-signal-safe operations before exec. One
 default-stack waiter observes that exact child with `WNOWAIT`, keeping its PID
 owned until terminal restoration, join and reap. It neither installs a SIGCHLD

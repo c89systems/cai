@@ -58,7 +58,7 @@ Source examples live under `examples/` in the repository; [the examples guide](h
 
 - [Workspace architecture](workspace-server.md), [process handoff](workspace-process.md) and [terminal attachment](terminal-attachment.md).
 - [Backend input queues](remote-input-queue.md), [command policies](interactive-command-audit.md), [semantic command execution](workspace-commands.md) and [producer delivery](workspace-producer-delivery.md).
-- [Batch work](workspace-batch.md), [local shell recording](workspace-wire-shell.md) and [live shell output](workspace-live-output.md).
+- [Batch work](workspace-batch.md), [workspace shell transport](workspace-wire-shell.md) and [live shell output](workspace-live-output.md).
 - Wire payloads: [queue](workspace-wire-queue.md), [status](workspace-wire-status.md), [transcript](workspace-wire-transcript.md), [history](workspace-wire-history.md), [catalog](workspace-wire-catalog.md) and [startup claims](workspace-wire-claims.md).
 - [Session journal/storage](journal.md), [native export](workspace-export.md), [patch matching](patch-tool.md) and [model metadata maintenance](model-metadata.md).
 

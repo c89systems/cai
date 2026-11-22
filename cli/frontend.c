@@ -9,6 +9,7 @@
 #include "input_wire.h"
 #include "prompt_listener.h"
 #include "prompt_send.h"
+#include "pty_client.h"
 #include "replay_tools.h"
 #include "review_report.h"
 #include "startup.h"
@@ -77,6 +78,9 @@ typedef struct frontend {
   char resume_collection[21];
   uint64_t resume_position, resume_sequence;
   int resume_actions;
+  int resume_shell;
+  uint64_t handoff_epoch;
+  char handoff_title[512];
   char *skills[CAI_SKILLS_MAX_PACKAGES],
       *skill_candidate[CAI_SKILLS_MAX_PACKAGES];
   size_t skill_count, skill_candidate_count;
@@ -136,11 +140,6 @@ typedef struct frontend {
   size_t action_length;
   char *action;
   char action_call[256], handoff_call[256];
-  cai_input_scope capture_scope;
-  uint64_t capture_id, capture_request, capture_sequence, capture_deadline;
-  uint64_t capture_first, capture_last;
-  int capture_waiting, capture_pending, capture_code;
-  char capture_reason[192];
   char handoff_notice[512];
   int handoff_notice_error;
   size_t command_length;
@@ -518,6 +517,10 @@ static int status(frontend *f) {
   }
   if (f->compacting && metrics.turn_active)
     title = "Compacting context";
+  if ((title == NULL || *title == '\0') && metrics.turn_active &&
+      view != NULL && view->conversation == f->handoff_epoch &&
+      f->handoff_title[0] != '\0')
+    title = f->handoff_title;
   if (f->ready && f->history_loaded && f->skills_ready && f->subscribed &&
       !f->replaying && f->replay_finished &&
       f->skill_conversation == f->state.conversation && !f->welcomed) {
@@ -573,21 +576,6 @@ static int observed(void *context, const cai_app_client_event *event,
                                             : CAI_ERR_INVALID,
         event->input->result.reason[0] != '\0' ? event->input->result.reason
                                                : "session binding rejected");
-  if (event->type == CAI_APP_CLIENT_SHELL_RESULT &&
-      event->request == f->capture_request && f->capture_waiting) {
-    cai_app_shell_result result;
-    int rc = cai_app_client_get_shell_result(f->client, &result, error);
-    if (rc != CAI_OK)
-      return rc;
-    f->capture_waiting = 0;
-    f->capture_code = event->input->result.code;
-    if (result.code == CAI_OK) {
-      f->capture_first = result.first_sequence;
-      f->capture_last = result.last_sequence;
-    }
-    snprintf(f->capture_reason, sizeof(f->capture_reason), "%s",
-             event->input->result.reason);
-  }
   if (f->queue != NULL && !f->group->terminal_active) {
     int suppress = 0;
     size_t i;
@@ -720,6 +708,9 @@ static int transcript(void *context, const cai_transcript_event *event,
     f->transcript_entry = 0;
   if (event->kind == CAI_TRANSCRIPT_EVENT_BEGIN && event->type != NULL) {
     int review = strcmp(event->type, "review_pending") == 0;
+    if (strcmp(event->type, "reasoning_summary_started") == 0 ||
+        strcmp(event->type, "input_presented") == 0)
+      f->handoff_title[0] = '\0';
     if (review) {
       f->review_open = 1;
       f->review_header_shown = 0;
@@ -748,15 +739,20 @@ static int transcript(void *context, const cai_transcript_event *event,
     if (event->omitted != 0U && f->options->replay_turns != 0L) {
       char message[160];
       snprintf(message, sizeof(message),
-               "Showing the latest %ld turns. %llu earlier entries omitted.",
-               f->options->replay_turns, (unsigned long long)event->omitted);
+               "Showing the latest %ld %s%s. %llu earlier entries omitted.",
+               f->options->replay_turns, f->resume_shell ? "missed " : "",
+               f->options->replay_turns == 1L ? "turn" : "turns",
+               (unsigned long long)event->omitted);
       if (notice(f, message) != 0)
         return CAI_ERR_TRANSPORT;
     }
+    if (event->omitted != 0U)
+      f->handoff_title[0] = '\0';
   } else if (event->kind == CAI_TRANSCRIPT_REPLAY_END) {
     f->replaying = 0;
     f->replay_finished = 1;
     f->resume_actions = 0;
+    f->resume_shell = 0;
     f->resume_collection[0] = '\0';
     f->resume_position = f->resume_sequence = 0U;
     f->handoff_call[0] = '\0';
@@ -856,6 +852,11 @@ static int execution_body(void *context, const cai_app_execution_event *event,
                : CAI_ERR_TRANSPORT;
   length = strlen(r->data);
   if (!event->subagent) {
+    if (strcmp(r->kind, "turn.started") == 0 ||
+        strcmp(r->kind, "turn.settled") == 0 ||
+        strcmp(r->kind, "turn.failed") == 0 ||
+        strcmp(r->kind, "turn.cancelled") == 0)
+      f->handoff_title[0] = '\0';
     if (strcmp(r->kind, "compaction.started") == 0)
       f->compacting = 1;
     else if (strcmp(r->kind, "compaction.completed") == 0 ||
@@ -1578,7 +1579,9 @@ static int service(frontend *f) {
           f->state.session,
           f->resume_collection[0] != '\0' ? f->resume_collection : NULL,
           f->resume_position, f->resume_sequence,
-          f->resume_collection[0] != '\0' ? -1LL : f->options->replay_turns,
+          f->resume_collection[0] != '\0' && !f->resume_shell
+              ? -1LL
+              : f->options->replay_turns,
           &f->error);
       if (rc != CAI_OK)
         return -1;
@@ -1760,7 +1763,7 @@ static int shell_key(sl_t *sl, sl_key_t key, void *context,
       view == NULL || !view->available || f->replaying || !f->subscribed ||
       f->state.transcript.subscribing)
     return sl_set_status_message(
-        sl, "Wait for workspace attachment before opening a local shell.");
+        sl, "Wait for workspace attachment before opening a shell.");
   f->shell = 1;
   f->action_call[0] = '\0';
   if (!f->transcript_entry) {
@@ -1936,6 +1939,8 @@ static int select_view(frontend *f, const char *session) {
     f->resume_sequence = v->displayed_sequence;
   }
   f->resume_actions = 0;
+  f->resume_shell = 0;
+  f->handoff_title[0] = '\0';
   f->presentation_parked = f->transcript_entry = f->shell = 0;
   f->history_requested = f->history_loaded = v->history_loaded;
   f->history_limit = v->history_loaded
@@ -2567,118 +2572,10 @@ static int terminal_service(void *context, int epoll_fd, int *timeout,
         *timeout = wait;
     }
   }
-  if (active->capture_id != 0U &&
-      (active->state.conversation != active->capture_scope.conversation ||
-       active->state.transport.generation != active->capture_scope.generation ||
-       active->state.transport.controller !=
-           active->state.transport.attachment))
-    return cai_cli_error(error, CAI_ERR_CANCELLED,
-                         "shared shell recording lost its original authority");
-  if (active->capture_waiting) {
-    int remaining;
-    now = clock_ms();
-    if (now >= active->capture_deadline)
-      return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                           "shared shell capture acknowledgement timed out");
-    remaining = (int)(active->capture_deadline - now);
-    if (*timeout < 0 || remaining < *timeout)
-      *timeout = remaining;
-  }
   return active->handoff_failed
              ? cai_cli_error(error, CAI_ERR_CANCELLED,
                              "workspace owner stopped during terminal handoff")
              : CAI_OK;
-}
-/** At most one bounded recording operation is outstanding. Its original
- * generation/sequence is never upgraded or retried after an uncertain result.
- */
-static int capture_send(frontend *f, cai_app_shell_operation operation,
-                        const void *data, size_t length, unsigned int code,
-                        uint64_t duration, cai_error *error) {
-  cai_app_shell_request request;
-  int rc;
-  if (f->control_request == UINT64_MAX || f->capture_waiting ||
-      (operation != CAI_APP_SHELL_BEGIN && f->capture_sequence == UINT64_MAX))
-    return cai_cli_error(error, CAI_ERR_INVALID,
-                         "shared shell request is pending or exhausted");
-  memset(&request, 0, sizeof(request));
-  request.operation = operation;
-  request.recording = operation == CAI_APP_SHELL_BEGIN ? 0U : f->capture_id;
-  request.sequence =
-      operation == CAI_APP_SHELL_BEGIN ? 0U : f->capture_sequence + 1U;
-  request.data = data;
-  request.length = length;
-  request.exit_code = code;
-  request.duration_ms = duration;
-  f->capture_request = ++f->control_request;
-  rc = cai_app_client_shell(f->client, f->capture_request, &f->capture_scope,
-                            &request, error);
-  if (rc == CAI_OK) {
-    f->capture_waiting = 1;
-    f->capture_code = CAI_OK;
-    f->capture_reason[0] = '\0';
-    f->capture_deadline = clock_ms() + 10000U;
-  }
-  return rc;
-}
-static int capture_result(frontend *f, cai_error *error) {
-  return f->capture_code == CAI_OK
-             ? CAI_OK
-             : cai_cli_error(error, f->capture_code,
-                             f->capture_reason[0] != '\0'
-                                 ? f->capture_reason
-                                 : "shared shell capture failed");
-}
-static int capture_output(void *context, const void *bytes, size_t length,
-                          int *accepted, cai_error *error) {
-  frontend *f = context;
-  int rc;
-  *accepted = 0;
-  if (!f->capture_pending) {
-    rc = capture_send(f, CAI_APP_SHELL_WRITE, bytes, length, 0U, 0U, error);
-    if (rc == CAI_OK)
-      f->capture_pending = 1;
-    return rc;
-  }
-  if (f->capture_waiting)
-    return CAI_OK;
-  rc = capture_result(f, error);
-  if (rc == CAI_OK) {
-    ++f->capture_sequence;
-    f->capture_pending = 0;
-    *accepted = 1;
-  }
-  return rc;
-}
-/** Finite begin/finish handshake while the editor is suspended. All visited
- * owners remain serviced; no Softline or renderer calls occur in this wait.
- * Chunk acknowledgement uses the relay's descriptor loop instead. */
-static int capture_wait(frontend *f, cai_error *error) {
-  struct epoll_event events[32];
-  frontend *p;
-  int descriptor = epoll_create1(EPOLL_CLOEXEC), rc = CAI_OK;
-  if (descriptor < 0)
-    return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "watch shared shell recording");
-  /* terminal_service retains registrations between calls on one epoll only. */
-  for (p = f->group->first; p != NULL; p = p->next)
-    p->handoff_fd = -1;
-  while (f->capture_waiting) {
-    int timeout = -1;
-    rc = terminal_service(f, descriptor, &timeout, error);
-    if (rc != CAI_OK || !f->capture_waiting)
-      break;
-    if (epoll_wait(descriptor, events, 32, timeout) < 0 && errno != EINTR) {
-      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "wait for shell recording");
-      break;
-    }
-  }
-  close(descriptor);
-  for (p = f->group->first; p != NULL; p = p->next)
-    p->handoff_fd = -1;
-  if (rc == CAI_OK)
-    rc = capture_result(f, error);
-  return rc;
 }
 /** Resolve a fixed local executable using the frontend's captured PATH and
  * selected workspace, including relative/empty PATH components. No shell. */
@@ -2799,10 +2696,12 @@ static int native_pager(frontend *f, const char *log, int help) {
 static int terminal_action(frontend *f, int kind) {
   frontend *p;
   const cai_app_view *view = NULL;
-  const char *arguments[4], *shell;
+  const char *arguments[4];
   char *pager = NULL, *log = NULL, message[128];
-  uint64_t capture_started = 0U;
+  cai_cli_pty_result shell;
+  int remote = kind == 1 || kind == 4;
   int raw_status = 127 << 8, escaped = 0, rc, result = 0;
+  memset(&shell, 0, sizeof(shell));
   if (f->group->discovery != NULL || f->group->candidate != NULL ||
       f->exit_save != 0U || !f->ready || f->handoff_notice[0] != '\0') {
     result =
@@ -2826,11 +2725,6 @@ static int terminal_action(frontend *f, int kind) {
     arguments[1] = "--";
     arguments[2] = log;
     arguments[3] = NULL;
-  } else if (kind == 1 || kind == 4) {
-    shell = cai_environment_get(f->options->environment, "SHELL");
-    arguments[0] = shell != NULL && shell[0] != '\0' ? shell : "/bin/sh";
-    arguments[1] = "-i";
-    arguments[2] = NULL;
   }
   if (cai_cli_presenter_finish_response(f->ui) != 0 ||
       cai_cli_presenter_finish_reasoning(f->ui) != 0 ||
@@ -2844,11 +2738,26 @@ static int terminal_action(frontend *f, int kind) {
       goto done;
     }
     f->resume_actions = 1;
+    f->resume_shell = remote;
     snprintf(f->handoff_call, sizeof(f->handoff_call), "%s", f->action_call);
     if (cai_app_client_unsubscribe(f->client, &f->error) != CAI_OK) {
       result = -1;
       goto done;
     }
+  }
+  if (remote) {
+    const char *title = NULL;
+    if (f->review_open)
+      rc = cai_cli_reasoning_title(&f->current->child_reasoning, &title);
+    else
+      rc = cai_cli_transcript_presenter_title(f->transcript, &title);
+    if (rc != 0) {
+      result = -1;
+      goto done;
+    }
+    f->handoff_epoch = f->current->epoch;
+    if (title != NULL && *title != '\0')
+      snprintf(f->handoff_title, sizeof(f->handoff_title), "%s", title);
   }
   for (p = f->group->first; p != NULL; p = p->next) {
     p->handoff_fd = -1;
@@ -2863,34 +2772,24 @@ static int terminal_action(frontend *f, int kind) {
   cai_cli_transcript_presenter_reset(f->transcript);
   f->subscribed = 0;
   f->group->terminal_active = 1;
-  f->capture_first = f->capture_last = 0U;
-  rc = CAI_OK;
-  if (kind == 4) {
-    f->capture_scope.conversation = f->state.conversation;
-    f->capture_scope.generation = f->state.transport.generation;
-    f->capture_sequence = 0U;
-    f->capture_pending = 0;
-    capture_started = clock_ms();
-    rc = capture_send(f, CAI_APP_SHELL_BEGIN, arguments[0],
-                      strlen(arguments[0]), 0U, 0U, &f->error);
-    if (rc == CAI_OK) {
-      f->capture_id = f->capture_request;
-      rc = capture_wait(f, &f->error);
-      if (rc != CAI_OK && !f->capture_waiting)
-        f->capture_id = 0U; /* Rejected BEGIN opened no recording. */
-    }
-  }
-  if (rc == CAI_OK) {
+  {
     if (kind == 3 || (kind == 2 && pager == NULL))
       rc = native_pager(f, log, kind == 3);
     else if (sl_output_stream_end(f->ui->sl) != SL_OK)
       rc = cai_cli_error(&f->error, CAI_ERR_TRANSPORT,
                          "release output before terminal relay");
     else {
-      rc = cai_cli_terminal_program(f->ui->sl, arguments, f->workspace,
-                                    f->options->environment, terminal_service,
-                                    kind == 4 ? capture_output : NULL, f,
-                                    &raw_status, &escaped, &f->error);
+      if (remote) {
+        rc = cai_cli_pty_handoff(
+            f->ui->sl, f->client, ++f->control_request,
+            f->state.transport.generation,
+            cai_environment_get(f->options->environment, "TERM"), kind == 4,
+            terminal_service, f, &shell, &f->error);
+        escaped = shell.escaped;
+      } else
+        rc = cai_cli_terminal_program(f->ui->sl, arguments, f->workspace,
+                                      f->options->environment, terminal_service,
+                                      f, &raw_status, &escaped, &f->error);
       /* Reopen only after the relay has restored descriptor flags. A large
        * PTY burst can leave stdout backpressured; reopening the persistent
        * stream while it is still nonblocking can fail its setup writes. */
@@ -2907,34 +2806,6 @@ static int terminal_action(frontend *f, int kind) {
     cai_error_cleanup(&f->error);
     cai_error_init(&f->error);
     goto done;
-  }
-  if (kind == 4 && f->capture_id != 0U) {
-    if (rc == CAI_OK && f->capture_pending) {
-      rc = capture_wait(f, &f->error);
-      if (rc == CAI_OK) {
-        ++f->capture_sequence;
-        f->capture_pending = 0;
-      }
-    }
-    if (rc == CAI_OK) {
-      unsigned int code = WIFEXITED(raw_status)
-                              ? (unsigned int)WEXITSTATUS(raw_status)
-                              : (unsigned int)(128 + WTERMSIG(raw_status));
-      rc = capture_send(f, CAI_APP_SHELL_FINISH, NULL, 0U, code,
-                        clock_ms() - capture_started, &f->error);
-      if (rc == CAI_OK)
-        rc = capture_wait(f, &f->error);
-    }
-    if (rc != CAI_OK &&
-        f->state.conversation == f->capture_scope.conversation &&
-        f->state.transport.generation == f->capture_scope.generation) {
-      /* An unknown operation cannot be retried. Detach finalizes the owner
-       * recording rather than leaving new model turns held indefinitely. */
-      (void)cai_app_client_detach(f->client, NULL);
-      f->handoff_failed = 1;
-    }
-    f->capture_id = 0U;
-    f->capture_waiting = f->capture_pending = 0;
   }
   f->group->terminal_active = 0;
   f->presentation_parked = f->transcript_entry = 0;
@@ -2984,14 +2855,13 @@ static int terminal_action(frontend *f, int kind) {
     goto done;
   }
   cai_cli_status_maybe_refresh_branch(&f->status, f->workspace);
-  if (f->capture_first != 0U &&
-      f->capture_scope.conversation == f->current->epoch)
-    cai_cli_transcript_presenter_skip_shell(f->transcript, f->capture_first,
-                                            f->capture_last);
+  if (shell.capture_first != 0U && f->handoff_epoch == f->current->epoch)
+    cai_cli_transcript_presenter_skip_shell(f->transcript, shell.capture_first,
+                                            shell.capture_last);
   if (rc != CAI_OK) {
     snprintf(f->handoff_notice, sizeof(f->handoff_notice), "%s",
              f->error.message != NULL ? f->error.message
-                                      : "Local terminal handoff failed.");
+                                      : "Terminal handoff failed.");
     f->handoff_notice_error = 1;
     cai_error_cleanup(&f->error);
   } else {
@@ -3000,6 +2870,9 @@ static int terminal_action(frontend *f, int kind) {
       snprintf(message, sizeof(message), "**Pager closed.**\n");
     else if (escaped)
       snprintf(message, sizeof(message), "**%s escaped.**\n", name);
+    else if (remote)
+      snprintf(message, sizeof(message), "**Shell exited %d.**\n",
+               shell.status);
     else if (WIFSIGNALED(raw_status))
       snprintf(message, sizeof(message), "**%s terminated by signal %d.**\n",
                name, WTERMSIG(raw_status));

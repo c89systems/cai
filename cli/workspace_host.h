@@ -6,7 +6,7 @@
 #include <cai/workspace_server.h>
 #include <poll.h>
 #define CAI_CLI_WORKSPACE_HOST_FDS                                             \
-  (CAI_WORKSPACE_SERVER_FDS + CAI_ATTACHMENT_LIMIT + 2U)
+  (CAI_WORKSPACE_SERVER_FDS + 2U * CAI_ATTACHMENT_LIMIT + 2U)
 typedef struct cai_cli_workspace_host cai_cli_workspace_host;
 struct cai_cli_pouch;
 /* Owner-thread socket binding, without a terminal or renderer. Its transcript
@@ -21,6 +21,8 @@ int cai_cli_workspace_host_open(const char *runtime_directory,
                                 struct pslog_logger *logger,
                                 cai_cli_workspace_host **out, cai_error *error);
 int cai_cli_workspace_host_ready(cai_cli_workspace_host *, cai_error *);
+void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
+                                int disabled);
 /** Owner work remains busy through its durable terminal record and settlement.
  * Returns the current lifetime, including a reconnect-cancellable drain. */
 int cai_cli_workspace_host_activity(cai_cli_workspace_host *, int busy,

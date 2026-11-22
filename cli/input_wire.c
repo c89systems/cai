@@ -27,6 +27,8 @@ static const char *format(cai_protocol_kind kind) {
     return "u";
   case CAI_PROTOCOL_USER_SHELL:
     return "uuuuur";
+  case CAI_PROTOCOL_PTY:
+    return "uuubuur";
   case CAI_PROTOCOL_HISTORY_APPEND:
     return "t";
   case CAI_PROTOCOL_REQUEST:
@@ -52,6 +54,8 @@ static int invalid(cai_error *error) {
 static size_t string_capacity(cai_protocol_kind kind, size_t index) {
   if (kind == CAI_PROTOCOL_USER_SHELL)
     return 8193U;
+  if (kind == CAI_PROTOCOL_PTY)
+    return CAI_CLI_PTY_CHUNK + 1U;
   if (kind == CAI_PROTOCOL_SYNCHRONIZE || kind == CAI_PROTOCOL_QUEUE_BEGIN)
     return 129U;
   if (kind == CAI_PROTOCOL_RESULT)
@@ -120,6 +124,21 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
     break;
   case CAI_PROTOCOL_INPUT_SETTLED:
     f[0].number = m->delivery_after;
+    break;
+  case CAI_PROTOCOL_PTY:
+    if (m->pty.operation < CAI_CLI_PTY_OPEN ||
+        m->pty.operation > CAI_CLI_PTY_EXIT || m->pty.a > 65535U ||
+        m->pty.b > 65535U || m->pty.length > CAI_CLI_PTY_CHUNK ||
+        (m->pty.length != 0U && m->pty.data == NULL))
+      return invalid(error);
+    f[0].number = m->pty.operation;
+    f[1].number = m->pty.a;
+    f[2].number = m->pty.b;
+    f[3].number = m->pty.share;
+    f[4].number = m->pty.capture_first;
+    f[5].number = m->pty.capture_last;
+    f[6].text = m->pty.data;
+    f[6].length = m->pty.length;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (m->shell.operation < CAI_APP_SHELL_BEGIN ||
@@ -226,6 +245,25 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
     break;
   case CAI_PROTOCOL_INPUT_SETTLED:
     m->delivery_after = f[0].number;
+    break;
+  case CAI_PROTOCOL_PTY:
+    if (f[0].number > CAI_CLI_PTY_EXIT || f[1].number > 65535U ||
+        f[2].number > 65535U || m->header.conversation != 0U ||
+        m->header.request == 0U || m->header.sequence != 0U)
+      return invalid(error);
+    m->pty.operation = (cai_cli_pty_operation)f[0].number;
+    m->pty.a = (unsigned int)f[1].number;
+    m->pty.b = (unsigned int)f[2].number;
+    m->pty.share = (int)f[3].number;
+    m->pty.capture_first = f[4].number;
+    m->pty.capture_last = f[5].number;
+    if ((m->pty.share && m->pty.operation != CAI_CLI_PTY_OPEN) ||
+        ((m->pty.capture_first != 0U || m->pty.capture_last != 0U) &&
+         (m->pty.operation != CAI_CLI_PTY_EXIT || m->pty.capture_first == 0U ||
+          m->pty.capture_last < m->pty.capture_first)))
+      return invalid(error);
+    m->pty.data = f[6].text;
+    m->pty.length = f[6].length;
     break;
   case CAI_PROTOCOL_USER_SHELL:
     if (f[0].number > CAI_APP_SHELL_FINISH || f[3].number > 255U)

@@ -53,6 +53,7 @@ typedef struct job {
   subscriber *peer;
   uint64_t attachment, token, stream, after, sequence, watermark, offset,
       progress;
+  char expected[21];
   char *cursor;
   int prepared;
   int emit;
@@ -322,21 +323,30 @@ static int prepare(job *j, cai_error *error) {
   rc = f->reader->collection->head(f->reader->collection, &head, &detail);
   if (rc != LC_OK)
     rc = cai_cli_lc_error(error, &detail);
+  if (rc == CAI_OK && (j->after > head.upper_position ||
+                       (j->expected[0] != '\0' &&
+                        strcmp(j->expected, head.collection_id) != 0)))
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "Transcript collection or cursor no longer matches");
   /* The complete index is metadata built during restoration/append, not
    * another pass over history. Freeze only this subscriber's selected ranges.
    * Native append-ID lookup jumps directly to its first selected event. */
-  if (rc == CAI_OK && j->after == 0U && j->replay_turns >= 0LL) {
+  if (rc == CAI_OK && j->replay_turns >= 0LL) {
     unsigned long long first = 0U;
+    int continuing = j->expected[0] != '\0';
     if (j->replay_turns != 0LL) {
       if (strcmp(f->pouch->transcript_index_session, f->session) != 0 ||
           f->pouch->transcript_index_failed)
         rc =
             cai_cli_error(error, CAI_ERR_INVALID,
                           "Replay selection unavailable; reopen the workspace");
+      else if (continuing)
+        first = cai_cli_replay_catchup(f->pouch->transcript_index, j->sequence,
+                                       j->replay_turns, &omitted);
       else
         rc = cai_cli_replay_select(f->pouch->transcript_index, j->replay_turns,
                                    &j->selection, error);
-      if (rc == CAI_OK) {
+      if (rc == CAI_OK && !continuing) {
         first = cai_cli_replay_first(j->selection);
         omitted = cai_cli_replay_omitted(j->selection);
       }
@@ -352,25 +362,20 @@ static int prepare(job *j, cai_error *error) {
                status.entry.position == 0U)
         rc = cai_cli_error(error, CAI_ERR_INVALID,
                            "Replay boundary is no longer visible");
-      else
+      else if (status.entry.position - 1U > j->after)
         j->after = status.entry.position - 1U;
-    } else if (rc == CAI_OK)
+      else if (continuing)
+        omitted = 0U;
+    } else if (rc == CAI_OK && (!continuing || j->replay_turns == 0LL))
       j->after = head.upper_position;
     j->progress = j->after;
   }
   pthread_mutex_lock(&f->lock);
   if (rc == CAI_OK && current(j)) {
-    if (j->after > head.upper_position ||
-        (j->peer->expected[0] != '\0' &&
-         strcmp(j->peer->expected, head.collection_id) != 0))
-      rc = cai_cli_error(error, CAI_ERR_INVALID,
-                         "Transcript collection or cursor no longer matches");
-    else {
-      j->watermark = j->peer->watermark = head.upper_position;
-      j->peer->live_position = head.upper_position;
-      j->peer->live_sequence = j->sequence;
-      j->peer->prepared = 1;
-    }
+    j->watermark = j->peer->watermark = head.upper_position;
+    j->peer->live_position = head.upper_position;
+    j->peer->live_sequence = j->sequence;
+    j->peer->prepared = 1;
   } else if (!current(j))
     rc = CAI_ERR_CANCELLED;
   pthread_mutex_unlock(&f->lock);
@@ -485,6 +490,7 @@ static void *worker(void *context) {
         j.sequence = s->sequence;
         j.watermark = s->watermark;
         j.progress = s->progress;
+        memcpy(j.expected, s->expected, sizeof(j.expected));
         j.prepared = s->prepared;
         j.prompts = index >= PEERS;
         j.catchup = !j.prompts && !s->replaying && s->catchup;
@@ -675,8 +681,7 @@ int cai_cli_transcript_feed_request(cai_cli_transcript_publisher *f,
       (collection != NULL && strlen(collection) > 20U) ||
       ((after != 0U || sequence != 0U) &&
        (collection == NULL || collection[0] == '\0')) ||
-      (after == 0U && sequence != 0U) || replay_turns < -1LL ||
-      (after != 0U && replay_turns != -1LL))
+      (after == 0U && sequence != 0U) || replay_turns < -1LL)
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "Verified transcript cursor required");
   pthread_mutex_lock(&f->lock);

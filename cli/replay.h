@@ -1,6 +1,7 @@
 #ifndef CAI_CLI_REPLAY_H
 #define CAI_CLI_REPLAY_H
 #include <cai/session_store.h>
+#include <stdint.h>
 
 /* Console-only tail index. Retains sequence ranges and pending input IDs,
  * never session text. Feed only events visible to the runtime. */
@@ -14,6 +15,10 @@ int cai_cli_replay_contains(void *replay, unsigned long long sequence);
 unsigned long long cai_cli_replay_first(const cai_cli_replay *replay);
 unsigned long long cai_cli_replay_last(const cai_cli_replay *replay);
 size_t cai_cli_replay_omitted(const cai_cli_replay *replay);
+/** First retained event when cursor catch-up exceeds its turn cap.
+ * Zero preserves the cursor. Counts only entries with unseen data. */
+uint64_t cai_cli_replay_catchup(const cai_cli_replay *, uint64_t after_sequence,
+                                long long limit, uint64_t *omitted);
 /* A validated review's Markdown replaces only its final raw JSON text. The
  * recovery pass indexes source ranges, never buffers reviewer output. */
 int cai_cli_replay_child_text_visible(const cai_cli_replay *replay,
