@@ -22740,12 +22740,19 @@ static void test_chatgpt_auth_blob_store(test_state *state) {
   static const char refresh_body[] =
       "{\"access_token\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.new\","
       "\"refresh_token\":\"refresh-new\"}";
+  static const char different_account_body[] =
+      "{\"access_token\":\"eyJhbGciOiJub25lIn0."
+      "eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJ"
+      "jaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0X290aGVyIn19.other\","
+      "\"refresh_token\":\"refresh-other\"}";
   static const char *required[] = {"POST /v1/oauth/token HTTP/",
                                    "\"refresh_token\":\"refresh-old\""};
   static const mock_http_expectation script[] = {
       {"POST /v1/oauth/token HTTP/", required,
        sizeof(required) / sizeof(required[0]), NULL, 0U, 200, "OK",
-       "application/json", NULL, refresh_body}};
+       "application/json", NULL, refresh_body},
+      {"POST /v1/oauth/token HTTP/", NULL, 0U, NULL, 0U, 200, "OK",
+       "application/json", NULL, different_account_body}};
   blob_store_test_state store;
   cai_blob_store callbacks;
   cai_chatgpt_auth_config config;
@@ -22788,6 +22795,15 @@ static void test_chatgpt_auth_blob_store(test_state *state) {
                "vectis-auth");
     expect_substr(state, "chatgpt_auth_blob_saved", store.saved_value,
                   "refresh-new");
+    expect_substr(state, "chatgpt_auth_blob_saved_account", store.saved_value,
+                  "\"account_id\":\"acct_blob\"");
+    store.reader.text = store.saved_value;
+    expect_int(state, "chatgpt_auth_blob_refresh_wrong_account",
+               auth->refresh(auth, &error), CAI_ERR_INVALID);
+    expect_substr(state, "chatgpt_auth_blob_refresh_account_error",
+                  error.message, "different ChatGPT account");
+    expect_int(state, "chatgpt_auth_blob_wrong_account_not_saved",
+               store.replaces, 1L);
   }
 
 cleanup:
@@ -23365,9 +23381,11 @@ static void test_chatgpt_login_callback_validation(test_state *state) {
 
 static void test_chatgpt_login_callback_exchange(test_state *state) {
   static const char token_body[] =
-      "{\"id_token\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.id\","
+      "{\"id_token\":\"eyJhbGciOiJub25lIn0."
+      "eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJ"
+      "jaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0X2xvZ2luIn19.id\","
       "\"access_token\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.new\","
-      "\"refresh_token\":\"refresh-new\",\"account_id\":\"acct_login\"}";
+      "\"refresh_token\":\"refresh-new\"}";
   static const char *required[] = {
       "POST /v1/oauth/token HTTP/",
       "Content-Type: application/x-www-form-urlencoded",

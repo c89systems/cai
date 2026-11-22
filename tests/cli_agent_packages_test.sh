@@ -264,3 +264,39 @@ contains "$root/default-copy/tools/echo/tool.json" seed_echo
 printf 'USER_OWNED_FILE\n' >"$root/default-copy/keep.txt"
 run -c "$root/seed.ini" --agents-store seed --build "$root/default-copy" --use default; bad
 contains "$root/default-copy/keep.txt" USER_OWNED_FILE
+
+# A fresh OAuth login can carry the same account ID only in its token claims.
+mkdir "$root/chatgpt-work"
+run --build "$root/chatgpt-agent"; ok
+cat >>"$root/chatgpt-agent/config.ini" <<INI
+[client]
+base_url = "$endpoint"
+INI
+base=("$cli" -p chatgpt --no-terminal --no-image-generation --no-mcp -C "$root/chatgpt-work")
+write_chatgpt_auth() {
+  local account=$1 saved_account=$2 payload
+  payload=$(jq -nc --arg account "$account" \
+    '{exp:4102444800,"https://api.openai.com/auth":{chatgpt_account_id:$account}}' |
+    base64 -w0 | tr '+/' '-_' | tr -d '=')
+  jq -n --arg token "e30.$payload.fixture" --arg account "$saved_account" \
+    '{auth_mode:"chatgpt",tokens:{access_token:$token,refresh_token:"fixture-refresh"}}
+     | if $account != "" then .tokens.account_id = $account else . end' >"$root/chatgpt-auth.json"
+}
+write_chatgpt_auth acct_same acct_same
+run --make "$root/chatgpt-agent" --from-auth-json "$root/chatgpt-auth.json"; ok
+plan '{"plan":["CHATGPT_BEFORE_LOGIN"]}'
+run --use chatgpt-agent -Nni 'before login'; ok
+contains "$root/stdout" CHATGPT_BEFORE_LOGIN
+chatgpt_session=$(current_session_id)
+[[ -n "$chatgpt_session" ]]
+write_chatgpt_auth acct_same ''
+run --yes --make "$root/chatgpt-agent" --from-auth-json "$root/chatgpt-auth.json"; ok
+plan '{"plan":["CHATGPT_AFTER_LOGIN"]}'
+run -R "$chatgpt_session" -ni 'after login'; ok
+contains "$root/stdout" CHATGPT_AFTER_LOGIN
+write_chatgpt_auth acct_other ''
+run --yes --make "$root/chatgpt-agent" --from-auth-json "$root/chatgpt-auth.json"; ok
+before=$(requests)
+run -R "$chatgpt_session" -ni 'different account'; bad
+contains "$root/stderr" 'agent backend/account differs'
+[[ $(requests) == "$before" ]]

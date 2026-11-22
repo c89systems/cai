@@ -40,16 +40,17 @@ typedef struct cai_auth_refresh_request_doc {
   char *refresh_token;
 } cai_auth_refresh_request_doc;
 
-typedef struct cai_auth_refresh_response_doc {
-  char *id_token;
-  char *access_token;
-  char *refresh_token;
-  char *account_id;
-} cai_auth_refresh_response_doc;
-
 typedef struct cai_auth_jwt_claims_doc {
   long long exp;
 } cai_auth_jwt_claims_doc;
+
+typedef struct cai_auth_jwt_account_doc {
+  char *account_id;
+} cai_auth_jwt_account_doc;
+
+typedef struct cai_auth_jwt_identity_doc {
+  cai_auth_jwt_account_doc auth;
+} cai_auth_jwt_identity_doc;
 
 typedef struct cai_auth_buffer {
   char *data;
@@ -127,6 +128,8 @@ static int cai_auth_allocator_is_complete(const cai_allocator *allocator) {
          allocator->free_fn != NULL;
 }
 
+enum { CAI_AUTH_TOKEN_ACCOUNT_ID_FIELD = 3 };
+
 static const lonejson_field cai_auth_tokens_fields[] = {
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_tokens_doc, id_token,
                                           "id_token"),
@@ -158,23 +161,23 @@ static const lonejson_field cai_auth_refresh_request_fields[] = {
 LONEJSON_MAP_DEFINE(cai_auth_refresh_request_map, cai_auth_refresh_request_doc,
                     cai_auth_refresh_request_fields);
 
-static const lonejson_field cai_auth_refresh_response_fields[] = {
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_refresh_response_doc,
-                                          id_token, "id_token"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_refresh_response_doc,
-                                          access_token, "access_token"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_refresh_response_doc,
-                                          refresh_token, "refresh_token"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_refresh_response_doc,
-                                          account_id, "account_id")};
-LONEJSON_MAP_DEFINE(cai_auth_refresh_response_map,
-                    cai_auth_refresh_response_doc,
-                    cai_auth_refresh_response_fields);
-
 static const lonejson_field cai_auth_jwt_claims_fields[] = {
     LONEJSON_FIELD_I64(cai_auth_jwt_claims_doc, exp, "exp")};
 LONEJSON_MAP_DEFINE(cai_auth_jwt_claims_map, cai_auth_jwt_claims_doc,
                     cai_auth_jwt_claims_fields);
+
+static const lonejson_field cai_auth_jwt_account_fields[] = {
+    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_jwt_account_doc, account_id,
+                                          "chatgpt_account_id")};
+LONEJSON_MAP_DEFINE(cai_auth_jwt_account_map, cai_auth_jwt_account_doc,
+                    cai_auth_jwt_account_fields);
+
+static const lonejson_field cai_auth_jwt_identity_fields[] = {
+    LONEJSON_FIELD_OBJECT(cai_auth_jwt_identity_doc, auth,
+                          "https://api.openai.com/auth",
+                          &cai_auth_jwt_account_map)};
+LONEJSON_MAP_DEFINE(cai_auth_jwt_identity_map, cai_auth_jwt_identity_doc,
+                    cai_auth_jwt_identity_fields);
 
 static void cai_auth_secure_clear(char *value) {
   volatile char *p;
@@ -940,6 +943,51 @@ static int cai_auth_jwt_exp(const char *jwt, long long *out_exp,
   return CAI_OK;
 }
 
+/** Read routing metadata from credentials already supplied by the issuer or
+ * credential store. Opaque tokens and tokens without this claim are valid. */
+static int cai_auth_complete_account_id(cai_auth_tokens_doc *document,
+                                        cai_error *error) {
+  const char *tokens[2];
+  size_t i;
+
+  if (document->account_id != NULL && document->account_id[0] != '\0')
+    return CAI_OK;
+  tokens[0] = document->id_token;
+  tokens[1] = document->access_token;
+  for (i = 0U; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+    cai_auth_jwt_identity_doc claims = {0};
+    char *payload = NULL;
+    lonejson_status status;
+    int rc;
+
+    if (tokens[i] == NULL)
+      continue;
+    rc = cai_auth_jwt_payload(tokens[i], &payload, NULL);
+    if (rc == CAI_ERR_NOMEM)
+      return cai_set_error(error, rc, "allocate ChatGPT token claims");
+    if (rc != CAI_OK)
+      continue;
+    status = CAI_LJ->init(CAI_LJ, &cai_auth_jwt_identity_map, &claims, NULL);
+    if (status == LONEJSON_STATUS_OK)
+      status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_jwt_identity_map, &claims,
+                                  payload, NULL);
+    cai_auth_free_secret(NULL, payload);
+    if (status == LONEJSON_STATUS_OK && claims.auth.account_id != NULL &&
+        claims.auth.account_id[0] != '\0' &&
+        strpbrk(claims.auth.account_id, "\r\n") == NULL)
+      status = CAI_LJ->record_assign_string(
+          CAI_LJ, &cai_auth_tokens_map, document,
+          &cai_auth_tokens_fields[CAI_AUTH_TOKEN_ACCOUNT_ID_FIELD],
+          claims.auth.account_id, strlen(claims.auth.account_id), NULL);
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_jwt_identity_map, &claims, NULL);
+    if (status == LONEJSON_STATUS_ALLOCATION_FAILED)
+      return cai_set_error(error, CAI_ERR_NOMEM, "allocate ChatGPT account ID");
+    if (document->account_id != NULL && document->account_id[0] != '\0')
+      return CAI_OK;
+  }
+  return CAI_OK;
+}
+
 void cai_chatgpt_auth_config_init(cai_chatgpt_auth_config *config) {
   if (config == NULL) {
     return;
@@ -984,7 +1032,7 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "auth JSON does not contain ChatGPT tokens");
   }
-  return CAI_OK;
+  return cai_auth_complete_account_id(&doc->tokens, error);
 }
 
 static int cai_chatgpt_auth_apply_doc(cai_chatgpt_auth_impl *auth,
@@ -1569,7 +1617,7 @@ static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
 int cai_chatgpt_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
   cai_chatgpt_auth_impl *impl;
   cai_auth_refresh_request_doc request;
-  cai_auth_refresh_response_doc response;
+  cai_auth_tokens_doc response;
   char *request_json;
   char *response_json;
   char *url;
@@ -1636,20 +1684,25 @@ int cai_chatgpt_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
         NULL, NULL, NULL);
   }
   memset(&response, 0, sizeof(response));
-  json_status = CAI_LJ->init(CAI_LJ, &cai_auth_refresh_response_map, &response,
-                             &json_error);
+  json_status =
+      CAI_LJ->init(CAI_LJ, &cai_auth_tokens_map, &response, &json_error);
   if (json_status == LONEJSON_STATUS_OK)
-    json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_refresh_response_map,
-                                     &response, response_json, &json_error);
+    json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_tokens_map, &response,
+                                     response_json, &json_error);
   cai_auth_secure_clear(response_json);
   cai_free_mem(NULL, response_json);
   if (json_status != LONEJSON_STATUS_OK) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_refresh_response_map, &response, NULL);
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
     return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
                                 "failed to parse refresh response",
                                 json_error.message);
   }
-  if (response.id_token != NULL) {
+  rc = cai_auth_complete_account_id(&response, error);
+  if (rc == CAI_OK && impl->account_id != NULL && response.account_id != NULL &&
+      strcmp(impl->account_id, response.account_id) != 0)
+    rc = cai_set_error(error, CAI_ERR_INVALID,
+                       "refresh returned a different ChatGPT account");
+  if (rc == CAI_OK && response.id_token != NULL) {
     rc = cai_auth_replace_secret(&impl->allocator, &impl->id_token,
                                  response.id_token, error);
   }
@@ -1672,7 +1725,7 @@ int cai_chatgpt_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
   if (rc == CAI_OK) {
     rc = cai_chatgpt_auth_save(impl, error);
   }
-  CAI_LJ->cleanup(CAI_LJ, &cai_auth_refresh_response_map, &response, NULL);
+  CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
   return rc;
 }
 
@@ -2235,7 +2288,7 @@ static int cai_auth_append_form_param(cai_auth_buffer *buffer, const char *name,
 
 static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
                                            const char *code, cai_error *error) {
-  cai_auth_refresh_response_doc response;
+  cai_auth_tokens_doc response;
   cai_chatgpt_auth_impl auth_view;
   cai_auth_buffer form;
   char *url;
@@ -2291,23 +2344,28 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
                               NULL, NULL, NULL);
   }
   memset(&response, 0, sizeof(response));
-  json_status = CAI_LJ->init(CAI_LJ, &cai_auth_refresh_response_map, &response,
-                             &json_error);
+  json_status =
+      CAI_LJ->init(CAI_LJ, &cai_auth_tokens_map, &response, &json_error);
   if (json_status == LONEJSON_STATUS_OK)
-    json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_refresh_response_map,
-                                     &response, response_json, &json_error);
+    json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_tokens_map, &response,
+                                     response_json, &json_error);
   cai_auth_secure_clear(response_json);
   cai_free_mem(NULL, response_json);
   if (json_status != LONEJSON_STATUS_OK) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_refresh_response_map, &response, NULL);
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
     return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
                                 "failed to parse code exchange response",
                                 json_error.message);
   }
   if (response.access_token == NULL || response.refresh_token == NULL) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_refresh_response_map, &response, NULL);
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
     return cai_set_error(error, CAI_ERR_PROTOCOL,
                          "code exchange response omitted required tokens");
+  }
+  rc = cai_auth_complete_account_id(&response, error);
+  if (rc != CAI_OK) {
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
+    return rc;
   }
   memset(&auth_view, 0, sizeof(auth_view));
   auth_view.allocator = login->allocator;
@@ -2320,7 +2378,7 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
   auth_view.refresh_token = response.refresh_token;
   auth_view.account_id = response.account_id;
   rc = cai_chatgpt_auth_save(&auth_view, error);
-  CAI_LJ->cleanup(CAI_LJ, &cai_auth_refresh_response_map, &response, NULL);
+  CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
   return rc;
 }
 
