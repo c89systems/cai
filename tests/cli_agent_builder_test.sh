@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+cli_fixture_parent=$(dirname "$(dirname "$(realpath "$1")")")
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
 plan '{"plan":["What should the agent accomplish?"]}'
