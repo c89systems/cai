@@ -46,11 +46,9 @@ Stopped backlog entries remain stopped unless explicitly promoted or submitted t
 
 ## Completion triggers
 
-Softline 0.18 has no pre-activation completion veto.
-With completion providers enabled, an unmatched `@` or `$` shell word can lose its trigger before CAI receives it; returning no candidates cannot prevent activation.
-This remains an upstream limitation, not a repaired CAI feature.
-Shell handoff avoids interpreting an external shell's input as prompt completion.
-The active request for an upstream API is tracked in the repository's `stash/softline-completion-context-and-literal-triggers.md`.
+CAI leaves `@` and `$` literal in `!command` prompts so the shell receives them intact.
+In ordinary prompts, Softline removes a trigger only when the whole token matches a resolved completion.
+Tab or Right accepts a suggestion. Submitting a partial or unmatched token preserves the trigger.
 
 ## Terminal and browser issues
 

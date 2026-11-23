@@ -15,6 +15,7 @@
 #include "theme.h"
 #include "tool_result.h"
 #include <cai/app_client.h>
+#include <cai/dtg.h>
 #include <cai/skills.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,6 +33,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #define WEB_REQUESTS 32U
@@ -79,7 +81,8 @@ typedef enum web_feed_kind {
   WEB_FEED_ASSISTANT,
   WEB_FEED_NOTE,
   WEB_FEED_REASONING,
-  WEB_FEED_LITERAL
+  WEB_FEED_LITERAL,
+  WEB_FEED_DIFF
 } web_feed_kind;
 
 struct web_peer {
@@ -101,12 +104,13 @@ struct web_peer {
   int queue_ready, queue_dirty, queue_stage;
   char *input;
   size_t input_length;
-  uint64_t message;
+  uint64_t message, feed_timestamp_ns;
   web_feed_kind document, transcript_kind;
-  int transcript_finishes, line_start;
+  int transcript_finishes;
   cai_sink *feed_sink, *tool_sink;
-  char literal[WEB_CHUNK];
-  size_t literal_length;
+  char feed_chunk[WEB_CHUNK];
+  size_t feed_chunk_length;
+  const char *diff_kind;
   cai_tool_display *tool_display;
   cai_cli_replay_tools *tools;
   cai_cli_tool_text failure_text;
@@ -170,9 +174,11 @@ static int emit_values(web_peer *peer, const char *type, const char *key,
 /** The WebSocket writer borrows a single bounded JSON frame. Encoding bytes
  * permits a decoded journal span to split a UTF-8 character. */
 static int emit_data(web_peer *peer, const char *type, const char *id,
-                     const char *role, const void *data, size_t length) {
+                     const char *role, const char *kind, const void *data,
+                     size_t length) {
   unsigned char base64[WEB_CHUNK * 4U / 3U + 1U];
-  sl_www_field_t fields[4];
+  sl_www_field_t fields[5];
+  size_t count = 3U;
   int bytes;
   if (length > WEB_CHUNK)
     return SL_ERROR_INVALID;
@@ -188,10 +194,17 @@ static int emit_data(web_peer *peer, const char *type, const char *id,
   fields[2].name = "data";
   fields[2].value = (const char *)base64;
   fields[2].length = (size_t)bytes;
-  fields[3].name = "role";
-  fields[3].value = role;
-  fields[3].length = 0U;
-  return emit(peer, type, fields, role != NULL ? 4U : 3U);
+  if (role != NULL) {
+    fields[count].name = "role";
+    fields[count].value = role;
+    fields[count++].length = 0U;
+  }
+  if (kind != NULL) {
+    fields[count].name = "kind";
+    fields[count].value = kind;
+    fields[count++].length = 0U;
+  }
+  return emit(peer, type, fields, count);
 }
 
 static int completion_provider(web_peer *peer, const char *trigger, int word,
@@ -244,14 +257,21 @@ static int output_failure(cai_error *error) {
                        "browser cannot accept workspace output");
 }
 
-static int flush_literal(web_peer *peer) {
+static const char *feed_role(web_feed_kind kind) {
+  return kind == WEB_FEED_USER        ? "user"
+         : kind == WEB_FEED_ASSISTANT ? "assistant"
+                                      : "note";
+}
+
+static int feed_flush(web_peer *peer) {
   char id[32];
-  size_t length = peer->literal_length;
+  size_t length = peer->feed_chunk_length;
   if (length == 0U)
     return SL_OK;
   snprintf(id, sizeof(id), "%" PRIu64, peer->message);
-  peer->literal_length = 0U;
-  return emit_data(peer, "delta", id, "note", peer->literal, length);
+  peer->feed_chunk_length = 0U;
+  return emit_data(peer, "delta", id, feed_role(peer->document),
+                   peer->diff_kind, peer->feed_chunk, length);
 }
 
 static int feed_end(web_peer *peer) {
@@ -259,65 +279,111 @@ static int feed_end(web_peer *peer) {
   int rc;
   if (peer->document == WEB_FEED_NONE)
     return SL_OK;
-  rc = flush_literal(peer);
+  rc = feed_flush(peer);
   if (rc != SL_OK)
     return rc;
   snprintf(id, sizeof(id), "%" PRIu64, peer->message);
   peer->document = WEB_FEED_NONE;
+  peer->diff_kind = NULL;
   return emit_values(peer, "end", "id", id, NULL, NULL);
 }
 
-/** Softline renders the original Markdown. Plain terminal output is a
- * Markdown indented block so subprocess bytes cannot become rich content. */
+static sl_www_field_t text_field(const char *name, const char *value) {
+  sl_www_field_t field;
+  field.name = name;
+  field.value = value;
+  field.length = 0U;
+  return field;
+}
+
+static int feed_begin(web_peer *peer, web_feed_kind kind, const char *label,
+                      const char *tone, uint64_t timestamp_ns) {
+  char id[32];
+  char stamp[CAI_DTG_CAPACITY];
+  sl_www_field_t fields[6];
+  size_t count = 2U;
+  int rc = feed_end(peer);
+  if (rc != SL_OK)
+    return rc;
+  snprintf(id, sizeof(id), "%" PRIu64, ++peer->message);
+  peer->document = kind;
+  fields[0] = text_field("id", id);
+  fields[1] = text_field("role", feed_role(kind));
+  if (kind == WEB_FEED_LITERAL || kind == WEB_FEED_DIFF)
+    fields[count++] =
+        text_field("format", kind == WEB_FEED_LITERAL ? "text" : "diff");
+  if (label != NULL) {
+    fields[count++] = text_field("label", label);
+    fields[count++] = text_field("tone", tone);
+  }
+  if (kind != WEB_FEED_USER && timestamp_ns != 0U) {
+    uint64_t seconds = timestamp_ns / 1000000000U;
+    time_t when = (time_t)seconds;
+    if ((uint64_t)when == seconds &&
+        cai_dtg_format_time(when, time(NULL), 0, stamp, sizeof(stamp)) ==
+            CAI_DTG_OK)
+      fields[count++] = text_field("timestamp", stamp);
+  }
+  return emit(peer, "begin", fields, count);
+}
+
+/** Coalesce formatter writes in one bounded chunk. Softline renders the
+ * Markdown, literal text or diff directly from its source bytes. */
 static int feed_write(web_peer *peer, web_feed_kind kind, const char *data,
                       size_t length) {
-  const char *role = kind == WEB_FEED_USER        ? "user"
-                     : kind == WEB_FEED_ASSISTANT ? "assistant"
-                                                  : "note";
   char id[32];
   int rc = SL_OK;
   if (length == 0U)
     return SL_OK;
-  if (kind != peer->document) {
-    rc = feed_end(peer);
-    if (rc != SL_OK)
-      return rc;
-    snprintf(id, sizeof(id), "%" PRIu64, ++peer->message);
-    peer->document = kind;
-    peer->line_start = 1;
-    rc = emit_values(peer, "begin", "id", id, "role", role);
-  } else
-    snprintf(id, sizeof(id), "%" PRIu64, peer->message);
+  if (kind != peer->document)
+    rc = feed_begin(peer, kind, NULL, NULL, peer->feed_timestamp_ns);
+  snprintf(id, sizeof(id), "%" PRIu64, peer->message);
   while (length > 0U && rc == SL_OK) {
     size_t amount = length < WEB_CHUNK ? length : WEB_CHUNK;
-    if (kind == WEB_FEED_LITERAL) {
-      const char *newline;
-      size_t space = sizeof(peer->literal) - peer->literal_length;
-      if (space <= 4U) {
-        rc = flush_literal(peer);
-        if (rc != SL_OK)
-          return rc;
-        space = sizeof(peer->literal);
-      }
-      if (peer->line_start) {
-        memcpy(peer->literal + peer->literal_length, "    ", 4U);
-        peer->literal_length += 4U;
-        space -= 4U;
-      }
+    if (kind == WEB_FEED_LITERAL || kind == WEB_FEED_DIFF) {
+      size_t space = sizeof(peer->feed_chunk) - peer->feed_chunk_length;
       if (amount > space)
         amount = space;
-      newline = memchr(data, '\n', amount);
-      if (newline != NULL)
-        amount = (size_t)(newline - data) + 1U;
-      memcpy(peer->literal + peer->literal_length, data, amount);
-      peer->literal_length += amount;
-      peer->line_start = data[amount - 1U] == '\n';
+      memcpy(peer->feed_chunk + peer->feed_chunk_length, data, amount);
+      peer->feed_chunk_length += amount;
+      if (peer->feed_chunk_length == sizeof(peer->feed_chunk))
+        rc = feed_flush(peer);
     } else
-      rc = emit_data(peer, "delta", id, role, data, amount);
+      rc = emit_data(peer, "delta", id, feed_role(kind), NULL, data, amount);
     data += amount;
     length -= amount;
   }
   return rc;
+}
+
+static int feed_heading(void *context, const char *verb, const char *label,
+                        int result, int patch, unsigned long long timestamp_ns,
+                        cai_error *error) {
+  web_peer *peer = context;
+  const char *tone = strcmp(verb, "Busy") == 0 ? "warning"
+                     : result < 0              ? "info"
+                     : result == 0             ? "error"
+                                               : "success";
+  int rc = feed_begin(peer, patch ? WEB_FEED_DIFF : WEB_FEED_NOTE, label, tone,
+                      timestamp_ns);
+  return rc == SL_OK ? CAI_OK : output_failure(error);
+}
+
+static int feed_diff(void *context, cai_tool_diff_kind kind, const char *data,
+                     size_t length, cai_error *error) {
+  web_peer *peer = context;
+  static const char *const kinds[] = {"header", "context", "added", "removed"};
+  const char *name = kinds[kind - CAI_TOOL_DIFF_HEADER];
+  int rc = SL_OK;
+  if (peer->document != WEB_FEED_DIFF)
+    rc = feed_begin(peer, WEB_FEED_DIFF, NULL, NULL, 0U);
+  if (rc == SL_OK && peer->diff_kind != name) {
+    rc = feed_flush(peer);
+    peer->diff_kind = name;
+  }
+  if (rc == SL_OK)
+    rc = feed_write(peer, WEB_FEED_DIFF, data, length);
+  return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
 static int feed_literal(void *context, const char *data, size_t length,
@@ -376,17 +442,20 @@ static int transcript(void *context, const cai_transcript_event *event,
     return feed_note(peer, message) == SL_OK ? CAI_OK : output_failure(error);
   }
   if (event->kind == CAI_TRANSCRIPT_TERMINAL_OUTPUT) {
-    int code = cai_cli_replay_tools_live(peer->tools, event, peer->tool_display,
-                                         error);
+    int code;
+    peer->feed_timestamp_ns = 0U;
+    code = cai_cli_replay_tools_live(peer->tools, event, peer->tool_display,
+                                     error);
     if (code != CAI_OK)
       return code;
-    return flush_literal(peer) == SL_OK ? CAI_OK : output_failure(error);
+    return feed_flush(peer) == SL_OK ? CAI_OK : output_failure(error);
   }
   if (event->kind == CAI_TRANSCRIPT_SHELL_OUTPUT ||
       event->kind == CAI_TRANSCRIPT_SHELL_OUTPUT_END) {
     if (event->sequence != peer->shell_anchor ||
         event->offset != peer->shell_offset)
       return CAI_OK;
+    peer->feed_timestamp_ns = 0U;
     peer->shell_live = 1;
     peer->shell_complete = event->kind == CAI_TRANSCRIPT_SHELL_OUTPUT_END;
     peer->shell_offset += event->length;
@@ -394,10 +463,11 @@ static int transcript(void *context, const cai_transcript_event *event,
                              peer->shell_complete, feed_literal, peer, error);
     if (rc != CAI_OK)
       return rc;
-    return flush_literal(peer) == SL_OK ? CAI_OK : output_failure(error);
+    return feed_flush(peer) == SL_OK ? CAI_OK : output_failure(error);
   }
   if (event->kind == CAI_TRANSCRIPT_EVENT_BEGIN) {
     const char *type = event->type;
+    peer->feed_timestamp_ns = event->timestamp_ns;
     peer->transcript_kind = WEB_FEED_NONE;
     peer->transcript_finishes = 0;
     if (strcmp(type, "assistant_text_delta") == 0)
@@ -438,6 +508,7 @@ static int transcript(void *context, const cai_transcript_event *event,
       }
     } else if (strcmp(type, "user_shell_output_tail") == 0 ||
                strcmp(type, "user_shell_output_hex") == 0) {
+      peer->feed_timestamp_ns = 0U;
       if (!peer->shell_complete) {
         if (peer->shell_live && strcmp(type, "user_shell_output_tail") == 0)
           rc = feed_note(
@@ -471,7 +542,7 @@ static int transcript(void *context, const cai_transcript_event *event,
     if (peer->transcript_kind == WEB_FEED_LITERAL && peer->shell_hex >= 0)
       return cai_cli_error(error, CAI_ERR_PROTOCOL,
                            "odd saved shell hex length");
-    rc = peer->transcript_finishes ? feed_end(peer) : flush_literal(peer);
+    rc = peer->transcript_finishes ? feed_end(peer) : feed_flush(peer);
   }
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
@@ -485,6 +556,7 @@ static int execution(void *context, const cai_app_execution_event *event,
   const char *kind;
   size_t length;
   int rc = SL_OK, finish = 0;
+  peer->feed_timestamp_ns = r != NULL ? r->timestamp_ns : 0U;
   if (r == NULL)
     return feed_note(peer, event->reason != NULL
                                ? event->reason
@@ -513,7 +585,9 @@ static int execution(void *context, const cai_app_execution_event *event,
   if (strncmp(kind, "tool.", 5U) == 0 || strcmp(kind, "hosted.tool") == 0 ||
       strcmp(kind, "reasoning.receipt") == 0) {
     int handled = 0;
-    int code = cai_cli_replay_tools_follow(
+    int code;
+    peer->feed_timestamp_ns = 0U;
+    code = cai_cli_replay_tools_follow(
         &peer->tools, r, peer->tool_display, CAI_TOOL_OUTPUT_COMPACT, 72U,
         feed_markdown, NULL, peer, &handled, error);
     if (code == CAI_ERR_PROTOCOL || code == CAI_ERR_LIMIT) {
@@ -530,7 +604,8 @@ static int execution(void *context, const cai_app_execution_event *event,
       peer->review_open = peer->review_header = 0;
     }
     finish = r->final && (peer->document == WEB_FEED_LITERAL ||
-                          peer->document == WEB_FEED_NOTE);
+                          peer->document == WEB_FEED_NOTE ||
+                          peer->document == WEB_FEED_DIFF);
   } else if (strcmp(kind, "command.input") == 0) {
     if (r->offset == 0U) {
       rc = feed_end(peer);
@@ -541,6 +616,7 @@ static int execution(void *context, const cai_app_execution_event *event,
     finish = r->final;
   } else if (strcmp(kind, "command.markdown") == 0 ||
              strcmp(kind, "application.markdown") == 0) {
+    peer->feed_timestamp_ns = 0U;
     rc = feed_write(peer, WEB_FEED_NOTE, r->data, length);
     finish = r->final;
   } else if (strcmp(kind, "command.failed") == 0) {
@@ -593,7 +669,7 @@ static int execution(void *context, const cai_app_execution_event *event,
     rc = feed_note(peer, peer->review_open ? "**WARN: Review stopped.**\n"
                                            : "**WARN: Turn stopped.**\n");
   if (rc == SL_OK)
-    rc = finish ? feed_end(peer) : flush_literal(peer);
+    rc = finish ? feed_end(peer) : feed_flush(peer);
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
@@ -605,6 +681,7 @@ static int tool_output(void *context, const void *data, size_t length,
 static int open_feed(web_peer *peer) {
   cai_sink_callbacks callbacks;
   cai_tool_display_config display;
+  cai_tool_display_sections sections;
   cai_sink *tool_sink = NULL;
   int rc;
   memset(&callbacks, 0, sizeof(callbacks));
@@ -617,21 +694,26 @@ static int open_feed(web_peer *peer) {
     if (rc == CAI_OK) {
       memset(&display, 0, sizeof(display));
       display.sink = tool_sink;
-      display.timestamps = 1;
       rc = cai_tool_display_new(&display, &peer->tool_display, NULL);
     }
   }
   peer->tool_sink = tool_sink;
+  if (rc == CAI_OK) {
+    sections.context = peer;
+    sections.heading = feed_heading;
+    sections.diff = feed_diff;
+    rc = cai_tool_display_set_sections(peer->tool_display, &sections, NULL);
+  }
   return rc;
 }
 
 static int commands_output(void *context, int reset, const void *data,
                            size_t length, cai_error *error) {
   web_peer *peer = context;
-  int rc =
-      reset
-          ? emit_values(peer, "transcript_reset", "id", "commands", NULL, NULL)
-          : emit_data(peer, "transcript_data", "commands", NULL, data, length);
+  int rc = reset ? emit_values(peer, "transcript_reset", "id", "commands", NULL,
+                               NULL)
+                 : emit_data(peer, "transcript_data", "commands", NULL, NULL,
+                             data, length);
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
@@ -735,7 +817,7 @@ static int send_queue(web_peer *peer) {
       size_t amount = length - peer->queue_offset;
       if (amount > WEB_CHUNK)
         amount = WEB_CHUNK;
-      rc = emit_data(peer, "queue_text", id, NULL,
+      rc = emit_data(peer, "queue_text", id, NULL, NULL,
                      row->text + peer->queue_offset, amount);
       if (rc != SL_OK)
         return rc;
@@ -915,6 +997,9 @@ static int completion_action(web_peer *peer, const sl_www_request_t *message,
          ((unsigned char)text[end] & 0xc0U) == 0x80U))
       return emit_values(peer, "complete_end", "request", id, "status",
                          "error");
+    if (!cai_cli_completion_allowed(text, resolve[0]))
+      return emit_values(peer, "complete_end", "request", id, "status",
+                         "declined");
   }
   snprintf(completion.start, sizeof(completion.start), "%" PRIu64, start);
   snprintf(completion.end, sizeof(completion.end), "%" PRIu64, end);

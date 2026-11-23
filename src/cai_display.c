@@ -69,6 +69,11 @@ typedef struct cai_display_call {
 
 struct cai_tool_display {
   cai_tool_display_config config;
+  cai_tool_display_sections sections;
+  cai_tool_diff_kind diff_kind;
+  char *heading;
+  size_t heading_length, heading_capacity;
+  int heading_clipped;
   cai_display_call *calls;
   size_t width;
   unsigned char utf8[4];
@@ -132,6 +137,21 @@ static int display_write(cai_tool_display *d, const char *s, size_t n,
   int rc;
   if (n == 0U)
     return CAI_OK;
+  if (d->heading != NULL) {
+    size_t room = d->heading_capacity - d->heading_length;
+    if (d->heading_clipped)
+      return CAI_OK;
+    if (n > room) {
+      /* display_safe emits each non-ASCII code point in a separate write. */
+      n = (unsigned char)s[0] < 128U ? room : 0U;
+      d->heading_clipped = 1;
+    }
+    memcpy(d->heading + d->heading_length, s, n);
+    d->heading_length += n;
+    return CAI_OK;
+  }
+  if (d->diff_kind != 0)
+    return d->sections.diff(d->sections.context, d->diff_kind, s, n, error);
   rc = cai_sink_write(d->config.sink, s, n, error);
   if (rc != CAI_OK)
     return rc;
@@ -261,14 +281,48 @@ static int display_heading_style(cai_tool_display *d, int label,
            label ? d->label_foreground : d->activity_foreground);
   return display_text(d, style, error);
 }
+static int display_section_heading(cai_tool_display *d, int result,
+                                   const char *verb, const char *text, size_t n,
+                                   const char *suffix, int patch,
+                                   cai_error *error) {
+  char heading[1024];
+  const char *ellipsis = "…";
+  size_t suffix_length = suffix != NULL ? strlen(suffix) : 0U;
+  int rc = display_flush_utf8(d, error);
+  if (rc != CAI_OK)
+    return rc;
+  d->heading = heading;
+  d->heading_length = 0U;
+  d->heading_capacity = sizeof(heading) - strlen(ellipsis) - suffix_length - 1U;
+  d->heading_clipped = 0;
+  rc = display_text(d, verb, error);
+  if (rc == CAI_OK && n != 0U)
+    rc = display_text(d, " ", error);
+  if (rc == CAI_OK)
+    rc = display_safe(d, text, n, error);
+  if (rc == CAI_OK)
+    rc = display_flush_utf8(d, error);
+  d->heading = NULL;
+  if (rc != CAI_OK)
+    return rc;
+  snprintf(heading + d->heading_length, sizeof(heading) - d->heading_length,
+           "%s%s", d->heading_clipped ? ellipsis : "",
+           suffix != NULL ? suffix : "");
+  return d->sections.heading(d->sections.context, verb, heading, result, patch,
+                             d->timestamp_ns, error);
+}
 static int display_marker_suffix(cai_tool_display *d, int result,
                                  const char *verb, const char *text, size_t n,
-                                 const char *suffix, cai_error *error) {
+                                 const char *suffix, int patch,
+                                 cai_error *error) {
   int rc;
   const char *star = !d->config.color ? "* "
                      : result < 0     ? "\033[90m*\033[0m "
                      : result         ? "\033[92m*\033[0m "
                                       : "\033[91m*\033[0m ";
+  if (d->sections.heading != NULL)
+    return display_section_heading(d, result, verb, text, n, suffix, patch,
+                                   error);
   rc = display_flush_utf8(d, error);
   if (rc == CAI_OK && d->config.begin_block != NULL)
     rc = d->config.begin_block(d->config.begin_block_context, error);
@@ -319,7 +373,7 @@ static int display_marker_suffix(cai_tool_display *d, int result,
 }
 static int display_marker(cai_tool_display *d, int result, const char *verb,
                           const char *text, size_t n, cai_error *error) {
-  return display_marker_suffix(d, result, verb, text, n, NULL, error);
+  return display_marker_suffix(d, result, verb, text, n, NULL, 0, error);
 }
 static void display_call_free(cai_display_call *c) {
   while (c->locations != NULL) {
@@ -410,6 +464,13 @@ static int patch_row_end(cai_tool_display *d, cai_display_call *c,
   c->row_length = 0U;
   return rc;
 }
+static size_t patch_prefix(char prefix[64], size_t number, int kind) {
+  if (number != 0U)
+    snprintf(prefix, 64U, "%4lu %c", (unsigned long)number, kind);
+  else
+    snprintf(prefix, 64U, "     %c", kind);
+  return strlen(prefix);
+}
 static int patch_row_start(cai_tool_display *d, cai_display_call *c,
                            size_t number, int continuation, cai_error *error) {
   char prefix[64];
@@ -425,12 +486,7 @@ static int patch_row_start(cai_tool_display *d, cai_display_call *c,
     memset(prefix, ' ', c->row_prefix);
     n = c->row_prefix;
   } else {
-    if (number != 0U)
-      snprintf(prefix, sizeof(prefix), "%4lu %c", (unsigned long)number,
-               c->row_kind);
-    else
-      snprintf(prefix, sizeof(prefix), "     %c", c->row_kind);
-    n = strlen(prefix);
+    n = patch_prefix(prefix, number, c->row_kind);
     c->row_prefix = n;
   }
   c->row_column = n;
@@ -460,11 +516,39 @@ static int patch_glyph(cai_tool_display *d, cai_display_call *c, const char *s,
   c->row_column += cells;
   return rc;
 }
+/** Number the logical rows once and let the frontend lay them out. */
+static int patch_section(cai_tool_display *d, cai_display_call *c, int kind,
+                         size_t number, const char *s, size_t n, int newline,
+                         cai_error *error) {
+  int rc = CAI_OK;
+  d->diff_kind = kind == '+'   ? CAI_TOOL_DIFF_ADDED
+                 : kind == '-' ? CAI_TOOL_DIFF_REMOVED
+                 : kind == 0   ? CAI_TOOL_DIFF_HEADER
+                               : CAI_TOOL_DIFF_CONTEXT;
+  if (!c->row_active && (kind == '+' || kind == '-' || kind == ' ')) {
+    char prefix[64];
+    size_t length = patch_prefix(prefix, number, kind);
+    rc = display_write(d, prefix, length, error);
+    if (n != 0U) {
+      s++;
+      n--;
+    }
+  }
+  if (rc == CAI_OK)
+    rc = display_safe(d, s, n, error);
+  if (rc == CAI_OK && newline)
+    rc = display_text(d, "\n", error);
+  c->row_active = !newline;
+  d->diff_kind = 0;
+  return rc;
+}
 static int patch_piece(cai_tool_display *d, cai_display_call *c, int kind,
                        size_t number, const char *s, size_t n, int newline,
                        cai_error *error) {
   int rc = CAI_OK, colored;
   size_t i = 0U;
+  if (d->sections.diff != NULL)
+    return patch_section(d, c, kind, number, s, n, newline, error);
   if ((c->row_active ? c->row_width : d->width) == 0U) {
     int first = !c->row_active;
     c->row_width = 0U;
@@ -559,6 +643,15 @@ static int patch_row(cai_tool_display *d, cai_display_call *c, const char *s,
                      size_t n, size_t number, cai_error *error) {
   return patch_piece(d, c, n != 0U ? s[0] : ' ', number, s, n, 1, error);
 }
+static int patch_gap(cai_tool_display *d, cai_error *error) {
+  int rc;
+  if (d->sections.diff != NULL)
+    d->diff_kind = CAI_TOOL_DIFF_CONTEXT;
+  rc = display_text(
+      d, d->width != 0U || d->diff_kind != 0 ? "      ⋮\n" : " ⋮\n", error);
+  d->diff_kind = 0;
+  return rc;
+}
 static int patch_context(cai_tool_display *d, cai_display_call *c, int tail,
                          cai_error *error) {
   int rc = CAI_OK;
@@ -570,7 +663,7 @@ static int patch_context(cai_tool_display *d, cai_display_call *c, int tail,
     else {
       rc = patch_row(d, c, c->first, c->first_length, c->first_number, error);
       if (rc == CAI_OK && !tail && c->context_lines > 2U)
-        rc = display_text(d, d->width != 0U ? "      ⋮\n" : " ⋮\n", error);
+        rc = patch_gap(d, error);
       if (rc == CAI_OK && !tail && c->context_lines > 1U)
         rc = patch_row(d, c, c->last, c->last_length, c->last_number, error);
     }
@@ -641,7 +734,8 @@ static int patch_line(cai_tool_display *d, cai_display_call *c, const char *s,
         c->new_line = 1U;
       } else if (strcmp(verb, "Moved to") != 0)
         c->old_line = c->new_line = 0U;
-      return display_marker(d, 1, verb, path, n - (size_t)(path - s), error);
+      return display_marker_suffix(d, 1, verb, path, n - (size_t)(path - s),
+                                   NULL, 1, error);
     }
     if (n >= 3U && strncmp(s, "***", 3U) == 0)
       return CAI_OK;
@@ -658,7 +752,7 @@ static int patch_line(cai_tool_display *d, cai_display_call *c, const char *s,
       patch_header_location(c, s, n);
     if (c->mode == CAI_TOOL_OUTPUT_COMPACT && c->had_hunk &&
         previous_line != 0U && c->new_line > previous_line) {
-      rc = display_text(d, d->width != 0U ? "      ⋮\n" : " ⋮\n", error);
+      rc = patch_gap(d, error);
       if (rc != CAI_OK)
         return rc;
     }
@@ -1227,6 +1321,20 @@ int cai_tool_display_set_mode(cai_tool_display *d, int mode, cai_error *error) {
   d->config.mode = mode;
   return CAI_OK;
 }
+int cai_tool_display_set_sections(cai_tool_display *d,
+                                  const cai_tool_display_sections *sections,
+                                  cai_error *error) {
+  if (d == NULL || d->calls != NULL ||
+      (sections != NULL &&
+       (sections->heading == NULL || sections->diff == NULL)))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "set both section callbacks between tool calls");
+  if (sections != NULL)
+    d->sections = *sections;
+  else
+    memset(&d->sections, 0, sizeof(d->sections));
+  return CAI_OK;
+}
 int cai_tool_display_set_color(cai_tool_display *d, int enabled,
                                cai_error *error) {
   if (d == NULL || (enabled != 0 && enabled != 1))
@@ -1452,7 +1560,7 @@ int cai_tool_display_event(cai_tool_display *d,
           d, ok,
           e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
                                                                 : "Ran",
-          c->command, strlen(c->command), completed, error);
+          c->command, strlen(c->command), completed, 0, error);
     if (rc == CAI_OK)
       rc = command_feed(d, c, e->data, e->data_length, 1, error);
     if (rc == CAI_OK && c->partial_line)
@@ -1466,7 +1574,7 @@ int cai_tool_display_event(cai_tool_display *d,
           d, ok,
           e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
                                                                 : "Ran",
-          c->command, strlen(c->command), completed, error);
+          c->command, strlen(c->command), completed, 0, error);
     }
     if (rc == CAI_OK && !ok) {
       char status[96];
@@ -1576,7 +1684,7 @@ int cai_tool_display_replay_begin(cai_tool_display *d,
   if (strcmp(verb, "Ran") == 0 || strcmp(verb, "Cancelled") == 0) {
     display_command_duration(completed, e->terminal_duration_ms);
     return display_marker_suffix(d, success != 0, verb, label, strlen(label),
-                                 completed, error);
+                                 completed, 0, error);
   }
   return display_marker(d, success != 0, verb, label, strlen(label), error);
 }

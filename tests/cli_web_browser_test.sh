@@ -20,8 +20,15 @@ finish_browser() {
 trap finish_browser EXIT
 
 peer_start
-plan '{"plan":["**Browser Markdown rendered.**","**Second session ready.**"]}'
-"${base[@]}" -x -N --runtime-dir "$root/run" --web --prompt-listener 0 \
+printf 'context\nold value\n' >"$work/browser-diff.txt"
+printf -v padding '%2030s' ''
+patch=$(printf '*** Begin Patch\n*** Update File: browser-diff.txt\n@@\n context\n-old value\n+new %s tail\n*** End Patch' "${padding// /x}")
+command="printf 'command %s\\n' 'started'; while [ ! -f command-release ]; do sleep .02; done; printf 'command %s\\n' 'finished'"
+plan "$(jq -nc --arg patch "$patch" --arg command "$command" '{
+  plan:[{tool:"exec_command",arguments:{cmd:$command,yield_time_ms:0}},
+        {tool:"apply_patch",arguments:$patch},
+        "**Browser Markdown rendered.**","**Second session ready.**"]}')"
+"${base[@]}" -x -N --terminal --foreground --runtime-dir "$root/run" --web --prompt-listener 0 \
   --remote-type-settings 0:0:0:q >"$root/server.out" 2>"$root/server.log" &
 server_pid=$!
 "$driver" --port=0 --verbose --enable-chrome-logs >"$root/driver.log" 2>&1 &
@@ -56,16 +63,49 @@ send_browser() {
 }
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 send_browser '/remotetypesettings'
-wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser typing settings 0:0:0:q")'
+wait_for satisfied 'return [...document.querySelectorAll("#messages article.note")].some(e =>
+  e.textContent.includes("Browser typing settings 0:0:0:q") &&
+  !e.querySelector(".feed-timestamp"));'
 printf 'Typed from TCP\nsecond line €' | "$cli" --feed-tcp "$listener" >"$root/feeder.log" 2>&1
+wait_for satisfied 'const feed = document.getElementById("messages");
+  const labels = [...feed.querySelectorAll(".feed-label")];
+  return labels.some(e => e.textContent.startsWith("Running ")) &&
+    !labels.some(e => e.textContent.startsWith("Ran ")) &&
+    [...feed.querySelectorAll(".feed-text")].some(e => e.textContent === "command started\n");'
+touch "$work/command-release"
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Browser Markdown rendered.")'
-jq -es 'length == 1 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
+jq -es 'length == 3 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
+feed_rendered='const feed = document.getElementById("messages");
+  const diff = feed.querySelector(".feed-diff");
+  const card = diff?.closest(".feed-card");
+  const added = diff?.querySelectorAll(".diff-row.added");
+  const completion = [...feed.querySelectorAll(".feed-label")].filter(e => e.textContent.startsWith("Ran "));
+  const commandOutput = [...feed.querySelectorAll(".feed-text")].map(e => e.textContent).join("");
+  const response = [...feed.querySelectorAll("article.assistant")].find(e =>
+    e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
+  return completion.length === 1 && commandOutput.includes("command started\ncommand finished\n") &&
+    card?.querySelector(".feed-label")?.textContent.endsWith("browser-diff.txt") === true &&
+    !!(completion[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    card.dataset.tone === "success" &&
+    /^\d{6}/.test(diff.closest("article").querySelector(".feed-timestamp")?.textContent || "") &&
+    diff.querySelector(".diff-row.header")?.textContent.startsWith("@@") &&
+    diff.querySelector(".diff-row.context")?.textContent.trim() === "1  context" &&
+    diff.querySelector(".diff-row.removed")?.textContent.trim() === "2 -old value" &&
+    added.length === 1 && added[0].textContent.trim() === "2 +new " + "x".repeat(2030) + " tail" &&
+    !!response?.querySelector(".copy") && !!response.querySelector(".feed-timestamp") &&
+    !feed.querySelector(".note .copy, .user .copy, .user .feed-timestamp") &&
+    !!(card.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING);'
+wait_for satisfied "$feed_rendered"
 send_browser "!printf '<b>literal shell bytes</b>\\n'"
-wait_for satisfied 'return [...document.querySelectorAll("#messages pre")].some(e => e.textContent.includes("<b>literal shell bytes</b>"))'
+literal_rendered='return [...document.querySelectorAll("#messages pre.feed-text")].some(e =>
+  e.textContent === "<b>literal shell bytes</b>\n" && !e.querySelector("b") &&
+  !e.closest("article").querySelector(".copy, .feed-timestamp"));'
+wait_for satisfied "$literal_rendered"
 send_browser '/nonesuch'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Unknown command")'
 post "session/$session/refresh" '{}' >/dev/null
-wait_for satisfied 'return [...document.querySelectorAll("#messages pre")].some(e => e.textContent.includes("<b>literal shell bytes</b>"))'
+wait_for satisfied "$literal_rendered"
+wait_for satisfied "$feed_rendered"
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 
 # Paste goes through the served JS handlers and the binary credit protocol.
@@ -85,4 +125,4 @@ wait_for satisfied 'return document.getElementById("connection").textContent ===
   !document.getElementById("messages").textContent.includes("Browser Markdown rendered.")'
 send_browser 'After browser reconnect'
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Second session ready.")'
-[[ $(requests) == 2 ]]
+[[ $(requests) == 4 ]]

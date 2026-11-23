@@ -77,7 +77,8 @@ browser_sees() {
   jq -se "$1" "$root/browser.jsonl" >/dev/null 2>&1
 }
 browser_feed_has() {
-  jq -j 'select(.type == "delta").data | @base64d' "$root/browser.jsonl" |
+  jq -j 'if .type == "delta" then .data | @base64d
+         elif .type == "begin" then .label // "" else empty end' "$root/browser.jsonl" |
     grep -F -- "$1" >/dev/null
 }
 web_closed() {
@@ -106,6 +107,9 @@ browser_sees 'any(.[]; .type == "complete" and .request == "slash" and .candidat
 printf '%s\n' 'action=complete&request=files&text=%40browser-files%2F&cursor=15&start=0&end=15&resolve=%40browser-files%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "files" and .status == "ok")'
 browser_sees 'any(.[]; .type == "complete" and .request == "files" and .value == "browser-files/example.txt")'
+printf '%s\n' 'action=complete&request=shell-file&text=%21echo%20%40browser-files%2F&cursor=21&start=6&end=21&resolve=%40browser-files%2F&all=0' >&8
+wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "shell-file" and .status == "declined")'
+browser_sees 'all(.[]; .type != "complete" or .request != "shell-file")'
 printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start=0&end=9&resolve=%40outside%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
 wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
@@ -341,6 +345,8 @@ release
 wait_for has "$term/feed" 'SHARED TERMINAL ANSWER'
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "SHARED TERMINAL ANSWER")'
 wait_for browser_feed_has 'Read shared-input.txt'
+browser_sees 'any(.[]; .type == "begin" and .label == "Read shared-input.txt" and
+  .tone == "success" and (.timestamp | test("^[0-9]{6}")))'
 tail -n +"$((before + 1))" "$root/peer/requests.jsonl" >"$root/shared-requests.jsonl"
 jq -es 'length == 4 and
   (.[1].input | tostring | contains("Browser steer at boundary")) and

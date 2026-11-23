@@ -53,6 +53,11 @@ fi
 send '/stat\t\r'; expect_table 1 'Session ID'
 send '/ski\t\r'; expect 'completion-skill'
 [[ $(requests) == 0 ]]
+# Both tokens match registered candidates. The shell shortcut must receive
+# the literal @ and let the shell expand the variable.
+send "!completion=EXPANDED; printf '%s %s\\\\n' @report-unique.txt \$completion-skill\r"
+expect '@report-unique.txt EXPANDED-skill'
+[[ $(requests) == 0 ]]
 # Theme phrases use the same slash activation for both command names. Tab
 # accepts a candidate without submitting it or changing the active theme.
 send '/theme gru\t'; expect_prompt '/theme gruvbox'
@@ -130,7 +135,7 @@ prompt 'Use $comple\t' 'SKILL COMPLETED'
 if [[ ${1:-local} != local ]]; then
   plan '{"plan":["OWNER CATALOG CHECKED"]}'
   prompt 'Use $client-\t' 'OWNER CATALOG CHECKED'
-  [[ $(last_input) == 'Use client-' ]]
+  [[ $(last_input) == 'Use $client-' ]]
 fi
 plan '{"plan":["HIDDEN COMPLETED"]}'
 prompt 'inspect @.hid\t' 'HIDDEN COMPLETED'
@@ -142,7 +147,7 @@ prompt 'inspect @linked-\t' 'SYMLINK COMPLETED'
 # Enter submits actual text, never an unaccepted completion ghost.
 plan '{"plan":["NO GHOST SUBMITTED"]}'
 prompt 'inspect @report-' 'NO GHOST SUBMITTED'
-[[ $(last_input) == 'inspect report-' ]]
+[[ $(last_input) == 'inspect @report-' ]]
 plan '{"plan":["LITERAL TEXT KEPT"]}'
 prompt 'email example@host.test costs$10' 'LITERAL TEXT KEPT'
 [[ $(last_input) == 'email example@host.test costs$10' ]]

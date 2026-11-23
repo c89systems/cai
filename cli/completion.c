@@ -146,8 +146,16 @@ static int expand_files(sl_t *editor, const char *completed,
   return cai_cli_completion_files(completions->workspace, completed, 0, emit,
                                   emit_context);
 }
-/** An empty skill catalog is not a completion context. Registering it with
- * strip_trigger would remove literal '$' words despite offering no skill. */
+int cai_cli_completion_allowed(const char *draft, char trigger) {
+  return draft == NULL || draft[0] != '!' || (trigger != '@' && trigger != '$');
+}
+
+static int completion_allowed(sl_t *editor, char trigger, void *context) {
+  (void)context;
+  return cai_cli_completion_allowed(sl_buffer(editor), trigger);
+}
+
+/** Skip registering the skill provider when there are no candidates. */
 static int count_skill(const char *name, void *context) {
   size_t *count = context;
   if (name != NULL && name[0] == '$' && name[1] != '\0')
@@ -175,5 +183,8 @@ int cai_cli_completions_open(cai_cli_completions *completions, sl_t *editor,
     return rc;
   for (i = 0U; i < sizeof(providers) / sizeof(providers[0]); ++i)
     providers[i].userdata = completions;
-  return sl_set_completion_providers(editor, providers, skills != 0U ? 3U : 2U);
+  rc = sl_set_completion_providers(editor, providers, skills != 0U ? 3U : 2U);
+  if (rc == SL_OK)
+    rc = sl_set_completion_predicate(editor, completion_allowed, NULL);
+  return rc;
 }

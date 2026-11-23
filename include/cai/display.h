@@ -1,5 +1,5 @@
 /** @file cai/display.h
- * Sink-based terminal presentation of agent tool activity and submitted
+ * Sink-based presentation of agent tool activity and submitted
  * patches. This module has no softline or libmdf dependency.
  */
 #ifndef CAI_DISPLAY_H
@@ -45,6 +45,31 @@ typedef struct cai_tool_display_config {
  */
 int cai_tool_display_new(const cai_tool_display_config *config,
                          cai_tool_display **out, cai_error *error);
+typedef enum cai_tool_diff_kind {
+  CAI_TOOL_DIFF_HEADER = 1,
+  CAI_TOOL_DIFF_CONTEXT,
+  CAI_TOOL_DIFF_ADDED,
+  CAI_TOOL_DIFF_REMOVED
+} cai_tool_diff_kind;
+
+/** Optional output for frontends that render their own headings and diff
+ * rows. Callbacks borrow UTF-8 for the call and return a CAI status. Heading
+ * text contains the verb, bounded label and any duration. Result is negative
+ * for activity, zero for failure, positive for success. A patch heading opens
+ * a file's diff. Diff chunks can span calls and change kind at LF boundaries.
+ * The normal sink continues to receive plain output. Set before consuming
+ * events. The display copies the callbacks and borrows their context. */
+typedef struct cai_tool_display_sections {
+  void *context;
+  int (*heading)(void *context, const char *verb, const char *label, int result,
+                 int patch, unsigned long long timestamp_ns, cai_error *error);
+  int (*diff)(void *context, cai_tool_diff_kind kind, const char *data,
+              size_t length, cai_error *error);
+} cai_tool_display_sections;
+
+int cai_tool_display_set_sections(cai_tool_display *display,
+                                  const cai_tool_display_sections *sections,
+                                  cai_error *error);
 /** Select the mode for future calls. Active calls keep their captured mode. */
 int cai_tool_display_set_mode(cai_tool_display *display, int mode,
                               cai_error *error);

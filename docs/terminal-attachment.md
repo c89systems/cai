@@ -227,13 +227,14 @@ Both export formats read native journal ranges without context reconstruction.
 Interactive exports use a retained worker so owner controls remain available; utility exports remain synchronous.
 See [troubleshooting](troubleshooting.md) for current dependency limitations.
 
-Softline 0.16's unconditional trigger stripping also needs a pre-activation
-eligibility API: typed shell words starting with `$` (when skills are loaded)
-or `@` can lose their introductory byte even without selecting a completion.
-Empty skill catalogs no longer register `$`, preserving ordinary shell syntax
-in that case. The remaining context-sensitive activation gap affects both
-terminal compositions and is described in the local request
-`stash/softline-completion-context-and-literal-triggers.md`.
+Both frontends use Softline 0.19's completion eligibility to leave `@` and
+`$` literal in `!command` prompts. Elsewhere the editor strips a trigger
+only when the token matches a resolved completion.
+
+The browser renders assistant Markdown, literal shell output, and themed patch
+rows in feed order. Tool headings carry their original timestamps when
+available. Prompt bubbles have no timestamps, and the Copy response action
+appears on assistant Markdown.
 
 The socket presenter now preserves reviewer/worker start receipts, relative
 theme regions, cancellation notices and source headings in replay. Manual and
