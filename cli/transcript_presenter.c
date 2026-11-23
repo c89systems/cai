@@ -71,39 +71,6 @@ static int shell_output(void *context, const char *bytes, size_t length,
              : cai_cli_error(error, CAI_ERR_TRANSPORT,
                              "display stored shell output");
 }
-static int shell_hex(cai_cli_transcript_presenter *p, const void *bytes,
-                     size_t length, cai_error *error) {
-  const unsigned char *data = bytes;
-  char decoded[512];
-  size_t i, used = 0U;
-  for (i = 0U; i < length; ++i) {
-    unsigned int digit;
-    int rc;
-    if (data[i] >= '0' && data[i] <= '9')
-      digit = data[i] - '0';
-    else if (data[i] >= 'a' && data[i] <= 'f')
-      digit = data[i] - 'a' + 10U;
-    else if (data[i] >= 'A' && data[i] <= 'F')
-      digit = data[i] - 'A' + 10U;
-    else
-      return CAI_ERR_PROTOCOL;
-    if (p->hex_digit < 0)
-      p->hex_digit = (int)digit;
-    else {
-      decoded[used++] = (char)((unsigned int)p->hex_digit * 16U + digit);
-      p->hex_digit = -1;
-      if (used == sizeof(decoded)) {
-        rc = cai_cli_shell_plain(&p->shell, decoded, used, 0, shell_output,
-                                 p->presenter, error);
-        if (rc != CAI_OK)
-          return rc;
-        used = 0U;
-      }
-    }
-  }
-  return cai_cli_shell_plain(&p->shell, decoded, used, 0, shell_output,
-                             p->presenter, error);
-}
 static int event_body(cai_cli_transcript_presenter *p,
                       const cai_transcript_event *event, cai_error *error) {
   cai_cli_presenter *ui = p->presenter;
@@ -235,7 +202,8 @@ static int event_body(cai_cli_transcript_presenter *p,
       rc = cai_cli_shell_plain(&p->shell, event->data, event->length, 0,
                                shell_output, ui, error);
     else if (p->kind == PRESENT_SHELL_HEX)
-      rc = shell_hex(p, event->data, event->length, error);
+      rc = cai_cli_shell_hex(&p->shell, &p->hex_digit, event->data,
+                             event->length, shell_output, ui, error);
     p->offset += event->length;
   } else if (event->kind == CAI_TRANSCRIPT_EVENT_END) {
     if (event->offset != p->offset)

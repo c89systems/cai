@@ -405,7 +405,7 @@ static void integration(const char *runtime, const char *workspace,
   assert(cai_workspace_client_detach(a, NULL) == CAI_OK);
   exchange(server, a, b, 100005U);
   assert(snapshot(a).phase == CAI_WORKSPACE_DISCONNECTED);
-  assert(snapshot(b).controller == 0U &&
+  assert(snapshot(b).controller == snapshot(b).attachment &&
          snapshot(b).phase == CAI_WORKSPACE_CONNECTED);
   assert(cai_workspace_client_detach(b, NULL) == CAI_OK);
   exchange(server, a, b, 100006U);

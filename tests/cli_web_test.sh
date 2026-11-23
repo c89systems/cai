@@ -76,6 +76,10 @@ browser_close() {
 browser_sees() {
   jq -se "$1" "$root/browser.jsonl" >/dev/null 2>&1
 }
+browser_feed_has() {
+  jq -j 'select(.type == "delta").data | @base64d' "$root/browser.jsonl" |
+    grep -F -- "$1" >/dev/null
+}
 web_closed() {
   ! curl -fsS --max-time 1 "$1" >/dev/null 2>&1
 }
@@ -237,11 +241,13 @@ expect "Web UI is running at $url"
 browser_start
 wait_for commands_seen
 terminal_close
-# An explicit headless owner still serves its browser after the last TUI
-# detaches. Ordinary input works even while no attachment holds control.
+# The browser receives control after the last TUI leaves a persistent owner.
 curl -fsS "$url" >/dev/null
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
+printf '%s\n' 'action=send&text=%2Ftype+Control+without+takeover&request=type-alone&request_seq=1' >&8
+wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Control without takeover")'
 plan '{"plan":["PERSISTENT BROWSER ANSWER"]}'
-printf '%s\n' 'action=send&text=Continue+without+a+terminal&request=alone&request_seq=1' >&8
+printf '%s\n' 'action=send&text=Continue+without+a+terminal&request=alone&request_seq=2' >&8
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "PERSISTENT BROWSER ANSWER")'
 [[ $(requests) == 6 ]]
 run -X
@@ -301,13 +307,18 @@ exec 8>&-
 web_closed "$url"
 send '/webui\r'
 expect 'Web UI is off.'
-send '/takeover\r'
-expect 'Ready. Send /help for usage.'
 send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 browser_start
 wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+review=$(jq -c . "$support/fixtures/review.json")
+plan "$(jq -nc --arg review "$review" '{plan:[$review]}')"
+send '/review custom Inspect browser feed parity\r'
+expect 'Review finished'
+wait_for browser_feed_has 'Review started'
+wait_for browser_feed_has 'One issue found'
+wait_for browser_feed_has 'Review finished'
 before=$(requests)
 printf 'Shared input fixture\n' >"$work/shared-input.txt"
 plan '{"plan":[{"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
@@ -329,6 +340,7 @@ wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-edit
 release
 wait_for has "$term/feed" 'SHARED TERMINAL ANSWER'
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "SHARED TERMINAL ANSWER")'
+wait_for browser_feed_has 'Read shared-input.txt'
 tail -n +"$((before + 1))" "$root/peer/requests.jsonl" >"$root/shared-requests.jsonl"
 jq -es 'length == 4 and
   (.[1].input | tostring | contains("Browser steer at boundary")) and

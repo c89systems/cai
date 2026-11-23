@@ -144,6 +144,14 @@
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_test.sh" "$<TARGET_FILE:cai_cli>")
     set_tests_properties(cai_cli_web PROPERTIES TIMEOUT 45 LABELS "cli;local;offline"
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
+    find_program(CAI_TEST_CHROMIUM NAMES chromium chromium-browser google-chrome chrome-headless-shell)
+    find_program(CAI_TEST_CHROMEDRIVER NAMES chromedriver)
+    if(CAI_TEST_CHROMIUM AND CAI_TEST_CHROMEDRIVER)
+      add_test(NAME cai_cli_web_browser COMMAND bash
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_browser_test.sh"
+        "$<TARGET_FILE:cai_cli>" "${CAI_TEST_CHROMIUM}" "${CAI_TEST_CHROMEDRIVER}")
+      set_tests_properties(cai_cli_web_browser PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77 LABELS "cli;local;offline")
+    endif()
     add_test(NAME cai_cli_web_startup COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_startup_test.sh" "$<TARGET_FILE:cai_cli>")
     set_tests_properties(cai_cli_web_startup PROPERTIES TIMEOUT 30 LABELS "cli;local;offline"

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "cai_internal.h"
+#include "cai_workspace_attachment.h"
 #include "cai_workspace_claims.h"
 #include <cai/workspace.h>
 #include <cai/workspace_client.h>
@@ -27,7 +28,8 @@ struct cai_workspace_client {
   unsigned char expected[CAI_WORKSPACE_INSTANCE_BYTES];
   size_t part, offset;
   int fd, pumping, writing, persistence;
-  int expecting, passive;
+  int expecting;
+  enum cai_workspace_attachment_mode mode;
   cai_attachment_phase server_phase;
 };
 /** Require the opening thread for connection state and codec operations. */
@@ -413,8 +415,7 @@ static int connected(cai_workspace_client *client, cai_error *error) {
     rc = cai_workspace_claim_write(client->wire, client->requirements,
                                    client->config.requirement_count, error);
   if (rc == CAI_OK && !client->config.probe)
-    rc =
-        token(client, C89CBOR_BOOL, (uint64_t)client->passive, NULL, 0U, error);
+    rc = token(client, C89CBOR_UINT, (uint64_t)client->mode, NULL, 0U, error);
   if (rc == CAI_OK)
     rc = token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U, error);
   if (rc == CAI_OK)
@@ -426,8 +427,8 @@ void cai_workspace_client_config_init(cai_workspace_client_config *config) {
     memset(config, 0, sizeof(*config));
 }
 static int open_client(const cai_workspace_client_config *config, uint64_t now,
-                       int passive, cai_workspace_client **out,
-                       cai_error *error) {
+                       enum cai_workspace_attachment_mode mode,
+                       cai_workspace_client **out, cai_error *error) {
   cai_workspace_client *client;
   int rc, connecting;
   if (out != NULL)
@@ -441,7 +442,7 @@ static int open_client(const cai_workspace_client_config *config, uint64_t now,
     return cai_set_error(error, CAI_ERR_NOMEM, "allocate workspace client");
   memset(client, 0, sizeof(*client));
   client->fd = -1;
-  client->passive = passive;
+  client->mode = mode;
   client->config = *config;
   client->config.runtime_directory = client->config.workspace = NULL;
   client->config.expected_instance = NULL;
@@ -475,12 +476,17 @@ static int open_client(const cai_workspace_client_config *config, uint64_t now,
 int cai_workspace_client_open(const cai_workspace_client_config *config,
                               uint64_t now, cai_workspace_client **out,
                               cai_error *error) {
-  return open_client(config, now, 0, out, error);
+  return open_client(config, now, CAI_WORKSPACE_ORDINARY, out, error);
 }
 int cai_workspace_client_open_passive(const cai_workspace_client_config *config,
                                       uint64_t now, cai_workspace_client **out,
                                       cai_error *error) {
-  return open_client(config, now, 1, out, error);
+  return open_client(config, now, CAI_WORKSPACE_PASSIVE, out, error);
+}
+int cai_workspace_client_open_auxiliary(
+    const cai_workspace_client_config *config, uint64_t now,
+    cai_workspace_client **out, cai_error *error) {
+  return open_client(config, now, CAI_WORKSPACE_AUXILIARY, out, error);
 }
 int cai_workspace_client_prepare(cai_workspace_client *client,
                                  struct pollfd *fd, uint64_t *deadline,

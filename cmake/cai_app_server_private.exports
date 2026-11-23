@@ -131,6 +131,7 @@ cai_cli_sessions_print
 cai_cli_shell_cancel
 cai_cli_shell_close
 cai_cli_shell_elapsed
+cai_cli_shell_hex
 cai_cli_shell_init
 cai_cli_shell_plain
 cai_cli_shell_pump

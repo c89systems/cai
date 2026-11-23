@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "cai_internal.h"
+#include "cai_workspace_attachment.h"
 #include "cai_workspace_claims.h"
 #include <cai/workspace.h>
 #include <cai/workspace_server.h>
@@ -24,7 +25,8 @@ typedef struct server_peer {
   cai_workspace_claim_reader claims;
   role_notice notices[ROLE_NOTICES];
   size_t notice_head, notice_count;
-  int greeted, detach, failed, writing, probe, rejected, passive;
+  int greeted, detach, failed, writing, probe, rejected;
+  enum cai_workspace_attachment_mode mode;
   cai_error deferred_error;
 } server_peer;
 /** Owner-thread workspace listener and attachment authority.
@@ -374,9 +376,10 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
       goto invalid;
     break;
   case 8:
-    if (token->type != C89CBOR_BOOL || token->argument > 1U)
+    if (token->type != C89CBOR_UINT ||
+        token->argument > CAI_WORKSPACE_AUXILIARY)
       goto invalid;
-    peer->passive = token->argument != 0U;
+    peer->mode = (enum cai_workspace_attachment_mode)token->argument;
     peer->part = 9U;
     break;
   case 9:
@@ -415,6 +418,11 @@ static int receive(void *context, const cai_protocol_event *event,
   if (header->attachment != peer->attachment)
     return cai_set_error(error, CAI_ERR_PROTOCOL,
                          "request attachment does not match its connection");
+  if (peer->mode == CAI_WORKSPACE_AUXILIARY &&
+      header->kind != CAI_PROTOCOL_PTY && header->kind != CAI_PROTOCOL_DETACH &&
+      header->kind != CAI_PROTOCOL_DETACH_NOW)
+    return cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "auxiliary attachment is limited to its PTY");
   control = header->kind == CAI_PROTOCOL_DETACH ||
             header->kind == CAI_PROTOCOL_DETACH_NOW ||
             header->kind == CAI_PROTOCOL_TAKEOVER ||
@@ -706,11 +714,15 @@ int cai_workspace_server_pump(cai_workspace_server *server, uint64_t now,
     if (rc == CAI_OK && !eof && !peer->detach && peer->greeted &&
         !peer->probe && !peer->rejected && peer->attachment == 0U &&
         state.phase == CAI_ATTACHMENT_READY) {
-      rc = server->allow_passive && peer->passive
-               ? cai_attachment_controller_attach_passive(
-                     server->attachments, now, &peer->attachment, &local)
-               : cai_attachment_controller_attach(server->attachments, now,
-                                                  &peer->attachment, &local);
+      if (peer->mode == CAI_WORKSPACE_AUXILIARY)
+        rc = cai_attachment_controller_attach_auxiliary(
+            server->attachments, now, &peer->attachment, &local);
+      else if (server->allow_passive && peer->mode == CAI_WORKSPACE_PASSIVE)
+        rc = cai_attachment_controller_attach_passive(
+            server->attachments, now, &peer->attachment, &local);
+      else
+        rc = cai_attachment_controller_attach(server->attachments, now,
+                                              &peer->attachment, &local);
       if (rc == CAI_OK) {
         changed = 1;
         rc = welcome(peer, &local);

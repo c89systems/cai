@@ -7,9 +7,15 @@ Run `cai -x --web` to serve the Softline Web UI. Open the loopback URL from the
 `web_ready` log entry. The default port is allocated by the operating system.
 Use `cai -x --web-port 8090` for a fixed port. Browser tabs and terminals
 attach to the same owner and can both queue prompts and steer. Each keeps its
-own draft. One attachment at a time controls workspace settings and lifecycle
-actions. Use `/takeover` to acquire that role. The Web UI trusts local users
+own draft. One frontend at a time controls workspace settings and lifecycle
+actions. A sole frontend receives control automatically. Use `/takeover`
+when several frontends share an owner. The Web UI trusts local users
 and accepts same-origin browser connections to its IPv4 loopback listener.
+
+The browser feed renders prompts, assistant Markdown, reasoning, tool
+receipts and output, reviewer and worker output, and turn diagnostics from
+the same live and replay events as the terminal. Softline lays out the source
+documents in the browser. Command and patch bytes appear in literal blocks.
 
 `cai --web` also starts the Web UI when the terminal launches a workspace
 server. Use `/webui` in the terminal for its URL. If a server already exists,
@@ -41,6 +47,12 @@ the draft. Set `--image-max-bytes BYTES` or `[agent] image_max_bytes` on the
 owner. Zero selects the 10 MiB default. An upload must come from the
 controller. Temporary files belong to the owner and are removed on
 cancellation, disconnect or validation failure.
+
+When Chromium and its matching ChromeDriver are available at configure time,
+`cai_cli_web_browser` runs a loopback smoke test against the actual browser
+page. It uses zero-delay simulated typing and a local inference fixture.
+Set `CAI_TEST_CHROMIUM` and `CAI_TEST_CHROMEDRIVER` in the CMake cache to
+select explicit executables. The WebSocket protocol tests run independently.
 
 Current implementation: core libcai supplies incremental CBOR, bounded records,
 canonical endpoint ownership, registry/probes, attachment roles and reusable
@@ -346,7 +358,7 @@ other backend settings constrain attachment through per-field fingerprints.
 | `--workspace-name NAME` | Assign the workspace discovery name when starting its server. |
 | `/workspace` | List available running workspaces and identify the current one. |
 | `/workspace SELECTOR` | Select an existing owner after verified discovery and handshake. Retain visited attachments until client quit; do not stop either owner or carry accepted inputs across workspaces. |
-| `/takeover` | Explicitly acquire control, revoking the previous controlling attachment. |
+| `/takeover` | Acquire control when multiple frontends share the owner. A sole frontend already has it. |
 | `/quit`, `/exit`, Alt-Q, terminal EOF | Detach. Alt-Q saves the local draft in prompt history. A nonpersistent TUI-started server finishes its current turn and stops when the last TUI leaves. Reattaching a terminal cancels pending shutdown. |
 | `/quit now`, `/quit force`, `/quit -f`, `/quit --force` | Detach immediately and skip the turn-completion wait for a nonpersistent server at last detach. |
 | `/terminate`, `/shutdown` | In the TUI, stop the workspace server even if it is persistent. Requires control. The terminal confirms the server has stopped before exiting. In batch input, `/terminate` is an immediate detach. |
@@ -387,9 +399,10 @@ never waits for an answer; `--force` still deletes its owned workspace.
 
 ## Control ownership and request outcomes
 
-The first attachment acquires control. Subsequent attachments observe. A lost
-controller releases its role, but does not automatically give authority to a
-viewer; takeover is explicit. A new attachment may acquire vacant control.
+The first frontend acquires control. Subsequent frontends observe. When the
+controller disconnects, the sole remaining frontend automatically acquires
+control. If several remain, control is vacant until one takes over. Private
+browser shell channels do not participate in control.
 Takeover advances a server-owned control generation and broadcasts a role
 change. Every mutation carries that generation; pending unadmitted requests
 from the previous generation fail explicitly. Already durably admitted work
@@ -447,7 +460,7 @@ control later cannot cause the same rejected request ID to execute.
 
 The workspace host accepts `HELLO` with zero metadata and the five-item array
 defined in [Startup identity requirements](workspace-wire-claims.md). The
-attachment's passive lifetime flag applies only on servers that opt in.
+attachment's passive lifetime mode applies only on servers that opt in.
 Identity fields are compared as chunks arrive, without gathering the greeting.
 Only successful record completion validates it. A completed greeting
 may wait while the application is STARTING; it acquires no authority until

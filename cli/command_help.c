@@ -241,7 +241,7 @@ int cai_cli_help_reader_open(const char *invocation, int attached,
         "| `/workspace [SELECTOR]` | List verified owners or select by name, "
         "ID or path relative to this workspace. Visited attachments, drafts "
         "and queues remain separate until terminal quit. |\n"
-        "| `/takeover` | Explicitly acquire control of this workspace. |\n"
+        "| `/takeover` | Acquire control when several clients are attached. |\n"
         "| `/terminate`, `/shutdown` | Stop this workspace server, including "
         "persistent servers. Requires control. |\n\n"
         "Quit detaches from all visited workspaces.\n\n";

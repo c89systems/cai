@@ -76,6 +76,10 @@ int cai_workspace_client_open(const cai_workspace_client_config *config,
 int cai_workspace_client_open_passive(const cai_workspace_client_config *,
                                       uint64_t, cai_workspace_client **,
                                       cai_error *);
+/** Connect a private PTY channel without competing for workspace control. */
+int cai_workspace_client_open_auxiliary(const cai_workspace_client_config *,
+                                        uint64_t, cai_workspace_client **,
+                                        cai_error *);
 /** Borrow one poll interest and its absolute deadline. fd=-1/events=0 means
  * terminal. No POLLOUT interest when there is no connection/output work. */
 int cai_workspace_client_prepare(cai_workspace_client *client,

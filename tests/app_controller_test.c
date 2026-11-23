@@ -612,6 +612,7 @@ static void wire_reopen(wire_view *v,
          CAI_OK);
   socket_wait(v->client, CAI_WORKSPACE_CONNECTED);
 }
+static void socket_control(cai_workspace_client *, uint64_t, uint64_t);
 static void wire_scenario(host *h, wire_view *a, wire_view *b,
                           const cai_workspace_client_config *config) {
   char *text = malloc(CAI_CLI_INPUT_TEXT_MAX + 1U);
@@ -645,7 +646,7 @@ static void wire_scenario(host *h, wire_view *a, wire_view *b,
   producer = a->producer;
   cai_workspace_client_close(a->client);
   a->client = NULL;
-  server_state(h, 1U, 0U);
+  server_state(h, 1U, ~(uint64_t)0);
   wire_reopen(a, config);
   wire_bind(a, producer, a->session);
   wire_wait(a, &a->snapshots, 2U);
@@ -662,6 +663,13 @@ static void wire_scenario(host *h, wire_view *a, wire_view *b,
   wire_request(a, 3U, CAI_INPUT_APPROVE, NULL, 0, wire_generation(a));
   wire_wait(a, &a->results, 5U);
   assert(a->result.outcome == CAI_INPUT_REJECTED && a->entry.held);
+  {
+    cai_workspace_client_state role;
+    assert(cai_workspace_client_get_state(a->client, &role, NULL) == CAI_OK);
+    assert(cai_workspace_client_takeover(a->client, 40U, role.generation,
+                                         NULL) == CAI_OK);
+    socket_control(a->client, role.attachment, role.generation + 1U);
+  }
   wire_request(a, 4U, CAI_INPUT_APPROVE, NULL, 0, wire_generation(a));
   wire_wait(a, &a->results, 6U);
   assert(a->result.outcome == CAI_INPUT_ACCEPTED);
@@ -1195,7 +1203,7 @@ static void typed_server(int argc, char **argv) {
   assert(a.state.transcript.active && !a.state.transcript.replaying);
   cursor = a.state.transcript;
   cai_app_client_close(a.client);
-  server_state(&h, 1U, 0U);
+  server_state(&h, 1U, b.state.transport.attachment);
   original = a.state;
   typed_open(&a, original.producer, original.session);
   assert(a.state.producer == original.producer && a.state.last_request == 2U &&
@@ -1416,7 +1424,7 @@ static void server_capture(int argc, char **argv) {
          CAI_ERR_INVALID);
   shell_operation(b, 200U, CAI_APP_SHELL_BEGIN, 0U, 0U, "new", 3U, CAI_OK);
   cai_app_client_close(b->client);
-  server_state(&h, 1U, 0U);
+  server_state(&h, 1U, a->state.transport.attachment);
   roles = a->roles;
   typed_wait(a, &a->roles, (size_t)roles + 1U);
   roles = a->roles;
@@ -1979,15 +1987,11 @@ static void workspace_server(int argc, char **argv, const char *mode) {
       assert(cai_workspace_client_detach(a, NULL) == CAI_OK);
       socket_wait(a, CAI_WORKSPACE_DISCONNECTED);
     }
-    /* An observer keeps a nonpersistent owner alive without taking control. */
-    server_state(&h, 1U, 0U);
-    assert(cai_app_get_status(h.app, &status, NULL) == CAI_OK);
-    socket_control(b, 0, status.server.generation);
+    /* The remaining client keeps the owner alive and takes control. */
     assert(cai_workspace_client_get_state(b, &connection, NULL) == CAI_OK);
-    assert(cai_workspace_client_takeover(b, 1U, connection.generation, NULL) ==
-           CAI_OK);
-    socket_control(b, connection.attachment, connection.generation + 1U);
     server_state(&h, 1U, connection.attachment);
+    assert(cai_app_get_status(h.app, &status, NULL) == CAI_OK);
+    socket_control(b, connection.attachment, status.server.generation);
     if (strcmp(mode, "server_abrupt") == 0) {
       cai_workspace_client_close(b);
       b = NULL;

@@ -15,4 +15,8 @@ typedef int (*cai_cli_shell_output_fn)(void *, const char *, size_t,
  * Zero-initialize state; final flushes only its incomplete scalar. */
 int cai_cli_shell_plain(cai_cli_shell_text *, const char *, size_t, int final,
                         cai_cli_shell_output_fn, void *, cai_error *);
+/** Decode one saved hexadecimal shell span and apply the same sanitizer.
+ * Initialize the carried digit to -1 and check it at the field boundary. */
+int cai_cli_shell_hex(cai_cli_shell_text *, int *, const void *, size_t,
+                      cai_cli_shell_output_fn, void *, cai_error *);
 #endif

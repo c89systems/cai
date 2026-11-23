@@ -55,8 +55,8 @@ void cai_attachment_controller_close(cai_attachment_controller *controller);
 int cai_attachment_controller_ready(cai_attachment_controller *controller,
                                     uint64_t now_ms, cai_error *error);
 /** Admit an authenticated, handshaken attachment. Count observers as well as
- * the controller. The first attachment, or a new one arriving while control
- * is vacant, receives control. Existing observers must explicitly take over.
+ * the controller. A lone interactive attachment receives control. When
+ * several share the workspace and control is vacant, use takeover.
  * Never call for an incomplete/untrusted socket handshake. */
 int cai_attachment_controller_attach(cai_attachment_controller *controller,
                                      uint64_t now_ms, uint64_t *id,
@@ -65,6 +65,10 @@ int cai_attachment_controller_attach(cai_attachment_controller *controller,
  * server's nonpersistent lifetime or cancelling a pending drain. */
 int cai_attachment_controller_attach_passive(cai_attachment_controller *,
                                              uint64_t, uint64_t *, cai_error *);
+/** Admit a side channel that participates in neither control nor lifetime. */
+int cai_attachment_controller_attach_auxiliary(cai_attachment_controller *,
+                                               uint64_t, uint64_t *,
+                                               cai_error *);
 /** Graceful and abrupt disconnects use this same method. A nonpersistent
  * server drains after its last ordinary attachment leaves. A new ordinary
  * attachment cancels the drain. Hosts report work through busy(). */

@@ -11,7 +11,8 @@ struct cai_attachment_controller {
   cai_attachment_state state;
   uint64_t slots[CAI_ATTACHMENT_LIMIT];
   unsigned char keeps_alive[CAI_ATTACHMENT_LIMIT];
-  size_t keepers;
+  unsigned char auxiliary[CAI_ATTACHMENT_LIMIT];
+  size_t keepers, clients;
   uint64_t serial, now, timeout;
   int busy;
 };
@@ -105,7 +106,8 @@ int cai_attachment_controller_ready(cai_attachment_controller *controller,
   return CAI_OK;
 }
 static int attach(cai_attachment_controller *controller, uint64_t now_ms,
-                  int keeps_alive, uint64_t *id, cai_error *error) {
+                  int keeps_alive, int auxiliary, uint64_t *id,
+                  cai_error *error) {
   size_t i;
   int rc = owner(controller, error);
   if (id != NULL)
@@ -122,7 +124,7 @@ static int attach(cai_attachment_controller *controller, uint64_t now_ms,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "server is not ready for attachments");
   if (controller->serial == UINT64_MAX ||
-      (controller->state.controller == 0U &&
+      (!auxiliary && controller->clients == 0U &&
        controller->state.generation == UINT64_MAX) ||
       controller->state.count == CAI_ATTACHMENT_LIMIT)
     return cai_set_error(error, CAI_ERR_LIMIT,
@@ -132,13 +134,14 @@ static int attach(cai_attachment_controller *controller, uint64_t now_ms,
       break;
   *id = controller->slots[i] = ++controller->serial;
   ++controller->state.count;
+  controller->auxiliary[i] = (unsigned char)auxiliary;
   controller->keeps_alive[i] = (unsigned char)keeps_alive;
   if (keeps_alive) {
     ++controller->keepers;
     controller->state.stop_reason = CAI_ATTACHMENT_NOT_STOPPED;
     controller->state.deadline_ms = 0U;
   }
-  if (controller->state.controller == 0U) {
+  if (!auxiliary && ++controller->clients == 1U) {
     controller->state.controller = *id;
     ++controller->state.generation;
   }
@@ -147,15 +150,22 @@ static int attach(cai_attachment_controller *controller, uint64_t now_ms,
 int cai_attachment_controller_attach(cai_attachment_controller *controller,
                                      uint64_t now_ms, uint64_t *id,
                                      cai_error *error) {
-  return attach(controller, now_ms, 1, id, error);
+  return attach(controller, now_ms, 1, 0, id, error);
 }
 int cai_attachment_controller_attach_passive(
     cai_attachment_controller *controller, uint64_t now_ms, uint64_t *id,
     cai_error *error) {
-  return attach(controller, now_ms, 0, id, error);
+  return attach(controller, now_ms, 0, 0, id, error);
+}
+int cai_attachment_controller_attach_auxiliary(
+    cai_attachment_controller *controller, uint64_t now_ms, uint64_t *id,
+    cai_error *error) {
+  return attach(controller, now_ms, 0, 1, id, error);
 }
 static int detach(cai_attachment_controller *controller, uint64_t id, int force,
                   cai_error *error) {
+  uint64_t next;
+  size_t i;
   int slot, rc = owner(controller, error);
   if (rc != CAI_OK)
     return rc;
@@ -164,10 +174,24 @@ static int detach(cai_attachment_controller *controller, uint64_t id, int force,
     return cai_set_error(error, CAI_ERR_INVALID, "attachment is not connected");
   controller->slots[slot] = 0U;
   --controller->state.count;
-  if (controller->state.controller == id) {
-    controller->state.controller = 0U;
-    if (controller->state.generation != UINT64_MAX)
-      ++controller->state.generation;
+  if (!controller->auxiliary[slot]) {
+    --controller->clients;
+    next = controller->state.controller;
+    if (next == id)
+      next = 0U;
+    if (next == 0U && controller->clients == 1U &&
+        controller->state.phase == CAI_ATTACHMENT_READY &&
+        controller->state.generation != UINT64_MAX)
+      for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i)
+        if (controller->slots[i] != 0U && !controller->auxiliary[i]) {
+          next = controller->slots[i];
+          break;
+        }
+    if (next != controller->state.controller) {
+      controller->state.controller = next;
+      if (controller->state.generation != UINT64_MAX)
+        ++controller->state.generation;
+    }
   }
   if (controller->keeps_alive[slot]) {
     controller->keeps_alive[slot] = 0U;
@@ -206,12 +230,13 @@ int cai_attachment_controller_busy(cai_attachment_controller *controller,
 int cai_attachment_controller_takeover(cai_attachment_controller *controller,
                                        uint64_t id, uint64_t *generation,
                                        cai_error *error) {
-  int rc = owner(controller, error);
+  int slot, rc = owner(controller, error);
   if (generation != NULL)
     *generation = 0U;
   if (rc != CAI_OK)
     return rc;
-  if (generation == NULL || find(controller, id) < 0 ||
+  slot = find(controller, id);
+  if (generation == NULL || slot < 0 || controller->auxiliary[slot] ||
       controller->state.phase != CAI_ATTACHMENT_READY)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "takeover requires a connected ready attachment");

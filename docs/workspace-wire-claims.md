@@ -7,10 +7,11 @@ meaning to those names. Native hosts can reuse this admission boundary for a
 different application, and the typed application client forwards it unchanged.
 
 HELLO is a definite
-`[workspace, schema, expected_instance, requirements, passive]`. A boolean
-`passive` requests an attachment that does not extend the owner's lifetime.
-This flag has no effect on control authority and only applies if the server
-opts in.
+`[workspace, schema, expected_instance, requirements, attachment_mode]`.
+Mode `0` is an ordinary attachment. Mode `1` participates in control but
+does not extend the lifetime of a server that opts into passive attachments.
+Mode `2` is a private PTY channel. It can relay shell records and detach
+without acquiring control or extending the owner's lifetime.
 PROBE is a definite `[workspace, schema, requirements]`. Requirements are a
 definite array of definite `[name, digest]` pairs, strictly increasing by name.
 Names are ASCII letters/digits, dots, hyphens and underscores, 1–80 bytes;

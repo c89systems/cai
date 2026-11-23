@@ -149,7 +149,7 @@ static void greeting_kind(test_client *client, const char *workspace,
   token(client, C89CBOR_ARRAY, 0U, NULL, 0U);
   token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U);
   if (kind == CAI_PROTOCOL_HELLO)
-    token(client, C89CBOR_BOOL, 0U, NULL, 0U);
+    token(client, C89CBOR_UINT, 0U, NULL, 0U);
   token(client, C89CBOR_END, C89CBOR_ARRAY, NULL, 0U);
   assert(cai_protocol_peer_end(client->wire, NULL) == CAI_OK);
 }
@@ -579,11 +579,12 @@ static void transport_failures(const char *runtime, const char *workspace) {
   exchange(&state, &observer, 12U);
   close_client(&owner);
   exchange(&state, &observer, 13U);
-  assert(snapshot(&state).count == 1U && snapshot(&state).controller == 0U);
-  assert(observer.controller == 0U); /* No implicit observer promotion. */
+  assert(snapshot(&state).count == 1U &&
+         snapshot(&state).controller == observer.attachment);
+  assert(observer.controller == observer.attachment);
   command(&observer, CAI_PROTOCOL_REQUEST, observer.generation);
   exchange(&state, &observer, 14U);
-  assert(state.completed == 2U && state.admitted != observer.attachment);
+  assert(state.completed == 2U && state.admitted == observer.attachment);
   command(&observer, CAI_PROTOCOL_TAKEOVER, observer.generation);
   exchange(&state, &observer, 15U);
   command(&observer, CAI_PROTOCOL_REQUEST, observer.generation);
@@ -650,7 +651,8 @@ static void producer_backlog(const char *runtime, const char *workspace) {
    * already be revoked before the application next admits any work. */
   assert(cai_workspace_server_disconnect(state.server, a.attachment, NULL) ==
          CAI_OK);
-  assert(snapshot(&state).count == 1U && snapshot(&state).controller == 0U &&
+  assert(snapshot(&state).count == 1U &&
+         snapshot(&state).controller == b.attachment &&
          snapshot(&state).phase == CAI_ATTACHMENT_READY);
   assert(cai_workspace_server_authorize(state.server, a.attachment,
                                         a.generation, NULL) == CAI_ERR_INVALID);
@@ -659,7 +661,7 @@ static void producer_backlog(const char *runtime, const char *workspace) {
   assert(cai_workspace_server_disconnect(state.server, a.attachment, NULL) ==
          CAI_ERR_INVALID);
   exchange(&state, &b, 4U);
-  assert(b.controller == 0U && b.generation > a.generation);
+  assert(b.controller == b.attachment && b.generation > a.generation);
   assert(cai_workspace_server_disconnect(state.server, b.attachment, NULL) ==
              CAI_OK &&
          snapshot(&state).count == 0U &&

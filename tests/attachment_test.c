@@ -42,15 +42,13 @@ static void lifetime(void) {
   assert(cai_attachment_controller_authorize(controller, b, generation, NULL) ==
          CAI_ERR_INVALID);
   assert(cai_attachment_controller_detach(controller, a, NULL) == CAI_OK);
-  /* An observer keeps the nonpersistent server alive, without silently
-   * becoming its controller. */
+  /* A sole observer keeps the owner alive and receives control. */
   assert(state(controller).phase == CAI_ATTACHMENT_READY &&
-         state(controller).count == 1U && state(controller).controller == 0U);
+         state(controller).count == 1U && state(controller).controller == b);
   assert(cai_attachment_controller_authorize(controller, a, generation, NULL) ==
          CAI_ERR_INVALID);
-  assert(cai_attachment_controller_authorize(controller, b,
-                                             state(controller).generation,
-                                             NULL) == CAI_ERR_INVALID);
+  assert(cai_attachment_controller_authorize(
+             controller, b, state(controller).generation, NULL) == CAI_OK);
   assert(cai_attachment_controller_takeover(controller, b, &generation, NULL) ==
          CAI_OK);
   assert(cai_attachment_controller_authorize(controller, b, generation, NULL) ==
@@ -180,6 +178,39 @@ static void passive_lifetime(void) {
   assert(cai_attachment_controller_busy(controller, 0, NULL) == CAI_OK);
   assert(state(controller).phase == CAI_ATTACHMENT_STOPPING &&
          state(controller).count == 1U);
+  cai_attachment_controller_close(controller);
+}
+static void sole_client_control(void) {
+  cai_attachment_controller *controller = NULL;
+  cai_attachment_config config = {1, 0U};
+  uint64_t shell, a, b, c, generation;
+  assert(cai_attachment_controller_open(&config, &controller, NULL) == CAI_OK);
+  assert(cai_attachment_controller_ready(controller, 0U, NULL) == CAI_OK);
+  assert(cai_attachment_controller_attach_auxiliary(controller, 1U, &shell,
+                                                    NULL) == CAI_OK);
+  assert(state(controller).controller == 0U);
+  assert(cai_attachment_controller_attach(controller, 2U, &a, NULL) == CAI_OK);
+  assert(state(controller).controller == a);
+  assert(cai_attachment_controller_takeover(controller, shell, &generation,
+                                            NULL) == CAI_ERR_INVALID);
+  assert(cai_attachment_controller_attach_passive(controller, 3U, &b, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_attach(controller, 4U, &c, NULL) == CAI_OK);
+  assert(cai_attachment_controller_detach(controller, a, NULL) == CAI_OK);
+  assert(state(controller).controller == 0U);
+  generation = state(controller).generation;
+  assert(cai_attachment_controller_detach(controller, c, NULL) == CAI_OK);
+  assert(state(controller).controller == b &&
+         state(controller).generation > generation &&
+         state(controller).count == 2U);
+  assert(cai_attachment_controller_authorize(controller, b, generation, NULL) ==
+         CAI_ERR_INVALID);
+  generation = state(controller).generation;
+  assert(cai_attachment_controller_takeover(controller, b, &a, NULL) ==
+             CAI_OK &&
+         a == generation);
+  assert(cai_attachment_controller_detach(controller, b, NULL) == CAI_OK);
+  assert(state(controller).controller == 0U);
   cai_attachment_controller_close(controller);
 }
 static void timing(void) {
@@ -441,6 +472,7 @@ int main(void) {
   lifetime();
   draining();
   passive_lifetime();
+  sole_client_control();
   timing();
   capacity_and_roles();
   invalid();

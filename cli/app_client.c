@@ -393,7 +393,10 @@ void cai_app_client_config_init(cai_app_client_config *config) {
     memset(config, 0, sizeof(*config));
 }
 static int open_client(const cai_app_client_config *config, uint64_t now,
-                       int passive, cai_app_client **out, cai_error *error) {
+                       int (*connect)(const cai_workspace_client_config *,
+                                      uint64_t, cai_workspace_client **,
+                                      cai_error *),
+                       cai_app_client **out, cai_error *error) {
   cai_workspace_client_config socket;
   cai_app_client *client;
   int rc;
@@ -423,10 +426,7 @@ static int open_client(const cai_app_client_config *config, uint64_t now,
   socket.context = client;
   rc = cai_cli_input_wire_decoder_open(&client->decoder, error);
   if (rc == CAI_OK)
-    rc = passive
-             ? cai_workspace_client_open_passive(&socket, now, &client->socket,
-                                                 error)
-             : cai_workspace_client_open(&socket, now, &client->socket, error);
+    rc = connect(&socket, now, &client->socket, error);
   if (rc != CAI_OK)
     cai_app_client_close(client);
   else
@@ -435,12 +435,15 @@ static int open_client(const cai_app_client_config *config, uint64_t now,
 }
 int cai_app_client_open(const cai_app_client_config *config, uint64_t now,
                         cai_app_client **out, cai_error *error) {
-  return open_client(config, now, 0, out, error);
+  return open_client(config, now, cai_workspace_client_open, out, error);
 }
-int cai_cli_app_client_open_passive(const cai_app_client_config *config,
-                                    uint64_t now, cai_app_client **out,
-                                    cai_error *error) {
-  return open_client(config, now, 1, out, error);
+int cai_cli_app_client_open_browser(const cai_app_client_config *config,
+                                    uint64_t now, int terminal,
+                                    cai_app_client **out, cai_error *error) {
+  return open_client(config, now,
+                     terminal ? cai_workspace_client_open_auxiliary
+                              : cai_workspace_client_open_passive,
+                     out, error);
 }
 int cai_app_client_prepare(cai_app_client *client, struct pollfd *fd,
                            uint64_t *deadline, cai_error *error) {
