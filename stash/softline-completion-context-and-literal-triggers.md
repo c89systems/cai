@@ -1,8 +1,13 @@
 # Softline completion activation needs a host-context veto
 
-Observed with Softline 0.16.0 on 2026-11-04. This is independent of the CAI
-workspace-path refactor: both the preceding x86_64 musl fixture binary and the
-changed native Debug binary reproduce it.
+Originally reproduced with Softline 0.16.0 on x86-64 musl and glibc Debug.
+The 0.18.0 release still removes the trigger in `sl_completion_finish()`
+based on activation and `strip_trigger`, regardless of matching or acceptance.
+The public native provider struct still has no context predicate.
+The browser already has a literal-input path, but `CompletionModel.finish()`
+in `web/completion.js` strips an activated trigger without checking whether
+the token matched. Matching and acceptance should have the same semantics
+in both editors.
 
 CAI registers `$` skill and `@` filename providers with `SL_COMPLETION_WORD`
 and `strip_trigger = 1`, as required for prompt completion. Shell input uses
@@ -42,20 +47,22 @@ literal context. Declining must preserve all text, produce no bell/error, and
 leave ordinary editing, queueing and steering behavior unchanged. It must not
 be a failed-provider result or require per-keystroke provider reinstallation.
 
-Also consider preserving unmatched literal triggers at normal exit/submission:
-a completion trigger should not silently corrupt `$5`, `$$` or an unmatched
-`@` token merely because a provider exists. Matched/accepted completions should
-still strip their configured prefix, including directory continuations and
-manually typed valid candidates. Keep this decision inside Softline's editor
-and undo model rather than asking hosts to repair submitted text afterwards.
+Preserve unmatched literal triggers on exit and submission, including `$5`,
+`$$`, and an unmatched `@` token. Strip the prefix when the user accepts a
+candidate or types an exact candidate, including directory continuations.
+If the user edits an accepted token into an unmatched value, preserve the
+trigger on exit. Keep the decision in Softline's editor and undo model.
 
 CAI would use the predicate to disable its prompt-only `$`/`@` providers for
 `!` commands. It should not guess how to reconstruct already stripped text.
 
 ## Verification requested
 
-Cover literal shell PID/environment variables and `@` text, no-match prefixes,
-normal prompt skill/file acceptance and prefix removal, directory continuation,
-Undo, paste/yank, draft replacement, queued/steered submission and editing a
-queued shell command. Vetoed activations must neither run callbacks nor emit
-errors/bells; ordinary matched completion behavior must remain intact.
+Cover literal shell PID and environment variables, `@` text, empty results,
+a visible ghost that was never accepted, and a candidate edited into an
+unmatched token. Also exercise exact typed matches, Tab and Right/Ctrl-F
+acceptance, directory continuation, undo, simulated typing, paste/yank,
+queued or steered submission, and editing a queued shell command. A veto
+must leave the text intact without invoking the provider, ringing the bell,
+or replacing the editor state. Verify the equivalent behavior in the browser
+using the completion-provider events it already consumes.
