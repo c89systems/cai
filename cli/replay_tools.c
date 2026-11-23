@@ -500,12 +500,27 @@ int cai_cli_replay_tools_live(cai_cli_replay_tools *r,
     c->displayed_bytes += span->length;
   return rc;
 }
+static int render_busy(replay_call *c, cai_tool_display *display, int mode,
+                       size_t width,
+                       int (*markdown)(void *, const char *, size_t),
+                       void (*busy_details)(void *), void *context,
+                       cai_error *error) {
+  int rc = cai_tool_display_summary(display, &c->event, "Busy",
+                                    "command not started", 1, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (busy_details != NULL)
+    busy_details(context);
+  return cai_cli_tool_busy_write(c->terminal, c->active_command, mode, width,
+                                 markdown, context, error);
+}
 int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
                                 const cai_execution_record *record,
                                 cai_tool_display *display, int mode,
                                 size_t width,
                                 int (*markdown)(void *, const char *, size_t),
-                                void *context, int *handled, cai_error *error) {
+                                void (*busy_details)(void *), void *context,
+                                int *handled, cai_error *error) {
   replay_call *c, *origin;
   cai_cli_tool_result *result = NULL;
   const char *verb, *label;
@@ -558,12 +573,8 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
   if (command && c->busy && same(record->kind, "tool.output")) {
     if (record->offset != 0U)
       return CAI_OK;
-    rc = cai_tool_display_summary(display, &c->event, "Busy",
-                                  "command not started", 1, error);
-    if (rc == CAI_OK)
-      rc = cai_cli_tool_busy_write(c->terminal, c->active_command, mode, width,
-                                   markdown, context, error);
-    return rc;
+    return render_busy(c, display, mode, width, markdown, busy_details, context,
+                       error);
   }
   if (command) {
     if (r->following && c->action == CAI_AGENT_TOOL_ACTION_WRITE_STDIN &&
@@ -770,13 +781,9 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
   }
   if (r->following && record->final && command && c->busy) {
     c->event.type = CAI_AGENT_EVENT_TOOL_CALL_COMPLETED;
-    rc = cai_tool_display_summary(display, &c->event, "Busy",
-                                  "command not started", 1, error);
     origin->opened = 0;
-    if (rc == CAI_OK)
-      rc = cai_cli_tool_busy_write(c->terminal, c->active_command, mode, width,
-                                   markdown, context, error);
-    return rc;
+    return render_busy(c, display, mode, width, markdown, busy_details, context,
+                       error);
   }
   if (r->following && record->final && command) {
     origin->duration_ms = c->duration_ms;
@@ -812,12 +819,14 @@ int cai_cli_replay_tools_follow(cai_cli_replay_tools **out,
                                 cai_tool_display *display, int mode,
                                 size_t width,
                                 int (*markdown)(void *, const char *, size_t),
-                                void *context, int *handled, cai_error *error) {
+                                void (*busy_details)(void *), void *context,
+                                int *handled, cai_error *error) {
   int rc = tools_index(out, record, record->source_sequence, 0U, 1, error);
   if (rc != CAI_OK)
     return rc;
   return cai_cli_replay_tools_render(*out, record, display, mode, width,
-                                     markdown, context, handled, error);
+                                     markdown, busy_details, context, handled,
+                                     error);
 }
 int cai_cli_replay_tools_finish(cai_cli_replay_tools *r, cai_error *error) {
   replay_call *c;

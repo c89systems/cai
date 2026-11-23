@@ -19,6 +19,10 @@ static int markdown(void *context, const char *bytes, size_t length) {
   cai_cli_plain_feed *f = context;
   return cai_cli_presenter_tool_markdown(&f->ui, bytes, length);
 }
+static void busy_details(void *context) {
+  cai_cli_plain_feed *f = context;
+  f->ui.block_spacing_pending = 0;
+}
 static int sink_write(void *context, const void *bytes, size_t length,
                       cai_error *error) {
   return markdown(context, bytes, length) == 0
@@ -108,9 +112,9 @@ int cai_cli_plain_feed_execution(cai_cli_plain_feed *f,
     if (cai_cli_replay_tools_command_output(r))
       rc = cai_cli_plain_feed_finish(f, error);
     if (rc == CAI_OK)
-      rc =
-          cai_cli_replay_tools_follow(&f->tools, r, f->ui.tool_display, f->mode,
-                                      72U, markdown, f, &handled, error);
+      rc = cai_cli_replay_tools_follow(&f->tools, r, f->ui.tool_display,
+                                       f->mode, 72U, markdown, busy_details, f,
+                                       &handled, error);
   } else if (strcmp(r->kind, "command.markdown") == 0 ||
              strcmp(r->kind, "application.markdown") == 0 ||
              (event->subagent &&

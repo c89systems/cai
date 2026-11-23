@@ -296,6 +296,10 @@ static int markdown(frontend *f, const char *bytes, size_t length) {
 static int tool_markdown(void *context, const char *bytes, size_t length) {
   return markdown(context, bytes, length);
 }
+static void busy_details(void *context) {
+  frontend *f = context;
+  f->ui->block_spacing_pending = 0;
+}
 /** Reuse the core's structured execution renderer for harness failures and
  * progress records. One borrowed chunk flows directly into this UI's MDF
  * document; no JSON, complete diagnostic or replay copy is accumulated. */
@@ -1006,8 +1010,8 @@ static int execution_body(void *context, const cai_app_execution_event *event,
          cai_cli_presenter_finish_reasoning(f->ui) != 0))
       return CAI_ERR_TRANSPORT;
     rc = cai_cli_replay_tools_follow(&f->tools, r, f->ui->tool_display,
-                                     f->full_output, 72U, tool_markdown, f,
-                                     &handled, error);
+                                     f->full_output, 72U, tool_markdown,
+                                     busy_details, f, &handled, error);
     if (rc == CAI_OK && r->tool_name != NULL &&
         strcmp(r->tool_name, "run_review") == 0) {
       const char *header = NULL;

@@ -82,11 +82,11 @@ static int record(fixture *f, const char *session, const char *id,
                                       &f->error);
     else if (f->phase == 2) {
       rc = cai_cli_replay_tools_follow(&f->tools, &r, f->display, f->mode, 72U,
-                                       markdown, f, &handled, &f->error);
+                                       markdown, NULL, f, &handled, &f->error);
       assert(handled);
     } else {
       rc = cai_cli_replay_tools_render(f->tools, &r, f->display, f->mode, 72U,
-                                       markdown, f, &handled, &f->error);
+                                       markdown, NULL, f, &handled, &f->error);
       assert(handled);
     }
     if (rc != CAI_OK)
@@ -253,19 +253,19 @@ static void streaming_and_errors(void) {
   r.field = "data";
   strcpy(r.data, "{\"output\":\"ready\\n");
   assert(cai_cli_replay_tools_render(f.tools, &r, f.display, f.mode, 72U,
-                                     markdown, &f, &handled,
+                                     markdown, NULL, &f, &handled,
                                      &f.error) == CAI_OK);
   assert(strstr(f.text, "ready\n")); /* Before EOF or the closing string. */
   r.offset = strlen(r.data);
   strcpy(r.data, "\",\"exit_code\":0}");
   r.final = 1;
   assert(cai_cli_replay_tools_render(f.tools, &r, f.display, f.mode, 72U,
-                                     markdown, &f, &handled,
+                                     markdown, NULL, &f, &handled,
                                      &f.error) == CAI_OK);
   f.fail = 1;
   r.offset = 0U;
   assert(cai_cli_replay_tools_render(f.tools, &r, f.display, f.mode, 72U,
-                                     markdown, &f, &handled,
+                                     markdown, NULL, &f, &handled,
                                      &f.error) == CAI_ERR_TRANSPORT);
   close_fixture(&f);
 }
@@ -316,7 +316,7 @@ static void large_output(void) {
                                           &f.error) == CAI_OK);
       else
         assert(cai_cli_replay_tools_render(f.tools, &r, f.display, f.mode, 72U,
-                                           markdown, &f, &handled,
+                                           markdown, NULL, &f, &handled,
                                            &f.error) == CAI_OK);
       offset += strlen(r.data);
       if (i == 128) {

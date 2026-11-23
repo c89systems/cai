@@ -7,6 +7,19 @@ base+=(--terminal)
 printf '[client]\napi_protocol=%s\n[terminal]\nyield_time_ms=0\n' "$protocol" >"$root/wait.ini"
 base+=(--config "$root/wait.ini")
 chat=false; [[ "$protocol" != chat_completions ]] || chat=true
+busy_receipt_layout() {
+  without_dtg "$term/feed" | awk '
+    /^\* Busy command not started$/ {
+      if (getline <= 0 || $0 !~ /^  The requested command was not started\. A command is still running\.$/) exit 1
+      if (getline <= 0 || $0 !~ /^  Active handle: terminal-1\. Use write_stdin to poll or terminate it\.$/) exit 1
+      if (getline <= 0 || $0 !~ /^  Active command:$/) exit 1
+      if (getline <= 0 || $0 !~ /^[[:space:]]*$/) exit 1
+      if (getline <= 0 || $0 !~ /^[[:space:]]*>[[:space:]]+stty -echo; read line;/) exit 1
+      found = 1
+    }
+    END { if (!found) exit 1 }
+  '
+}
 if [[ "$scenario" == process ]]; then
 terminal_start -N
 send '/yield_time_ms\r'; expect 'Foreground commands:'
@@ -24,8 +37,7 @@ plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:[
   {tool:"exec_command",arguments:{cmd:"test ! -t 0 && test ! -t 1 && test ! -t 2 && { read line || printf PIPE_EOF; }; printf PIPE_STDERR >&2",yield_time_ms:1000}},
   "COMMAND TURN COMPLETE"]}')"
 prompt 'exercise the single process' 'COMMAND TURN COMPLETE'
-contains "$term/text" '* Busy command not started'
-contains "$term/text" 'Active handle:'
+busy_receipt_layout
 contains "$term/text" 'COMMAND_FINISHED:ok'
 contains "$term/text" PIPE_EOF
 contains "$term/text" PIPE_STDERR
@@ -42,7 +54,7 @@ jq -se '([.[]|select(.event=="terminal_command_started")][0].tool_call_id) as $o
 before=$(requests)
 terminal_start --resume "$id"
 expect 'Session resumed.'
-contains "$term/text" '* Busy command not started'
+busy_receipt_layout
 contains "$term/text" 'COMMAND_FINISHED:ok'
 absent "$term/text" '"accepted"'
 [[ $(without_dtg "$term/text" | grep -Ec '\* Ran .* \([0-9hms]+\)') == 2 ]]

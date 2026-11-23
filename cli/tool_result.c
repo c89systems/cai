@@ -629,16 +629,17 @@ int cai_cli_tool_busy_write(const char *session_id, const char *command,
                             void *context, cai_error *error) {
   cai_cli_tool_text text;
   WRITE("The requested command was **not started**. A command is still "
-        "running.\n\n");
+        "running.  \n");
   WRITE("Active handle: `");
   CELL(session_id);
-  WRITE("`. Use `write_stdin` to poll or terminate it.\n\n");
+  WRITE("`. Use `write_stdin` to poll or terminate it.");
   if (command != NULL && command[0] != '\0') {
-    WRITE("Active command:\n\n");
+    WRITE("  \nActive command:\n\n");
     cai_cli_tool_text_init(&text, mode, width);
     return cai_cli_tool_text_write(&text, command, strlen(command), 1, 1, write,
                                    context, error);
   }
+  WRITE("\n\n");
   return CAI_OK;
 failed:
   return cai_cli_error(error, CAI_ERR_TRANSPORT, "render busy command receipt");

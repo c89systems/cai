@@ -24,13 +24,15 @@ int cai_cli_replay_tools_index(cai_cli_replay_tools **tools,
                                unsigned long long first, cai_error *error);
 /* Returns handled=0 for non-tool execution records. Saved bodies are decoded
  * incrementally on the owner thread and use the live display's preview limit.
+ * An optional busy_details hook joins that receipt's Markdown to its heading.
  */
 int cai_cli_replay_tools_render(cai_cli_replay_tools *tools,
                                 const cai_execution_record *record,
                                 cai_tool_display *display, int mode,
                                 size_t width,
                                 int (*markdown)(void *, const char *, size_t),
-                                void *context, int *handled, cai_error *error);
+                                void (*busy_details)(void *), void *context,
+                                int *handled, cai_error *error);
 /* Flush any command whose recorded tail was interrupted. */
 int cai_cli_replay_tools_finish(cai_cli_replay_tools *tools, cai_error *error);
 /** One-pass remote presentation: consume ordered decoded execution chunks
@@ -41,6 +43,7 @@ int cai_cli_replay_tools_follow(cai_cli_replay_tools **,
                                 const cai_execution_record *,
                                 cai_tool_display *, int mode, size_t width,
                                 int (*markdown)(void *, const char *, size_t),
-                                void *, int *handled, cai_error *);
+                                void (*busy_details)(void *), void *,
+                                int *handled, cai_error *);
 void cai_cli_replay_tools_close(cai_cli_replay_tools *tools);
 #endif
