@@ -14,8 +14,7 @@ typedef struct fixture {
   char text[32768];
   size_t length;
   unsigned long long sequence, timestamp_ns;
-  int fail, phase, mode;
-  cai_cli_completion_placement placement;
+  int fail, phase, mode, replay;
 } fixture;
 static int capture(void *context, const void *bytes, size_t count,
                    cai_error *error) {
@@ -82,7 +81,7 @@ static int record(fixture *f, const char *session, const char *id,
       rc = cai_cli_replay_tools_index(&f->tools, &r, ++f->sequence, 1U,
                                       &f->error);
     else if (f->phase == 2) {
-      rc = cai_cli_replay_tools_follow(&f->tools, &r, f->display, f->placement,
+      rc = cai_cli_replay_tools_follow(&f->tools, &r, f->display, f->replay,
                                        f->mode, 72U, markdown, NULL, f,
                                        &handled, &f->error);
       assert(handled);
@@ -380,13 +379,14 @@ static void call_timestamps(void) {
   assert(strstr(f.text, finished) == NULL);
   close_fixture(&f);
 }
-/** A remote reader has no lookahead/index scan. Output must flow before its
- * final status, and a yielded command keeps one identity through write_stdin.
+/** A replay prints the command name before output even when a yielded
+ * result will only acquire its exit status during a later write_stdin.
  */
 static void following(void) {
   fixture f;
   open_fixture(&f, 0);
   f.phase = 2;
+  f.replay = 1;
   FEED("s", "exec", "exec_command", "tool.started", NULL, "", 1U);
   FEED("s", "exec", "exec_command", "tool.arguments", "data",
        "{\"cmd\":\"printf progress\"}", 1U);
@@ -395,8 +395,8 @@ static void following(void) {
       "s", "exec", "exec_command", "tool.output", "data",
       "{\"session_id\":\"slot\",\"output\":\"progress\\n\",\"duration_ms\":50}",
       1U);
-  assert(strstr(f.text, "progress\n") != NULL &&
-         strstr(f.text, "Ran") == NULL && strstr(f.text, "Running") == NULL);
+  assert(strstr(f.text, "* Ran printf progress\nprogress\n") != NULL &&
+         strstr(f.text, "Running") == NULL);
   FEED("s", "wait", "write_stdin", "tool.started", NULL, "", 1U);
   FEED("s", "wait", "write_stdin", "tool.arguments", "data",
        "{\"session_id\":\"slot\"}", 1U);
@@ -406,10 +406,8 @@ static void following(void) {
        "1300}",
        1U);
   assert(strstr(f.text, "done\n") != NULL &&
-         strstr(f.text, "Ran printf progress (1s)") != NULL &&
          strstr(f.text, "exit=2 signal=0") != NULL);
   assert(strstr(strstr(f.text, "Ran") + 3U, "Ran") == NULL);
-  f.placement = CAI_CLI_COMPLETION_CARD;
   FEED("s", "next", "exec_command", "tool.arguments", "data",
        "{\"cmd\":\"cat HELLO.md\"}", 4096U);
   FEED("s", "next", "exec_command", "tool.output", "data",

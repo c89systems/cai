@@ -13,6 +13,7 @@ chat=false; [[ "$protocol" != chat_completions ]] || chat=true
 plan "$(jq -n --argjson chat "$chat" --arg patch "$patch" --arg bad "$bad_patch" '{chat:$chat,plan:[
   {tool:"exec_command",arguments:{cmd:"sh replay-command.sh",yield_time_ms:1000}},
   {tool:"write_stdin",arguments:{session_id:"terminal-1",chars:"",yield_time_ms:1000}},
+  {tool:"exec_command",arguments:{cmd:"printf \"%s followed\\n\" SECOND",yield_time_ms:1000}},
   {tool:"read_file",arguments:{path:"source.txt"}},
   {tool:"apply_patch",arguments:(if $chat then {input:$patch} else $patch end)},
   {tool:"apply_patch",arguments:(if $chat then {input:$bad} else $bad end)},"REPLAY FINAL ANSWER"]}')"
@@ -28,6 +29,14 @@ for mode in compact full; do
   contains "$term/text" 'REPLAY ORIGINAL PROMPT'
   contains "$term/text" 'REPLAY FINAL ANSWER'
   [[ $(without_dtg "$term/text" | grep -Ec '\* Ran sh replay-command.sh \([0-9hms]+\)') == 1 ]]
+  without_dtg "$term/feed" | awk '
+    /^\* Ran sh replay-command.sh \(/ { first_heading = NR }
+    /^REPLAY01$/ { first_output = NR }
+    /^\* Ran printf .* SECOND \(/ { second_heading = NR }
+    /^SECOND followed$/ { second_output = NR }
+    END { exit !(first_heading && first_heading < first_output &&
+                 first_output < second_heading && second_heading < second_output) }
+  '
   contains "$term/text" 'REPLAY01'; contains "$term/text" 'REPLAY05'
   contains "$term/text" 'exit=7 signal=0'
   contains "$term/text" '* Read source.txt'

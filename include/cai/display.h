@@ -157,16 +157,17 @@ int cai_tool_display_summary(cai_tool_display *display,
  * to flush and release it, without another heading. The completion's terminal
  * status is used by that final event for command failures. No output is saved
  * or executed. A "Ran" verb includes event->terminal_duration_ms in the
- * heading unless it is CAI_TOOL_DURATION_UNKNOWN. Labels and success follow
- * summary() semantics. */
+ * heading unless it is CAI_TOOL_DURATION_UNKNOWN. Labels follow summary()
+ * semantics. A negative success value indicates that the exit status is
+ * unavailable when the heading opens. */
 int cai_tool_display_replay_begin(cai_tool_display *display,
                                   const cai_agent_runtime_event *event,
                                   const char *verb, const char *label,
                                   int success, cai_error *error);
-/** Begin saved/remote command output before final status and duration are
- * available. Stream TERMINAL_OUTPUT, then finish with the actual terminal
- * completion. Shows one Ran/Cancelled footer after output, never Running.
- * Retains only the copied plain label and bounded preview/control state. */
+/** Begin observing a live command through saved/remote results when its
+ * final status is unavailable. The normal live Running heading precedes
+ * output. Complete the display with the actual terminal completion event.
+ * Retains only the copied label and bounded preview/control state. */
 int cai_tool_display_saved_begin(cai_tool_display *,
                                  const cai_agent_runtime_event *,
                                  const char *label, cai_error *);

@@ -589,10 +589,10 @@ static int execution(void *context, const cai_app_execution_event *event,
     int handled = 0;
     int code;
     peer->feed_timestamp_ns = 0U;
-    code = cai_cli_replay_tools_follow(
-        &peer->tools, r, peer->tool_display, CAI_CLI_COMPLETION_CARD,
-        CAI_TOOL_OUTPUT_COMPACT, 72U, feed_markdown, NULL, peer, &handled,
-        error);
+    code =
+        cai_cli_replay_tools_follow(&peer->tools, r, peer->tool_display,
+                                    event->replay, CAI_TOOL_OUTPUT_COMPACT, 72U,
+                                    feed_markdown, NULL, peer, &handled, error);
     if (code == CAI_ERR_PROTOCOL || code == CAI_ERR_LIMIT) {
       cai_error_cleanup(error);
       rc = feed_note(

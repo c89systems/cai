@@ -121,9 +121,9 @@ journal and adds connection operations; SDK consumers receive that same reply.
 
 Transcript spans feed the common incremental presenter. Execution records feed
 the common tool formatter in one pass, with a bounded completed-call metadata
-cache. Only decoded subprocess output uses raw command presentation. Command
-status and duration can arrive after its output, producing one final
-`Ran COMMAND (TIME)` footer without a preparatory scan. Ordinary prompt and
+cache. Only decoded subprocess output uses raw command presentation. Replay
+places the `Ran COMMAND` heading before its output. When the first result
+already contains the final duration, the heading includes it. Ordinary prompt and
 assistant bodies are not collected. Accepted slash commands retain at most the
 same 66,048-byte bound as input admission so their display and frontend actions
 can be applied atomically. Initial historical replay and another producer's

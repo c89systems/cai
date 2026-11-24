@@ -58,6 +58,12 @@ busy_receipt_layout
 contains "$term/text" 'COMMAND_FINISHED:ok'
 absent "$term/text" '"accepted"'
 [[ $(without_dtg "$term/text" | grep -Ec '\* Ran .* \([0-9hms]+\)') == 2 ]]
+without_dtg "$term/feed" | awk '
+  /^\* Busy command not started$/ { busy = NR }
+  /^\* Ran stty .* \(/ { heading = NR }
+  /^COMMAND_FINISHED:ok$/ { output = NR }
+  END { exit !(busy && busy < heading && heading + 1 == output) }
+'
 terminal_close
 [[ $(requests) == "$before" ]]
 exit 0

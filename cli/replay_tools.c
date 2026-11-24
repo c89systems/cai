@@ -31,7 +31,7 @@ typedef struct replay_call {
   long long exit_code, signal;
   int parsing, invalid, output, rendering, opened, patch, has_preview,
       bad_output;
-  int replayed, busy, subagent_started;
+  int replayed, busy, subagent_started, deferred, has_body;
   size_t active_command_length;
   cai_cli_tool_text markdown;
   lonejson_curl_parse parser;
@@ -46,8 +46,7 @@ typedef struct replay_call {
 struct cai_cli_replay_tools {
   lonejson *json;
   replay_call *calls;
-  int following;
-  cai_cli_completion_placement placement;
+  int following, replaying;
 };
 static int same(const char *a, const char *b) {
   return a != NULL && strcmp(a, b) == 0;
@@ -144,9 +143,12 @@ static lonejson_status string_chunk(void *context,
                                     lonejson_error *error) {
   replay_call *c = context;
   (void)error;
-  if (c->rendering && c->output && path_is(path, "output")) {
+  if (c->output && path_is(path, "output")) {
     replay_call *origin = c->origin != NULL ? c->origin : c;
     size_t skip = 0U;
+    c->has_body |= count != 0U;
+    if (!c->rendering)
+      return LONEJSON_STATUS_OK;
     if (c->has_output_offset && count > ULLONG_MAX - c->output_position) {
       c->rc = CAI_ERR_PROTOCOL;
       return LONEJSON_STATUS_IO_ERROR;
@@ -267,7 +269,8 @@ static int parse_feed(cai_cli_replay_tools *r, replay_call *c,
     c->invalid = 0;
     c->offset = 0U;
     c->has_output_offset = 0;
-    if (output && r->placement == CAI_CLI_COMPLETION_CARD)
+    c->has_body = 0;
+    if (output && r->following)
       c->terminal_length = c->active_command_length = 0U;
     c->output = output;
     c->visitor = lonejson_default_path_value_visitor();
@@ -350,7 +353,7 @@ static int tools_index(cai_cli_replay_tools **out,
       for (link = &r->calls; *link != NULL; link = &(*link)->next) {
         ++count;
         if (((*link)->completed || (*link)->failed) && !(*link)->opened &&
-            !(*link)->parsing)
+            !(*link)->deferred && !(*link)->parsing)
           victim = link;
       }
       /* Completed metadata is a bounded correlation cache, not another
@@ -492,6 +495,7 @@ int cai_cli_replay_tools_live(cai_cli_replay_tools *r,
     if (rc != CAI_OK)
       return rc;
     c->opened = 1;
+    c->deferred = 0;
     c->origin = c;
     c->command_id = span->sequence;
     snprintf(c->terminal, sizeof(c->terminal), "%s", span->terminal_id);
@@ -575,8 +579,7 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
             !same(record->kind, "tool.failed");
   command_result = command && (same(record->kind, "tool.output") ||
                                same(record->kind, "tool.partial_output"));
-  if (r->placement == CAI_CLI_COMPLETION_CARD && command_result &&
-      record->offset == 0U && !c->replayed) {
+  if (r->following && command_result && record->offset == 0U && !c->replayed) {
     size_t argument_terminal_length = c->terminal_length;
     /* Read status before emitting a heading. Inspect only this borrowed
      * journal chunk. The rendering pass streams the original chunks in order.
@@ -588,9 +591,12 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     parse_close(c);
   }
   origin = command && c->origin != NULL ? c->origin : c;
-  if (command && c->busy && same(record->kind, "tool.output") &&
-      (r->placement != CAI_CLI_COMPLETION_CARD || record->final)) {
-    if (r->placement != CAI_CLI_COMPLETION_CARD && record->offset != 0U)
+  if (command && c->busy && same(record->kind, "tool.output")) {
+    if (r->following && (record->offset != 0U || !record->final)) {
+      rc = parse_feed(r, c, record, 1);
+      if (rc != CAI_OK || !record->final)
+        return rc;
+    } else if (!r->following && record->offset != 0U)
       return CAI_OK;
     return render_busy(c, display, mode, width, markdown, busy_details, context,
                        error);
@@ -602,7 +608,8 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
       for (candidate = r->calls; candidate != NULL; candidate = candidate->next)
         if (candidate != c &&
             candidate->action == CAI_AGENT_TOOL_ACTION_EXECUTE &&
-            !candidate->has_exit && candidate->opened &&
+            !candidate->has_exit &&
+            (candidate->opened || candidate->deferred) &&
             same(candidate->session, c->session) &&
             strcmp(candidate->terminal, c->terminal) == 0) {
           c->origin = candidate;
@@ -623,6 +630,14 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
       if (c->parsing && c->output)
         c->bad_output = 1;
       c->replayed = 1;
+    }
+    if (r->replaying && command_result && !origin->opened &&
+        record->offset == 0U && record->final && !c->bad_output &&
+        !c->has_body && !c->has_exit && !c->has_signal && !c->failed) {
+      /* An empty yield has nothing to display. Keep its identity so the
+       * next write_stdin can open the heading with its actual output. */
+      origin->deferred = 1;
+      return CAI_OK;
     }
   }
   if (command &&
@@ -770,9 +785,10 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     return rc;
   }
   if (record->offset == 0U && !origin->opened) {
+    const replay_call *status = r->following ? c : origin;
     success = !c->failed && !c->is_error &&
-              (!command || ((!origin->has_exit || origin->exit_code == 0) &&
-                            (!origin->has_signal || origin->signal == 0)));
+              (!command || ((!status->has_exit || status->exit_code == 0) &&
+                            (!status->has_signal || status->signal == 0)));
     verb =
         same(record->kind, "tool.partial_output") ? "Partial output from"
         : c->failed || c->is_error
@@ -781,16 +797,18 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
         : c->action == CAI_AGENT_TOOL_ACTION_MCP ? "MCP"
                                                  : "Completed";
     label = origin->label_length != 0U ? origin->label : c->name;
+    if (r->following && !status->has_exit && !status->has_signal && !c->failed)
+      success = -1; /* A yielded result may have no final status yet. */
     c->event.terminal_duration_ms =
-        r->placement == CAI_CLI_COMPLETION_CARD && !c->has_duration
+        r->following && (!c->has_duration || success < 0)
             ? CAI_TOOL_DURATION_UNKNOWN
-            : origin->duration_ms;
-    rc = r->following && (r->placement != CAI_CLI_COMPLETION_CARD ||
-                          (!origin->has_exit && !origin->has_signal))
+            : status->duration_ms;
+    rc = r->following && !r->replaying && success < 0
              ? cai_tool_display_saved_begin(display, &c->event, label, error)
              : cai_tool_display_replay_begin(display, &c->event, verb, label,
                                              success, error);
     origin->opened = rc == CAI_OK;
+    origin->deferred = 0;
   }
   if (rc == CAI_OK && command && !same(record->kind, "tool.failed")) {
     c->rendering = 1;
@@ -826,7 +844,7 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     c->event.type = CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED;
     c->event.data = NULL;
     c->event.data_length = 0U;
-    if (!command || c->failed || !origin->has_exit) {
+    if (!command || c->failed || (!origin->has_exit && !origin->has_signal)) {
       c->event.terminal_has_exit_code = 1;
       c->event.terminal_exit_code = 0;
       c->event.terminal_has_signal = 0;
@@ -839,9 +857,8 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
 }
 int cai_cli_replay_tools_follow(cai_cli_replay_tools **out,
                                 const cai_execution_record *record,
-                                cai_tool_display *display,
-                                cai_cli_completion_placement placement,
-                                int mode, size_t width,
+                                cai_tool_display *display, int replay, int mode,
+                                size_t width,
                                 int (*markdown)(void *, const char *, size_t),
                                 void (*busy_details)(void *), void *context,
                                 int *handled, cai_error *error) {
@@ -849,7 +866,7 @@ int cai_cli_replay_tools_follow(cai_cli_replay_tools **out,
   if (rc != CAI_OK)
     return rc;
   if (*out != NULL)
-    (*out)->placement = placement;
+    (*out)->replaying = replay;
   return cai_cli_replay_tools_render(*out, record, display, mode, width,
                                      markdown, busy_details, context, handled,
                                      error);
