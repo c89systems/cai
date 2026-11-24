@@ -513,8 +513,10 @@ if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
       CACHE PATH "nghttp2 package directory" FORCE)
   set(Libssh2_DIR "${CAI_CPKT_PREFIX}/lib/cmake/libssh2"
       CACHE PATH "libssh2 package directory" FORCE)
-  set(Lua_DIR "${CAI_CPKT_PREFIX}/lib/cmake/Lua"
-      CACHE PATH "Lua package directory" FORCE)
+  if(CAI_BUILD_LUA_TOOLS)
+    set(Lua_DIR "${CAI_CPKT_PREFIX}/lib/cmake/Lua"
+        CACHE PATH "Lua package directory" FORCE)
+  endif()
   set(CpktCore_DIR "${CAI_CPKT_PREFIX}/lib/cmake/CpktCore"
       CACHE PATH "cpkt core package directory" FORCE)
   find_package(CpktCore ${CAI_CPKT_VERSION} EXACT CONFIG REQUIRED)
@@ -990,8 +992,7 @@ if(CAI_BUILD_APP)
   # Compile them once per configuration; keep fixture substitutions in main.
   add_library(cai_cli_support OBJECT cli/completion.c cli/input_adapter.c cli/input_local.c
     cli/reasoning.c cli/literal.c cli/login.c cli/line_input.c cli/plain_feed.c
-    cli/statusline.c cli/softline_presenter.c cli/transcript_presenter.c cli/theme.c
-    cli/replay_tools.c cli/tool_result.c)
+    cli/statusline.c cli/softline_presenter.c cli/transcript_presenter.c cli/theme.c)
   target_link_libraries(cai_cli_support PUBLIC cai_app_server_static cai_static
     softline::softline_static libmdf::mdf_static lockdc::static)
   target_link_libraries(cai_cli_support PUBLIC cai_app_client_static)

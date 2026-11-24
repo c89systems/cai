@@ -187,3 +187,9 @@ cai_cli_workspace_path
 cai_cli_agent_package_initialize
 cai_cli_agent_auth_init
 cai_cli_pouch_agent_initialize
+cai_cli_replay_tools_close
+cai_cli_replay_tools_command_output
+cai_cli_replay_tools_follow
+cai_cli_replay_tools_live
+cai_cli_tool_text_init
+cai_cli_tool_text_write
