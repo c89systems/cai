@@ -42,12 +42,15 @@ plan "$(jq -nc --arg patch "$patch" --arg command "$command" --arg interrupt "$i
         {tool:"exec_command",arguments:{cmd:$interrupt,yield_time_ms:0}},
         {tool:"apply_patch",arguments:$patch},
         "**Browser Markdown rendered.**","**Second session ready.**"]}')"
+web_ready() {
+  url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log" 2>/dev/null)
+}
 start_server() {
+  : >"$root/server.log"
   "${base[@]}" -x "$@" --terminal --foreground --runtime-dir "$root/run" --web --prompt-listener 0 \
-    --remote-type-settings 0:0:0:q >"$root/server.out" 2>"$root/server.log" &
+    --remote-type-settings 0:0:0:q >"$root/server.out" 2>>"$root/server.log" &
   server_pid=$!
-  wait_for has "$root/server.log" '"event":"web_ready"'
-  url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
+  wait_for web_ready
 }
 start_server -N
 "$driver" --port=0 --verbose --enable-chrome-logs >"$root/driver.log" 2>&1 &
@@ -80,9 +83,9 @@ send_browser() {
 }
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 send_browser '/remotetypesettings'
-wait_for satisfied 'return [...document.querySelectorAll("#messages article.note")].some(e =>
+wait_for satisfied 'return [...document.querySelectorAll("#messages article")].some(e =>
   e.textContent.includes("Browser typing settings 0:0:0:q") &&
-  !e.querySelector(".feed-timestamp"));'
+  !e.querySelector(".feed-timestamp, .copy"));'
 printf 'Typed from TCP\nsecond line €' | "$cli" --feed-tcp "$listener" >"$root/feeder.log" 2>&1
 wait_for satisfied 'const feed = document.getElementById("messages");
   const labels = [...feed.querySelectorAll(".feed-label")];
@@ -135,7 +138,22 @@ literal_rendered='return [...document.querySelectorAll("#messages pre.feed-text"
 wait_for satisfied "$literal_rendered"
 send_browser '/nonesuch'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Unknown command")'
+send_browser '/help'
+command_contrast='const entries = [...document.querySelectorAll("#messages article")];
+  const help = entries.find(e => e.querySelector("h1")?.textContent === "Help");
+  const settings = entries.find(e => e.textContent.trim() === "Browser typing settings 0:0:0:q");
+  const reply = entries.find(e => e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
+  const warning = entries.find(e => e.textContent.includes("Unknown command"));
+  const cell = help?.querySelector("td");
+  if (!cell || !settings || !reply || !warning) return false;
+  const foreground = getComputedStyle(reply.querySelector(".body")).color;
+  return getComputedStyle(cell).color === foreground &&
+    getComputedStyle(settings.querySelector(".body")).color === foreground &&
+    getComputedStyle(warning.querySelector(".body")).color !== foreground &&
+    !!reply.querySelector(".copy") && !help.querySelector(".copy") && !settings.querySelector(".copy");'
+wait_for satisfied "$command_contrast"
 post "session/$session/refresh" '{}' >/dev/null
+wait_for satisfied "$command_contrast"
 wait_for satisfied "$literal_rendered"
 wait_for satisfied "$feed_rendered"
 wait_for satisfied 'return ![...document.querySelectorAll("#messages .feed-label")].some(e =>
@@ -281,11 +299,11 @@ complete_browser '/model gpt-6-a'
 wait_for satisfied 'return document.getElementById("prompt").value === "/model gpt-6-astra";'
 send_browser '/reasoning'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Reasoning efforts advertised for gpt-5.6-luna:");'
-wait_for satisfied 'const settings = [...document.querySelectorAll("#messages article.note")].filter(e =>
+wait_for satisfied 'const settings = [...document.querySelectorAll("#messages article")].filter(e =>
   e.textContent.includes("Current:") && e.textContent.includes("Reasoning effort:"));
   return settings.length === 2 && settings.every(e => {
     const summary = e.querySelector(".body > p");
-    return !e.querySelector("h1,h2,h3") && summary?.querySelectorAll("br").length === 1 &&
+    return !e.querySelector("h1,h2,h3,.copy") && summary?.querySelectorAll("br").length === 1 &&
       summary.textContent.includes("Current:") && summary.textContent.includes("Reasoning effort:");
   });'
 complete_browser '/r hi'

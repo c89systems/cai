@@ -80,6 +80,7 @@ typedef enum web_feed_kind {
   WEB_FEED_NONE,
   WEB_FEED_USER,
   WEB_FEED_ASSISTANT,
+  WEB_FEED_OPERATOR_DOCUMENT,
   WEB_FEED_NOTE,
   WEB_FEED_REASONING,
   WEB_FEED_LITERAL,
@@ -263,9 +264,11 @@ static int output_failure(cai_error *error) {
 }
 
 static const char *feed_role(web_feed_kind kind) {
-  return kind == WEB_FEED_USER        ? "user"
-         : kind == WEB_FEED_ASSISTANT ? "assistant"
-                                      : "note";
+  if (kind == WEB_FEED_USER)
+    return "user";
+  if (kind == WEB_FEED_ASSISTANT || kind == WEB_FEED_OPERATOR_DOCUMENT)
+    return "assistant";
+  return "note";
 }
 
 static int feed_flush(web_peer *peer) {
@@ -306,7 +309,7 @@ static int feed_begin(web_peer *peer, web_feed_kind kind, const char *label,
                       const char *tone, uint64_t timestamp_ns) {
   char id[32];
   char stamp[CAI_DTG_CAPACITY];
-  sl_www_field_t fields[6];
+  sl_www_field_t fields[7];
   size_t count = 2U;
   int rc = feed_end(peer);
   if (rc != SL_OK)
@@ -315,6 +318,10 @@ static int feed_begin(web_peer *peer, web_feed_kind kind, const char *label,
   peer->document = kind;
   fields[0] = text_field("id", id);
   fields[1] = text_field("role", feed_role(kind));
+  /* Softline's foreground Markdown role defaults to a response copy button.
+   * Operator documents use the same contrast and supply their own policy. */
+  if (kind == WEB_FEED_OPERATOR_DOCUMENT)
+    fields[count++] = text_field("copy", "0");
   if (kind == WEB_FEED_LITERAL || kind == WEB_FEED_DIFF)
     fields[count++] =
         text_field("format", kind == WEB_FEED_LITERAL ? "text" : "diff");
@@ -648,7 +655,7 @@ static int execution(void *context, const cai_app_execution_event *event,
   } else if (strcmp(kind, "command.markdown") == 0 ||
              strcmp(kind, "application.markdown") == 0) {
     peer->feed_timestamp_ns = 0U;
-    rc = feed_write(peer, WEB_FEED_NOTE, r->data, length);
+    rc = feed_write(peer, WEB_FEED_OPERATOR_DOCUMENT, r->data, length);
     finish = r->final;
   } else if (strcmp(kind, "command.failed") == 0) {
     if (r->field == NULL)

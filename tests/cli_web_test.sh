@@ -118,10 +118,10 @@ printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
 wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
 printf '%s\n' 'action=send&text=%2Fwebui&request=status&request_seq=1' >&8
-wait_for browser_sees 'any(.[]; .type == "delta" and .role == "note" and ((.data | @base64d) | startswith("Web UI is running at ")))'
+wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and ((.data | @base64d) | startswith("Web UI is running at ")))'
 printf '%s\n' 'action=send&text=%2Fmodel+gpt-6.1-sol&request=model&request_seq=2' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "model")'
-wait_for browser_sees 'any(.[]; .type == "delta" and .role == "note" and ((.data | @base64d) | contains("Model changed to") and contains("gpt-6.1-sol")))'
+wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and ((.data | @base64d) | contains("Model changed to") and contains("gpt-6.1-sol")))'
 wait_for has "$term/feed" 'Model changed to gpt-6.1-sol'
 [[ $(requests) == 0 ]]
 printf '%s\n' 'action=send&text=%2Ftakeover&request=unavailable&request_seq=3' >&8
