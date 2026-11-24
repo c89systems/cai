@@ -104,9 +104,9 @@ struct web_peer {
   int queue_ready, queue_dirty, queue_stage;
   char *input;
   size_t input_length;
-  uint64_t message, feed_timestamp_ns;
+  uint64_t message, feed_timestamp_ns, tool_message_command;
   web_feed_kind document, transcript_kind;
-  int transcript_finishes;
+  int transcript_finishes, replaying;
   cai_sink *feed_sink, *tool_sink;
   char feed_chunk[WEB_CHUNK];
   size_t feed_chunk_length;
@@ -115,6 +115,7 @@ struct web_peer {
   cai_cli_replay_tools *tools;
   cai_cli_tool_text failure_text;
   cai_cli_reasoning reasoning, child_reasoning;
+  cai_cli_reasoning *status_reasoning;
   cai_cli_reasoning_quote quote;
   cai_cli_shell_text shell;
   uint64_t shell_anchor, shell_offset;
@@ -285,6 +286,7 @@ static int feed_end(web_peer *peer) {
   snprintf(id, sizeof(id), "%" PRIu64, peer->message);
   peer->document = WEB_FEED_NONE;
   peer->diff_kind = NULL;
+  peer->tool_message_command = 0U;
   return emit_values(peer, "end", "id", id, NULL, NULL);
 }
 
@@ -368,6 +370,9 @@ static int feed_heading(void *context, const char *verb, const char *label,
                        : body == CAI_TOOL_SECTION_TEXT ? WEB_FEED_LITERAL
                                                        : WEB_FEED_NOTE;
   int rc = feed_begin(peer, kind, label, tone, timestamp_ns);
+  if (rc == SL_OK && kind == WEB_FEED_LITERAL)
+    peer->tool_message_command =
+        cai_cli_replay_tools_presenting_command(peer->tools);
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
@@ -390,9 +395,12 @@ static int feed_diff(void *context, cai_tool_diff_kind kind, const char *data,
 
 static int feed_literal(void *context, const char *data, size_t length,
                         cai_error *error) {
-  return feed_write(context, WEB_FEED_LITERAL, data, length) == SL_OK
-             ? CAI_OK
-             : output_failure(error);
+  web_peer *peer = context;
+  int rc =
+      peer->tool_message_command != 0U && length != 0U ? feed_end(peer) : SL_OK;
+  if (rc == SL_OK)
+    rc = feed_write(peer, WEB_FEED_LITERAL, data, length);
+  return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
 static int feed_markdown(void *context, const char *data, size_t length) {
@@ -418,6 +426,9 @@ static int feed_reasoning(void *context, const char *data, size_t length) {
                                       peer);
 }
 
+static int reasoning_status(web_peer *peer, cai_cli_reasoning *reasoning,
+                            cai_error *error);
+
 static int feed_note(web_peer *peer, const char *markdown) {
   int rc = feed_end(peer);
   if (rc == SL_OK)
@@ -433,6 +444,10 @@ static int transcript(void *context, const cai_transcript_event *event,
   if (event->kind == CAI_TRANSCRIPT_ERROR)
     return cai_cli_error(error, CAI_ERR_TRANSPORT,
                          "browser replay invalidated");
+  if (event->kind == CAI_TRANSCRIPT_REPLAY_BEGIN)
+    peer->replaying = 1;
+  else if (event->kind == CAI_TRANSCRIPT_REPLAY_END)
+    peer->replaying = 0;
   if (event->kind == CAI_TRANSCRIPT_REPLAY_BEGIN && event->omitted != 0U &&
       peer->owner->replay_turns != 0L) {
     char message[160];
@@ -476,11 +491,13 @@ static int transcript(void *context, const cai_transcript_event *event,
       peer->transcript_kind = WEB_FEED_ASSISTANT;
     else if (strcmp(type, "reasoning_summary") == 0)
       peer->transcript_kind = WEB_FEED_REASONING;
-    else if (strcmp(type, "assistant_text_end") == 0 ||
-             strcmp(type, "reasoning_summary_started") == 0) {
-      if (strcmp(type, "reasoning_summary_started") == 0)
-        cai_cli_reasoning_reset(&peer->reasoning);
-      rc = feed_end(peer);
+    else if (strcmp(type, "assistant_text_end") == 0) {
+      if (peer->document == WEB_FEED_ASSISTANT)
+        rc = feed_end(peer);
+    } else if (strcmp(type, "reasoning_summary_started") == 0) {
+      cai_cli_reasoning_reset(&peer->reasoning);
+      if (peer->document == WEB_FEED_REASONING)
+        rc = feed_end(peer);
     } else if (strcmp(type, "review_pending") == 0)
       peer->review_open = 1;
     else if (strcmp(type, "review_handoff_committed") == 0 ||
@@ -495,8 +512,10 @@ static int transcript(void *context, const cai_transcript_event *event,
                                   ? WEB_FEED_NOTE
                                   : WEB_FEED_USER;
       peer->transcript_finishes = 1;
-      if (strcmp(type, "input_presented") == 0)
+      if (strcmp(type, "input_presented") == 0) {
         cai_cli_reasoning_reset(&peer->reasoning);
+        peer->status_reasoning = NULL;
+      }
       if (strcmp(type, "user_shell_started") == 0) {
         peer->shell_anchor = event->sequence;
         peer->shell_offset = 0U;
@@ -545,6 +564,9 @@ static int transcript(void *context, const cai_transcript_event *event,
       return cai_cli_error(error, CAI_ERR_PROTOCOL,
                            "odd saved shell hex length");
     rc = peer->transcript_finishes ? feed_end(peer) : feed_flush(peer);
+    if (rc == SL_OK && peer->transcript_kind == WEB_FEED_REASONING &&
+        !peer->replaying && peer->reasoning.dirty)
+      return reasoning_status(peer, &peer->reasoning, error);
   }
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
@@ -606,10 +628,8 @@ static int execution(void *context, const cai_app_execution_event *event,
       rc = feed_note(peer, CAI_CLI_REVIEW_END "\n");
       peer->review_open = peer->review_header = 0;
     }
-    /* Metadata-only tool records can arrive between live terminal spans. */
-    finish = r->final && ((peer->document == WEB_FEED_LITERAL &&
-                           cai_cli_replay_tools_command_output(r)) ||
-                          peer->document == WEB_FEED_NOTE ||
+    /* A tool result boundary can end a poll while its command continues. */
+    finish = r->final && (peer->document == WEB_FEED_NOTE ||
                           peer->document == WEB_FEED_DIFF);
   } else if (strcmp(kind, "command.input") == 0) {
     if (r->offset == 0U) {
@@ -640,13 +660,17 @@ static int execution(void *context, const cai_app_execution_event *event,
   } else if (event->subagent &&
              strcmp(kind, "reasoning_summary_started") == 0) {
     if (r->final) {
-      rc = feed_end(peer);
+      if (peer->document == WEB_FEED_REASONING)
+        rc = feed_end(peer);
       cai_cli_reasoning_reset(&peer->child_reasoning);
     }
-  } else if (event->subagent && strcmp(kind, "reasoning_summary") == 0)
+  } else if (event->subagent && strcmp(kind, "reasoning_summary") == 0) {
     rc = cai_cli_reasoning_feed(&peer->child_reasoning, r->data, length,
                                 feed_reasoning, peer);
-  else if (event->subagent && strcmp(kind, "review_markdown_delta") == 0)
+    if (rc == SL_OK && r->final && !event->replay &&
+        peer->child_reasoning.dirty)
+      return reasoning_status(peer, &peer->child_reasoning, error);
+  } else if (event->subagent && strcmp(kind, "review_markdown_delta") == 0)
     rc = feed_write(peer, WEB_FEED_ASSISTANT, r->data, length);
   else if (event->subagent && strcmp(kind, "review_markdown_end") == 0) {
     rc = feed_end(peer);
@@ -657,7 +681,8 @@ static int execution(void *context, const cai_app_execution_event *event,
   } else if (event->subagent && strcmp(kind, "assistant_text_delta") == 0 &&
              (r->subagent == NULL || strcmp(r->subagent, "review") != 0))
     rc = feed_write(peer, WEB_FEED_ASSISTANT, r->data, length);
-  else if (event->subagent && strcmp(kind, "assistant_text_end") == 0)
+  else if (event->subagent && strcmp(kind, "assistant_text_end") == 0 &&
+           peer->document == WEB_FEED_ASSISTANT)
     rc = feed_end(peer);
   else if (strcmp(kind, "request.failed") == 0 ||
            strcmp(kind, "turn.failed") == 0 ||
@@ -680,7 +705,20 @@ static int execution(void *context, const cai_app_execution_event *event,
 
 static int tool_output(void *context, const void *data, size_t length,
                        cai_error *error) {
-  return feed_literal(context, data, length, error);
+  web_peer *peer = context;
+  uint64_t command = cai_cli_replay_tools_presenting_command(peer->tools);
+  int rc = SL_OK;
+  if (length == 0U)
+    return CAI_OK;
+  if (peer->document == WEB_FEED_LITERAL &&
+      peer->tool_message_command != command)
+    rc = feed_end(peer);
+  if (rc == SL_OK)
+    rc = feed_write(peer, WEB_FEED_LITERAL, data, length);
+  if (rc != SL_OK)
+    return output_failure(error);
+  peer->tool_message_command = command;
+  return CAI_OK;
 }
 
 static int open_feed(web_peer *peer) {
@@ -842,17 +880,45 @@ static int send_queue(web_peer *peer) {
 
 static int send_status(web_peer *peer, const cai_app_client_state *state,
                        const cai_app_view *view, cai_error *error) {
+  const char *title = NULL;
+  const char *text;
+  char observing[sizeof(peer->reasoning.title) + sizeof("Observing. ")];
   int controller = state->transport.controller == state->transport.attachment;
   int busy =
       view != NULL && view->available &&
       (view->metrics.turn_active || view->runtime_state == CAI_AGENT_SAMPLING ||
        view->runtime_state == CAI_AGENT_DISPATCHING_TOOL);
-  if (emit_values(peer, "status", "text",
-                  controller ? (busy ? "Working" : "Ready")
-                             : "Observing. Prompts and steers are shared.",
-                  "busy", busy ? "1" : "0") != SL_OK)
+  if (!busy)
+    peer->status_reasoning = NULL;
+  if (peer->status_reasoning != NULL &&
+      (cai_cli_reasoning_title(peer->status_reasoning, &title) != 0 ||
+       title[0] == '\0' || !cai_cli_completion_printable(title)))
+    title = NULL;
+  if (controller)
+    text = title != NULL ? title : busy ? "Working" : "Ready";
+  else if (title != NULL) {
+    snprintf(observing, sizeof(observing), "Observing. %s", title);
+    text = observing;
+  } else
+    text = "Observing. Prompts and steers are shared.";
+  if (emit_values(peer, "status", "text", text, "busy", busy ? "1" : "0") !=
+      SL_OK)
     return output_failure(error);
   return CAI_OK;
+}
+
+static int reasoning_status(web_peer *peer, cai_cli_reasoning *reasoning,
+                            cai_error *error) {
+  cai_app_client_state state;
+  const cai_app_view *view;
+  int rc;
+  peer->status_reasoning = reasoning;
+  if (!peer->ready)
+    return CAI_OK;
+  rc = cai_app_client_get_state(peer->client, &state, error);
+  if (rc == CAI_OK)
+    rc = cai_app_client_get_view(peer->client, &view, error);
+  return rc == CAI_OK ? send_status(peer, &state, view, error) : rc;
 }
 
 static int observe(void *context, const cai_app_client_event *event,

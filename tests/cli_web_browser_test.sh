@@ -131,6 +131,43 @@ wait_for satisfied 'return [...document.querySelectorAll("#messages .feed-card")
   e.querySelector(".feed-text")?.textContent === "before interrupt\n");'
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 
+# Poll the same managed command across a title-only reasoning section.
+send_browser '/background'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Background commands:")'
+split="printf 'split %s\\n' first; while [ ! -f release-split ]; do sleep .02; done; printf 'split %s\\n' last; while [ ! -f release-visible ]; do sleep .02; done; printf 'split %s\\n' continued"
+plan "$(jq -nc --arg split "$split" '{
+  plan:[{tool:"exec_command",arguments:{cmd:$split,yield_time_ms:100}},
+        {reasoning:["**Checking the continued command**"],
+         tool:"write_stdin",arguments:{session_id:"terminal-3",chars:"",yield_time_ms:800}},
+        {reasoning:["**Checking the final result**\n\nVisible reasoning belongs here."],
+         tool:"write_stdin",arguments:{session_id:"terminal-3",chars:"",yield_time_ms:4000}},
+        "Split command done.","**Second session ready.**"]}')"
+send_browser 'Run the command across two results'
+wait_for satisfied 'return document.getElementById("activity").textContent === "Checking the continued command" &&
+  [...document.querySelectorAll("#messages .feed-text")].some(e => e.textContent === "split first\n");'
+touch "$work/release-split"
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Visible reasoning belongs here")'
+touch "$work/release-visible"
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Split command done.")'
+split_rendered='const feed = document.getElementById("messages");
+  const entries = [...feed.querySelectorAll(".feed-text")].filter(e =>
+    e.textContent.includes("split first\n") || e.textContent.includes("split last\n") ||
+    e.textContent.includes("split continued\n"));
+  const reasoning = [...feed.querySelectorAll("blockquote")].find(e =>
+    e.textContent.includes("Visible reasoning belongs here"));
+  return entries.length === 2 && entries[0].textContent === "split first\nsplit last\n" &&
+    entries[1].textContent === "split continued\n" && !!reasoning &&
+    !!(entries[0].compareDocumentPosition(reasoning) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    !!(reasoning.compareDocumentPosition(entries[1]) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    entries[0].closest(".feed-card")?.querySelector(".feed-label")?.textContent.includes("release-split") &&
+    !feed.textContent.includes("Checking the continued command") &&
+    !feed.textContent.includes("Checking the final result");'
+wait_for satisfied "$split_rendered"
+post "session/$session/refresh" '{}' >/dev/null
+wait_for satisfied "$split_rendered"
+wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
+  document.getElementById("activity").textContent === "Ready" && !document.getElementById("prompt").disabled'
+
 # Paste goes through the served JS handlers and the binary credit protocol.
 evaluate 'const p = document.getElementById("prompt");
   const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII="), c => c.charCodeAt(0));
@@ -148,4 +185,4 @@ wait_for satisfied 'return document.getElementById("connection").textContent ===
   !document.getElementById("messages").textContent.includes("Browser Markdown rendered.")'
 send_browser 'After browser reconnect'
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Second session ready.")'
-[[ $(requests) == 5 ]]
+[[ $(requests) == 9 ]]

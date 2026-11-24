@@ -47,4 +47,8 @@ int cai_cli_replay_tools_follow(cai_cli_replay_tools **,
                                 void (*busy_details)(void *), void *,
                                 int *handled, cai_error *);
 void cai_cli_replay_tools_close(cai_cli_replay_tools *tools);
+/** Identity of the originating command during follow/live display callbacks.
+ * The same value covers exec, write_stdin and live output. Zero means no
+ * command. */
+uint64_t cai_cli_replay_tools_presenting_command(const cai_cli_replay_tools *);
 #endif

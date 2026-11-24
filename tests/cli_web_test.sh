@@ -325,8 +325,10 @@ wait_for browser_feed_has 'One issue found'
 wait_for browser_feed_has 'Review finished'
 before=$(requests)
 printf 'Shared input fixture\n' >"$work/shared-input.txt"
-plan '{"plan":[{"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
+plan '{"plan":[{"reasoning":["**Checking the shared input**"],"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
 send 'start the shared turn\r'; expect 'SHARED TURN IN FLIGHT'
+wait_for browser_sees 'any(.[]; .type == "status" and .busy == "1" and .text == "Observing. Checking the shared input")'
+browser_sees 'all(.[]; .type != "delta" or (.data | @base64d | contains("Checking the shared input") | not))'
 send 'Private terminal draft'; expect_prompt 'Private terminal draft'
 printf '%s\n' 'action=send&text=Queued+browser+prompt&request=shared-q&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-q")'

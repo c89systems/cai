@@ -233,9 +233,11 @@ Both frontends use Softline 0.19's completion eligibility to leave `@` and
 only when the token matches a resolved completion.
 
 The browser renders assistant Markdown, literal shell output, and themed patch
-rows in feed order. Tool headings carry their original timestamps when
-available. Prompt bubbles have no timestamps, and the Copy response action
-appears on assistant Markdown.
+rows in feed order. Adjacent output from the same command shares one card
+across polls. Reasoning titles appear in the live status row, and reasoning
+bodies appear at their recorded position in the feed. Tool headings carry
+their original timestamps when available. Prompt bubbles have no timestamps,
+and the Copy response action appears on assistant Markdown.
 
 The socket presenter now preserves reviewer/worker start receipts, relative
 theme regions, cancellation notices and source headings in replay. Manual and

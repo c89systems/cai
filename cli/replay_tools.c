@@ -24,6 +24,7 @@ typedef struct replay_call {
   size_t label_length, terminal_length, number_length;
   unsigned long long last, offset, command_id, duration_ms;
   unsigned long long started_timestamp_ns;
+  uint64_t presentation;
   unsigned long long displayed_bytes, output_position;
   int has_output_offset, has_duration;
   int started_utc_offset;
@@ -46,8 +47,13 @@ typedef struct replay_call {
 struct cai_cli_replay_tools {
   lonejson *json;
   replay_call *calls;
+  uint64_t last_presentation, presenting_command;
   int following, replaying;
 };
+uint64_t
+cai_cli_replay_tools_presenting_command(const cai_cli_replay_tools *r) {
+  return r != NULL ? r->presenting_command : 0U;
+}
 static int same(const char *a, const char *b) {
   return a != NULL && strcmp(a, b) == 0;
 }
@@ -386,6 +392,7 @@ static int tools_index(cai_cli_replay_tools **out,
       return cai_cli_error(error, CAI_ERR_NOMEM, "index replay call");
     }
     c->action = action(c->name);
+    c->presentation = ++r->last_presentation;
     c->next = r->calls;
     r->calls = c;
   }
@@ -503,7 +510,9 @@ int cai_cli_replay_tools_live(cai_cli_replay_tools *r,
   c->event.type = CAI_AGENT_EVENT_TERMINAL_OUTPUT;
   c->event.data = span->data;
   c->event.data_length = span->length;
+  r->presenting_command = c->presentation;
   rc = cai_tool_display_event(display, &c->event, error);
+  r->presenting_command = 0U;
   if (rc == CAI_OK)
     c->displayed_bytes += span->length;
   return rc;
@@ -818,17 +827,21 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
         r->following && (!c->has_duration || success < 0)
             ? CAI_TOOL_DURATION_UNKNOWN
             : status->duration_ms;
+    r->presenting_command = command ? origin->presentation : 0U;
     rc = r->following && !r->replaying && success < 0
              ? cai_tool_display_saved_begin(display, &c->event, label, error)
              : cai_tool_display_replay_begin(display, &c->event, verb, label,
                                              success, error);
+    r->presenting_command = 0U;
     origin->opened = rc == CAI_OK;
     origin->deferred = 0;
   }
   if (rc == CAI_OK && command && !same(record->kind, "tool.failed")) {
+    r->presenting_command = origin->presentation;
     c->rendering = 1;
     rc = parse_feed(r, c, record, 1);
     c->rendering = 0;
+    r->presenting_command = 0U;
     if (c->rc != CAI_OK)
       return c->rc;
   } else if (rc == CAI_OK) {
@@ -864,8 +877,11 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
       c->event.terminal_exit_code = 0;
       c->event.terminal_has_signal = 0;
     }
-    if (rc == CAI_OK)
+    if (rc == CAI_OK) {
+      r->presenting_command = command ? origin->presentation : 0U;
       rc = cai_tool_display_event(display, &c->event, error);
+      r->presenting_command = 0U;
+    }
     origin->opened = 0;
   }
   return rc;
