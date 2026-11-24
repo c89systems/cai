@@ -6,12 +6,10 @@
 #include <string.h>
 static const char *const help[] = {
     "# Help\n\n"
-    "Your coding agent for the current directory. Enter a prompt to "
-    "start a turn. Local queries respond immediately. While busy, Enter "
-    "queues prompts; Alt-Enter steers at a safe boundary. Model, "
-    "reasoning, "
-    "tier, goal and theme changes use the next safe boundary with either "
-    "key. Alt-E edits pending input.\n\n"
+    "Enter a prompt to start a turn. Local queries respond immediately. "
+    "While busy, Enter queues prompts and Alt-Enter steers at a safe "
+    "boundary. Model, reasoning, tier, goal and theme changes use the next "
+    "safe boundary with either key. Alt-E edits pending input.\n\n"
     "## Slash commands\n\n"
     "| Command | Action |\n"
     "| --- | --- |\n"

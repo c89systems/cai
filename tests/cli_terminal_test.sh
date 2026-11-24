@@ -17,6 +17,8 @@ probes=$(grep -ao $'\033\[6n' "$term/raw" | wc -l || true)
 began=$SECONDS
 send '/help\r'; expect 'startup options'
 [[ $((SECONDS-began)) -lt 2 ]]
+contains "$term/feed" 'Enter a prompt to start a turn.'
+absent "$term/feed" 'Your coding agent for the current directory'
 for marker in 'Help' 'Slash commands' 'Queue and approval keys' '/resume NUMBER' '/export [BASENAME]' Ctrl-V 'Right/Ctrl-F' 'cycle siblings'; do contains "$term/text" "$marker"; done
 absent "$term/text" '| --- |'
 [[ $(requests) == 0 ]]
@@ -30,7 +32,7 @@ expect "$image"
 [[ ! -d "$root/cache/softline" ]]
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII=' | base64 -d >"$root/expected.png"
 cmp "$image" "$root/expected.png"
-plan "$(jq -n --arg path "$image" '{plan:[{pause:true,reasoning:["Checking the pasted input"],tool:"view_image",arguments:{path:$path}},"FINAL paragraph."]}')"
+plan "$(jq -n --arg path "$image" '{plan:[{pause:true,pause_complete:true,reasoning:["Checking the pasted input"],tool:"view_image",arguments:{path:$path}},"FINAL paragraph."]}')"
 send '\r'; expect 'STREAM in flight'
 absent "$term/text" 'FINAL paragraph.'
 count=$(requests)
