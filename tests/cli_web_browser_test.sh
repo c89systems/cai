@@ -280,7 +280,7 @@ complete_browser() {
 complete_browser '/model gpt-6-a'
 wait_for satisfied 'return document.getElementById("prompt").value === "/model gpt-6-astra";'
 send_browser '/reasoning'
-wait_for satisfied 'return document.getElementById("messages").textContent.includes("Choices for");'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Reasoning efforts advertised for gpt-5.6-luna:");'
 wait_for satisfied 'const settings = [...document.querySelectorAll("#messages article.note")].filter(e =>
   e.textContent.includes("Current:") && e.textContent.includes("Reasoning effort:"));
   return settings.length === 2 && settings.every(e => {

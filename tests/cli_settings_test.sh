@@ -28,7 +28,7 @@ selection() {
   base=("$cli" -p openai --no-terminal --no-image-generation -C "$work")
   settings_plan '[]'; terminal_start -N
   send '/help\r'; expect manual.; contains "$term/text" /reasoning; contains "$term/text" /model
-  send '/r\r'; expect max; expect 'Provider-advertised choices'
+  send '/r\r'; expect max; expect 'Reasoning efforts advertised for gpt-6-luna:'
   settings_plan '["INITIAL settings response"]'; offset=$(wc -c <"$term/text"); send 'original settings session\r'; expect_turn "$offset" 'INITIAL settings response'; selection gpt-6-luna medium
   send '/model gpt-6.1-sol high\r'; expect 'Model changed to gpt-6.1-sol'
   send '/reasoning\r'; expect ultra

@@ -43,8 +43,9 @@ wait_for test -s "$root/peer/catalog_finished"
 send '/model account-catalog-m\t'; expect_prompt '/model account-catalog-marker'
 send '\025/m account-catalog-m\t'; expect_prompt '/m account-catalog-marker'
 send '\025/reasoning h\tX'; expect_prompt '/reasoning hX'
-send '\025/reasoning\r'; expect 'Provider-advertised choices'
+send '\025/reasoning\r'; expect 'Reasoning efforts advertised for gpt-6-luna:'
 compact_settings_summary
+absent "$term/feed" 'Provider-advertised choices'
 send '/reasoning h\t'; expect_prompt '/reasoning high'
 send '\025/r h\t'; expect_prompt '/r high'
 send '\r'; expect 'Reasoning effort changed to high.'
@@ -61,14 +62,14 @@ catalog='{"models":[{"slug":"gpt-6-luna","context_window":272000,"supported_reas
 catalog_plan 0 200
 send '/model\r'; expect account-replacement
 wait_for test -s "$root/peer/catalog_finished"
-send '/reasoning\r'; expect 'Provider-advertised choices'
+send '/reasoning\r'; expect 'Reasoning efforts advertised for gpt-6-luna:'
 send '/reasoning m\tX'; expect_prompt '/reasoning mX'
 send '\025'
 send '/model account-catalog-m\tX'; expect_prompt '/model account-catalog-mX'
 send '\025/m account-rep\t'; expect_prompt '/m account-replacement'
 send '\r'; expect 'Model changed to account-replacement.'
 send '/r h\tX'; expect_prompt '/r hX'
-send '\025/r\r'; expect 'Choices for account-replacement'
+send '\025/r\r'; expect 'Reasoning efforts advertised for account-replacement:'
 send '/reasoning l\t'; expect_prompt '/reasoning low'
 send '\r'; expect 'Reasoning effort changed to low.'
 terminal_close

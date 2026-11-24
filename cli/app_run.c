@@ -3380,31 +3380,20 @@ static int cli_settings_command(cli_state *state, const char *arguments,
   }
   if (listing && reasoning_only) {
     int known = entry != NULL && entry->reasoning_efforts_known;
-    const char *note =
-        known ? "Provider-advertised choices:\n\n"
-              : "Model-specific reasoning choices are unavailable. The "
-                "application accepts "
-                "the "
-                "following values; support depends on the provider/model.\n\n";
     count = known ? entry->reasoning_effort_count
                   : sizeof(cli_reasoning_efforts) /
                         sizeof(cli_reasoning_efforts[0]);
     choices = known ? (const char *const *)entry->reasoning_efforts
                     : cli_reasoning_efforts;
-    snprintf(message, sizeof(message), "Choices for `%s`:  \n", target_model);
+    snprintf(message, sizeof(message),
+             !known        ? "Model-specific reasoning choices are unavailable "
+                             "for `%s`. Provider support for these efforts "
+                             "varies.\n"
+             : count == 0U ? "`%s` advertises no reasoning-effort choices.\n"
+                           : "Reasoning efforts advertised for `%s`:\n",
+             target_model);
     rc = cli_text(state, message, strlen(message)) == 0 ? CAI_OK
                                                         : CAI_ERR_TRANSPORT;
-    if (rc == CAI_OK)
-      rc =
-          cli_text(state, note, strlen(note)) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
-    if (rc == CAI_OK && count == 0U)
-      rc =
-          cli_text(
-              state, "This model advertises no reasoning-effort choices.\n",
-              strlen("This model advertises no reasoning-effort choices.\n")) ==
-                  0
-              ? CAI_OK
-              : CAI_ERR_TRANSPORT;
     for (i = 0U; rc == CAI_OK && i < count; i++) {
       snprintf(message, sizeof(message), "- `%s`%s\n", choices[i],
                entry != NULL && entry->default_reasoning_effort != NULL &&
