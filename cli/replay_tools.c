@@ -531,7 +531,7 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
                                 int *handled, cai_error *error) {
   replay_call *c, *origin;
   cai_cli_tool_result *result = NULL;
-  const char *verb, *label;
+  const char *verb, *label, *failure_verb = NULL;
   int rc = CAI_OK, command, command_result, success;
   if (same(record->kind, "reasoning.receipt")) {
     cai_agent_runtime_event event;
@@ -727,6 +727,11 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     return CAI_OK;
   c->event.data = record->data;
   c->event.data_length = strlen(record->data);
+  if (!command && c->action == CAI_AGENT_TOOL_ACTION_EXECUTE &&
+      same(record->kind, "tool.failed"))
+    failure_verb = record->code == CAI_ERR_INVALID && !c->opened && !c->deferred
+                       ? "Could not start"
+                       : "Failed";
   if (!command && !c->failed && same(record->kind, "tool.output")) {
     if (record->offset == 0U) {
       cai_cli_tool_result_close(c->receipt);
@@ -752,7 +757,11 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
   if (!command && record->offset == 0U && record->final) {
     rc = cai_cli_tool_result_open(&c->event, &result, error);
     if (rc == CAI_OK && result != NULL) {
-      rc = cai_cli_tool_result_heading(result, display, &c->event, error);
+      rc = failure_verb != NULL
+               ? cai_tool_display_summary(
+                     display, &c->event, failure_verb,
+                     c->label_length != 0U ? c->label : c->name, 0, error)
+               : cai_cli_tool_result_heading(result, display, &c->event, error);
       if (rc == CAI_OK)
         rc = cai_cli_tool_result_write(result, mode, width, markdown, context,
                                        error);
@@ -764,13 +773,15 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
   }
   if (!command) {
     if (!origin->opened) {
-      verb = same(record->kind, "tool.partial_output") ? "Partial result from"
+      verb = failure_verb != NULL                        ? failure_verb
+             : same(record->kind, "tool.partial_output") ? "Partial result from"
              : c->failed || c->is_error
                  ? (c->action == CAI_AGENT_TOOL_ACTION_MCP ? "MCP failed"
                                                            : "Failed")
              : c->action == CAI_AGENT_TOOL_ACTION_MCP ? "MCP"
                                                       : "Completed";
-      label = c->name;
+      label =
+          failure_verb != NULL && c->label_length != 0U ? c->label : c->name;
       rc = cai_tool_display_summary(display, &c->event, verb, label,
                                     !c->failed && !c->is_error, error);
       origin->opened = rc == CAI_OK;
@@ -799,6 +810,10 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     label = origin->label_length != 0U ? origin->label : c->name;
     if (r->following && !status->has_exit && !status->has_signal && !c->failed)
       success = -1; /* A yielded result may have no final status yet. */
+    c->event.terminal_has_exit_code = status->has_exit;
+    c->event.terminal_exit_code = status->exit_code;
+    c->event.terminal_has_signal = status->has_signal;
+    c->event.terminal_signal = status->signal;
     c->event.terminal_duration_ms =
         r->following && (!c->has_duration || success < 0)
             ? CAI_TOOL_DURATION_UNKNOWN

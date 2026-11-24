@@ -31,8 +31,10 @@ printf 'context\nold value\n' >"$work/browser-diff.txt"
 printf -v padding '%2030s' ''
 patch=$(printf '*** Begin Patch\n*** Update File: browser-diff.txt\n@@\n context\n-old value\n+new %s tail\n*** End Patch' "${padding// /x}")
 command="printf 'command %s\\n' 'started'; while [ ! -f command-release ]; do sleep .02; done; printf 'command %s\\n' 'finished'"
-plan "$(jq -nc --arg patch "$patch" --arg command "$command" '{
+interrupt="printf '%s\\n' 'before interrupt'; kill -s INT \$\$"
+plan "$(jq -nc --arg patch "$patch" --arg command "$command" --arg interrupt "$interrupt" '{
   plan:[{tool:"exec_command",arguments:{cmd:$command,yield_time_ms:0}},
+        {tool:"exec_command",arguments:{cmd:$interrupt,yield_time_ms:0}},
         {tool:"apply_patch",arguments:$patch},
         "**Browser Markdown rendered.**","**Second session ready.**"]}')"
 "${base[@]}" -x -N --terminal --foreground --runtime-dir "$root/run" --web --prompt-listener 0 \
@@ -81,7 +83,7 @@ wait_for satisfied 'const feed = document.getElementById("messages");
     running?.closest(".feed-card").querySelector(".feed-text")?.textContent === "command started\n";'
 touch "$work/command-release"
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Browser Markdown rendered.")'
-jq -es 'length == 3 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
+jq -es 'length == 4 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
 feed_rendered='const feed = document.getElementById("messages");
   const diff = feed.querySelector(".feed-diff");
   const card = diff?.closest(".feed-card");
@@ -90,10 +92,15 @@ feed_rendered='const feed = document.getElementById("messages");
   const running = [...feed.querySelectorAll(".feed-label")].find(e => e.textContent.startsWith("Running "));
   const outputLabel = running || completion[0];
   const commandOutput = outputLabel?.closest(".feed-card").querySelector(".feed-text");
+  const interrupted = [...feed.querySelectorAll(".feed-label")].find(e =>
+    e.textContent.startsWith("Interrupted ") && e.textContent.endsWith(" (SIGINT)"));
   const response = [...feed.querySelectorAll("article.assistant")].find(e =>
     e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
   return completion.length === 1 && commandOutput?.textContent === "command started\ncommand finished\n" &&
     (!running || !!(running.compareDocumentPosition(completion[0]) & Node.DOCUMENT_POSITION_FOLLOWING)) &&
+    interrupted?.textContent.includes("kill -s INT") === true &&
+    interrupted.closest(".feed-card").dataset.tone === "error" &&
+    !feed.textContent.includes("exit=-1") && !feed.textContent.includes("signal=2") &&
     !feed.textContent.includes("Output from ") &&
     card?.querySelector(".feed-label")?.textContent.endsWith("browser-diff.txt") === true &&
     !!(completion[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) &&
@@ -119,6 +126,9 @@ wait_for satisfied "$literal_rendered"
 wait_for satisfied "$feed_rendered"
 wait_for satisfied 'return ![...document.querySelectorAll("#messages .feed-label")].some(e =>
   e.textContent.startsWith("Running "));'
+wait_for satisfied 'return [...document.querySelectorAll("#messages .feed-card")].some(e =>
+  e.querySelector(".feed-label")?.textContent.startsWith("Interrupted ") &&
+  e.querySelector(".feed-text")?.textContent === "before interrupt\n");'
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 
 # Paste goes through the served JS handlers and the binary credit protocol.
@@ -138,4 +148,4 @@ wait_for satisfied 'return document.getElementById("connection").textContent ===
   !document.getElementById("messages").textContent.includes("Browser Markdown rendered.")'
 send_browser 'After browser reconnect'
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Second session ready.")'
-[[ $(requests) == 4 ]]
+[[ $(requests) == 5 ]]

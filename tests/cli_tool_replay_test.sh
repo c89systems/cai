@@ -28,9 +28,9 @@ for mode in compact full; do
   expect 'REPLAY FINAL ANSWER'
   contains "$term/text" 'REPLAY ORIGINAL PROMPT'
   contains "$term/text" 'REPLAY FINAL ANSWER'
-  [[ $(without_dtg "$term/text" | grep -Ec '\* Ran sh replay-command.sh \([0-9hms]+\)') == 1 ]]
+  [[ $(without_dtg "$term/text" | grep -Fc '* Failed sh replay-command.sh (exit 7)') == 1 ]]
   without_dtg "$term/feed" | awk '
-    /^\* Ran sh replay-command.sh \(/ { first_heading = NR }
+    /^\* Failed sh replay-command.sh \(exit 7\)$/ { first_heading = NR }
     /^REPLAY01$/ { first_output = NR }
     /^\* Ran printf .* SECOND \(/ { second_heading = NR }
     /^SECOND followed$/ { second_output = NR }
@@ -38,7 +38,7 @@ for mode in compact full; do
                  first_output < second_heading && second_heading < second_output) }
   '
   contains "$term/text" 'REPLAY01'; contains "$term/text" 'REPLAY05'
-  contains "$term/text" 'exit=7 signal=0'
+  absent "$term/text" 'exit=7 signal=0'
   contains "$term/text" '* Read source.txt'
   contains "$term/text" '* Edited source.txt'
   contains "$term/text" '1  before'; contains "$term/text" '3  after'

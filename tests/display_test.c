@@ -4,6 +4,7 @@
 #include <cai/display.h>
 #include <cai/dtg.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -600,11 +601,10 @@ static void commands(capture *c) {
         0, 0);
   event(d, CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED, "two", NULL, 0, 3);
   assert(strstr(c->bytes, "SIX\nSEVEN\n") != NULL);
-  assert(
-      strstr(c->bytes,
-             "\033[91m*\033[0m \033[0m\033[36mRan "
-             "\033[0;1m\033[96mexit 3\033[0m\033[36m (0ms)\033[0m\n  exit=3") !=
-      NULL);
+  assert(strstr(c->bytes,
+                "\033[91m*\033[0m \033[0m\033[36mFailed "
+                "\033[0;1m\033[96mexit 3\033[0m\033[36m (exit 3)\033[0m\n") !=
+         NULL);
   reset(c);
   event(d, CAI_AGENT_EVENT_TOOL_CALL_STARTED, "quick", NULL,
         CAI_AGENT_TOOL_ACTION_EXECUTE, 0);
@@ -627,16 +627,13 @@ static void commands(capture *c) {
     e.tool_call_id = "signal";
     e.runtime_session_id = "session";
     e.terminal_has_signal = 1;
-    e.terminal_signal = 15;
+    e.terminal_signal = SIGTERM;
     e.terminal_output_truncated = 1;
     assert(cai_tool_display_event(d, &e, &error) == CAI_OK);
-    assert(
-        strstr(
-            c->bytes,
-            "\033[91m*\033[0m \033[0m\033[36mCancelled "
-            "\033[0;1m\033[96msignal command\033[0m\033[36m (0ms)\033[0m\n") !=
-        NULL);
-    assert(strstr(c->bytes, "exit=-1 signal=15") != NULL);
+    assert(strstr(c->bytes, "\033[91m*\033[0m \033[0m\033[36mTerminated "
+                            "\033[0;1m\033[96msignal command\033[0m\033[36m "
+                            "(SIGTERM)\033[0m\n") != NULL);
+    assert(strstr(c->bytes, "exit=") == NULL);
     assert(strstr(c->bytes, "truncated by the tool") != NULL);
   }
   reset(c);
@@ -1217,8 +1214,7 @@ static void command_delay(capture *c) {
         0);
   event(display, CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED, "error", NULL, 0,
         2);
-  assert(strstr(c->bytes, "Ran exit 2") != NULL &&
-         strstr(c->bytes, "exit=2") != NULL &&
+  assert(strstr(c->bytes, "Failed exit 2 (exit 2)") != NULL &&
          strstr(c->bytes, "Running") == NULL);
 
   reset(c);

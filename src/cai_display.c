@@ -2,6 +2,7 @@
 #include "cai_internal.h"
 #include <cai/display.h>
 #include <cai/dtg.h>
+#include <signal.h>
 #include <time.h>
 #include <wchar.h>
 
@@ -30,7 +31,7 @@ typedef struct cai_display_call {
   int running_shown;
   unsigned long long command_started_ms;
   unsigned long long timestamp_ns;
-  int replay;
+  int replay, outcome_shown;
   size_t lines;
   int partial_line;
   int pending_cr;
@@ -375,6 +376,84 @@ static int display_marker(cai_tool_display *d, int result, const char *verb,
                           const char *text, size_t n, cai_error *error) {
   return display_marker_suffix(d, result, verb, text, n, NULL,
                                CAI_TOOL_SECTION_MARKDOWN, error);
+}
+
+static const char *command_signal_name(long long signal) {
+  switch (signal) {
+  case SIGHUP:
+    return "SIGHUP";
+  case SIGINT:
+    return "SIGINT";
+  case SIGQUIT:
+    return "SIGQUIT";
+  case SIGILL:
+    return "SIGILL";
+  case SIGTRAP:
+    return "SIGTRAP";
+  case SIGABRT:
+    return "SIGABRT";
+  case SIGBUS:
+    return "SIGBUS";
+  case SIGFPE:
+    return "SIGFPE";
+  case SIGKILL:
+    return "SIGKILL";
+  case SIGUSR1:
+    return "SIGUSR1";
+  case SIGSEGV:
+    return "SIGSEGV";
+  case SIGUSR2:
+    return "SIGUSR2";
+  case SIGPIPE:
+    return "SIGPIPE";
+  case SIGALRM:
+    return "SIGALRM";
+  case SIGTERM:
+    return "SIGTERM";
+  case SIGXCPU:
+    return "SIGXCPU";
+  case SIGXFSZ:
+    return "SIGXFSZ";
+  case SIGSYS:
+    return "SIGSYS";
+  default:
+    return NULL;
+  }
+}
+
+/** Exit and signal are presentation metadata, never subprocess output. */
+static int display_command_outcome(cai_tool_display *d,
+                                   const cai_agent_runtime_event *e,
+                                   const char *label, int result, int cancelled,
+                                   cai_tool_section_body body,
+                                   cai_error *error) {
+  const char *verb = "Ran";
+  char suffix[80];
+  suffix[0] = '\0';
+  if (e->terminal_has_signal && e->terminal_signal != 0) {
+    const char *name = command_signal_name(e->terminal_signal);
+    verb = e->terminal_signal == SIGINT ? "Interrupted" : "Terminated";
+    result = 0;
+    if (name != NULL)
+      snprintf(suffix, sizeof(suffix), " (%s)", name);
+    else
+      snprintf(suffix, sizeof(suffix), " (signal %lld)", e->terminal_signal);
+  } else if (e->terminal_has_exit_code && e->terminal_exit_code != 0 &&
+             !cancelled) {
+    verb = "Failed";
+    result = 0;
+    snprintf(suffix, sizeof(suffix), " (exit %lld)", e->terminal_exit_code);
+  } else {
+    if (cancelled) {
+      verb = "Cancelled";
+      result = 0;
+    } else if (result == 0)
+      verb = "Failed";
+    if (e->terminal_duration_ms != CAI_TOOL_DURATION_UNKNOWN)
+      display_command_duration(suffix, e->terminal_duration_ms);
+  }
+  return display_marker_suffix(d, result, verb, label, strlen(label),
+                               suffix[0] != '\0' ? suffix : NULL, body, error);
 }
 static void display_call_free(cai_display_call *c) {
   while (c->locations != NULL) {
@@ -1546,24 +1625,19 @@ int cai_tool_display_event(cai_tool_display *d,
   }
   if (e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED ||
       e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED) {
-    char completed[80];
+    int cancelled = e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED;
     if (c == NULL)
       return CAI_OK;
     if (!c->command_active)
       return cai_set_error(error, CAI_ERR_INVALID,
                            "terminal completion has no started command");
-    ok = e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED &&
-         e->terminal_has_exit_code && e->terminal_exit_code == 0 &&
+    ok = !cancelled && e->terminal_has_exit_code &&
+         e->terminal_exit_code == 0 &&
          (!e->terminal_has_signal || e->terminal_signal == 0);
-    display_command_duration(completed, e->terminal_duration_ms);
     rc = CAI_OK;
     if (!c->running_shown && !c->replay)
-      rc = display_marker_suffix(
-          d, ok,
-          e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
-                                                                : "Ran",
-          c->command, strlen(c->command), completed, CAI_TOOL_SECTION_TEXT,
-          error);
+      rc = display_command_outcome(d, e, c->command, ok, cancelled,
+                                   CAI_TOOL_SECTION_TEXT, error);
     if (rc == CAI_OK)
       rc = command_feed(d, c, e->data, e->data_length, 1, error);
     if (rc == CAI_OK && c->partial_line)
@@ -1572,22 +1646,12 @@ int cai_tool_display_event(cai_tool_display *d,
       rc = display_text(
           d, "  [command output truncated by the tool's output limit]\n",
           error);
-    if (rc == CAI_OK && c->running_shown && !c->replay) {
-      if (d->sections.heading != NULL && c->running_shown)
+    if (rc == CAI_OK && ((!c->replay && c->running_shown) ||
+                         (c->replay && !c->outcome_shown && !ok))) {
+      if (d->sections.heading != NULL || c->replay)
         d->timestamp_ns = 0U;
-      rc = display_marker_suffix(
-          d, ok,
-          e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
-                                                                : "Ran",
-          c->command, strlen(c->command), completed,
-          ok ? CAI_TOOL_SECTION_MARKDOWN : CAI_TOOL_SECTION_TEXT, error);
-    }
-    if (rc == CAI_OK && !ok) {
-      char status[96];
-      snprintf(status, sizeof(status), "  exit=%lld signal=%lld\n",
-               e->terminal_has_exit_code ? e->terminal_exit_code : -1LL,
-               e->terminal_has_signal ? e->terminal_signal : 0LL);
-      rc = display_text(d, status, error);
+      rc = display_command_outcome(d, e, c->command, ok, cancelled,
+                                   CAI_TOOL_SECTION_MARKDOWN, error);
     }
     display_remove(d, c);
     return rc;
@@ -1668,7 +1732,6 @@ int cai_tool_display_replay_begin(cai_tool_display *d,
                                   const char *verb, const char *label,
                                   int success, cai_error *error) {
   cai_display_call *call;
-  char completed[80];
   int rc;
   if (d == NULL || e == NULL || verb == NULL || label == NULL ||
       (e->type != CAI_AGENT_EVENT_TOOL_CALL_COMPLETED &&
@@ -1687,14 +1750,17 @@ int cai_tool_display_replay_begin(cai_tool_display *d,
   call->timestamp_ns = d->timestamp_ns;
   call->command_active = 1;
   call->replay = 1;
+  call->command = cai_strdup(NULL, label);
+  if (call->command == NULL) {
+    display_remove(d, call);
+    return cai_set_error(error, CAI_ERR_NOMEM, "copy saved command label");
+  }
   if (strcmp(verb, "Ran") == 0 || strcmp(verb, "Cancelled") == 0) {
-    const char *suffix = NULL;
-    if (e->terminal_duration_ms != CAI_TOOL_DURATION_UNKNOWN) {
-      display_command_duration(completed, e->terminal_duration_ms);
-      suffix = completed;
-    }
-    return display_marker_suffix(d, success, verb, label, strlen(label), suffix,
-                                 CAI_TOOL_SECTION_TEXT, error);
+    int cancelled = strcmp(verb, "Cancelled") == 0;
+    call->outcome_shown = cancelled || e->terminal_has_exit_code ||
+                          (e->terminal_has_signal && e->terminal_signal != 0);
+    return display_command_outcome(d, e, label, success, cancelled,
+                                   CAI_TOOL_SECTION_TEXT, error);
   }
   return display_marker(d, success, verb, label, strlen(label), error);
 }

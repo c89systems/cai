@@ -1,6 +1,7 @@
 #include "../cli/replay_tools.h"
 #include <assert.h>
 #include <cai/dtg.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,12 +138,12 @@ static void commands(int full, size_t step) {
          "7,\"signal\":0,\"duration_ms\":63000}",
          step);
   }
-  assert(strstr(f.text,
-                "* Ran printf 'hello' (1m3s)\none\ntwo\nthree\nfour\nfive\n"));
-  assert(strstr(f.text, "exit=7 signal=0"));
+  assert(strstr(
+      f.text,
+      "* Failed printf 'hello' (exit 7)\none\ntwo\nthree\nfour\nfive\n"));
   assert(strstr(f.text, "* Ran child command (0ms)\nchild\n"));
-  assert(strstr(strstr(f.text, "* Ran printf 'hello' (1m3s)") + 1,
-                "* Ran printf 'hello' (1m3s)") == NULL);
+  assert(strstr(strstr(f.text, "* Failed printf 'hello' (exit 7)") + 1,
+                "* Failed printf 'hello' (exit 7)") == NULL);
   assert(!strstr(f.text, "Running"));
   assert(!strstr(f.text, "Tool completed"));
   assert(!strstr(f.text, "session_id"));
@@ -405,8 +406,8 @@ static void following(void) {
        "{\"output\":\"done\\n\",\"exit_code\":2,\"signal\":0,\"duration_ms\":"
        "1300}",
        1U);
-  assert(strstr(f.text, "done\n") != NULL &&
-         strstr(f.text, "exit=2 signal=0") != NULL);
+  assert(strstr(f.text, "done\n\n* Failed printf progress (exit 2)\n") != NULL);
+  assert(strstr(f.text, "exit=") == NULL && strstr(f.text, "signal=") == NULL);
   assert(strstr(strstr(f.text, "Ran") + 3U, "Ran") == NULL);
   FEED("s", "next", "exec_command", "tool.arguments", "data",
        "{\"cmd\":\"cat HELLO.md\"}", 4096U);
@@ -450,6 +451,37 @@ static void following_subagents(void) {
          1U);
     assert(f.length == length);
   }
+  close_fixture(&f);
+}
+
+static void interrupted_after_busy(void) {
+  fixture f;
+  const char *busy, *interrupted;
+  char outcome[128];
+  open_fixture(&f, 0);
+  f.phase = 2;
+  f.replay = 1;
+  FEED("s", "running", "exec_command", "tool.arguments", "data",
+       "{\"cmd\":\"wait for signal\"}", 4096U);
+  FEED("s", "running", "exec_command", "tool.output", "data",
+       "{\"session_id\":\"terminal-3\",\"output\":\"waiting\\n\"}", 4096U);
+  FEED("s", "busy", "exec_command", "tool.arguments", "data",
+       "{\"cmd\":\"cat HELLO.md\"}", 4096U);
+  FEED("s", "busy", "exec_command", "tool.output", "data",
+       "{\"accepted\":false,\"session_id\":\"terminal-3\","
+       "\"active_command\":\"wait for signal\",\"output\":\"\"}",
+       4096U);
+  FEED("s", "stop", "write_stdin", "tool.arguments", "data",
+       "{\"session_id\":\"terminal-3\"}", 4096U);
+  snprintf(outcome, sizeof(outcome),
+           "{\"session_id\":\"terminal-3\",\"signal\":%d,\"output\":\"\"}",
+           SIGINT);
+  FEED("s", "stop", "write_stdin", "tool.output", "data", outcome, 4096U);
+  busy = strstr(f.text, "* Busy command not started");
+  interrupted = strstr(f.text, "* Interrupted wait for signal (SIGINT)\n");
+  assert(busy != NULL && interrupted != NULL && busy < interrupted);
+  assert(strstr(f.text, "* Ran wait for signal\nwaiting\n") != NULL);
+  assert(strstr(f.text, "exit=") == NULL && strstr(f.text, "signal=") == NULL);
   close_fixture(&f);
 }
 
@@ -597,6 +629,7 @@ int main(void) {
   invalid_output();
   following();
   following_subagents();
+  interrupted_after_busy();
   following_cache();
   puts("replay tool presentation passed");
   return 0;

@@ -101,7 +101,7 @@ int cai_tool_display_set_palette(cai_tool_display *display,
  * Reuse the host UI timer; no thread or timer is created by this renderer.
  * A live command shows Running once after two monotonic seconds or before its
  * first nonempty output event, whichever comes first. A command completed
- * before either shows only Ran (or Cancelled), followed by any final output.
+ * before either shows its outcome heading, followed by any final output.
  * Replayed commands never acquire a Running heading. Sink/clock errors return
  * normally. Do not call from the sink or in the middle of another document. */
 int cai_tool_display_tick(cai_tool_display *display, cai_error *error);
@@ -129,11 +129,12 @@ int cai_tool_display_set_width(cai_tool_display *display, size_t width,
  * normalized; standalone CR starts a new transcript line. Incomplete controls
  * are discarded. Malformed UTF-8 and non-control binary bytes are escaped;
  * other tool labels, results and patch contents continue to escape control
- * bytes literally. Completed command headings include terminal_duration_ms as
- * a suffix (e.g. "Ran COMMAND (1m3s)"), using milliseconds below one second
- * and whole seconds otherwise. The parentheses and duration share the activity
- * verb's color. REASONING_TOOL_RESULT renders the user-facing outcome without
- * altering the model's tool result.
+ * bytes literally. Successful headings use terminal_duration_ms, in
+ * milliseconds below one second and whole seconds otherwise. Failed command
+ * headings report the available exit code or signal. Replay reports a failure
+ * discovered after the heading as a separate notice naming its command.
+ * REASONING_TOOL_RESULT presents the outcome without altering the model's
+ * tool result.
  */
 int cai_tool_display_event(cai_tool_display *display,
                            const cai_agent_runtime_event *event,
