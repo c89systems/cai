@@ -3302,16 +3302,16 @@ static int cli_settings_command(cli_state *state, const char *arguments,
                          "current model ID is too long");
   if (listing) {
     snprintf(message, sizeof(message),
-             "## %s\n\nCurrent: `%s`\n\nReasoning effort: `%s`\n\n%s%s%s%s%s%s",
-             reasoning_only ? "Reasoning" : "Model", effective.model,
+             "Current: `%s`  \nReasoning effort: `%s`%s%s%s%s%s%s\n\n",
+             effective.model,
              effective.reasoning_effort != NULL ? effective.reasoning_effort
                                                 : "provider default",
-             pending.model != NULL ? "Pending: `" : "",
+             pending.model != NULL ? "  \nPending: `" : "",
              pending.model != NULL ? pending.model : "",
-             pending.model != NULL ? "`\n\n" : "",
-             pending.reasoning_effort != NULL ? "Pending reasoning: `" : "",
+             pending.model != NULL ? "`" : "",
+             pending.reasoning_effort != NULL ? "  \nPending reasoning: `" : "",
              pending.reasoning_effort != NULL ? pending.reasoning_effort : "",
-             pending.reasoning_effort != NULL ? "`\n\n" : "");
+             pending.reasoning_effort != NULL ? "`" : "");
     if (!reasoning_only && strcmp(state->options.provider, "openrouter") == 0) {
       static const char note[] =
           "OpenRouter's large catalog is not listed here. "
@@ -3391,7 +3391,7 @@ static int cli_settings_command(cli_state *state, const char *arguments,
                         sizeof(cli_reasoning_efforts[0]);
     choices = known ? (const char *const *)entry->reasoning_efforts
                     : cli_reasoning_efforts;
-    snprintf(message, sizeof(message), "Choices for `%s`:\n\n", target_model);
+    snprintf(message, sizeof(message), "Choices for `%s`:  \n", target_model);
     rc = cli_text(state, message, strlen(message)) == 0 ? CAI_OK
                                                         : CAI_ERR_TRANSPORT;
     if (rc == CAI_OK)

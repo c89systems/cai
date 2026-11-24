@@ -11,6 +11,14 @@ catalog_plan() {
   rm -f "$root/peer/catalog_finished"
   plan "$(jq -n --argjson cat "$catalog" --argjson delay "$1" --argjson status "$2" '{catalog:$cat,catalog_delay_ms:$delay,catalog_status:$status,plan:[]}')"
 }
+compact_settings_summary() {
+  awk '
+    /^[[:space:]]*(## )?(Model|Reasoning)[[:space:]]*$/ {heading = 1}
+    /^[[:space:]]*Current:/ {current = NR}
+    /^[[:space:]]*Reasoning effort:/ {effort = NR}
+    END {exit !(!heading && current && effort == current + 1)}
+  ' "$term/feed"
+}
 # Assert the actual client configuration instead of delaying a response long
 # enough to outlast the old hardcoded 1.5-second discovery deadline.
 catalog_plan 0 200
@@ -29,12 +37,14 @@ absent "$term/feed" account-catalog-marker
 [[ ! -e "$root/peer/catalog_finished" ]]
 touch "$root/peer/catalog-release"
 expect account-catalog-marker
+compact_settings_summary
 absent "$term/feed" 'Model catalog unavailable'
 wait_for test -s "$root/peer/catalog_finished"
 send '/model account-catalog-m\t'; expect_prompt '/model account-catalog-marker'
 send '\025/m account-catalog-m\t'; expect_prompt '/m account-catalog-marker'
 send '\025/reasoning h\tX'; expect_prompt '/reasoning hX'
 send '\025/reasoning\r'; expect 'Provider-advertised choices'
+compact_settings_summary
 send '/reasoning h\t'; expect_prompt '/reasoning high'
 send '\025/r h\t'; expect_prompt '/r high'
 send '\r'; expect 'Reasoning effort changed to high.'
