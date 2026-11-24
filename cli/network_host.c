@@ -50,6 +50,7 @@ typedef struct network_attachment {
   uint64_t id;
   unsigned int flags;
   char address[256], advertise[256];
+  int shared;
   int publisher_sent;
   int warning_sent;
 } network_attachment;
@@ -247,7 +248,7 @@ static void settled(cai_cli_network_host *host, network_job *job, int rc) {
   pthread_cond_broadcast(&host->changed);
 }
 int cai_cli_network_host_receive(cai_cli_network_host *host, uint64_t id,
-                                 const cai_app_network_event *event,
+                                 int shared, const cai_app_network_event *event,
                                  cai_error *error) {
   network_attachment *peer;
   cai_cli_network_scope scope;
@@ -276,6 +277,7 @@ int cai_cli_network_host_receive(cai_cli_network_host *host, uint64_t id,
       return cai_cli_error(error, CAI_ERR_LIMIT,
                            "network attachment metadata limit");
     peer->flags = event->flags;
+    peer->shared = shared;
     strcpy(peer->address, event->address);
     strcpy(peer->advertise, event->advertise);
     if (event->header.generation != scope.generation ||
@@ -288,10 +290,12 @@ int cai_cli_network_host_receive(cai_cli_network_host *host, uint64_t id,
     }
     {
       cai_app_network_event current = *event;
+      const char *role = shared                   ? "browser"
+                         : id == scope.controller ? "controller"
+                                                  : "observer";
       current.flags = peer->flags;
       rc = cai_cli_network_registry_listener(host->registry, id, &current,
-                                             scope.session,
-                                             id == scope.controller, error);
+                                             scope.session, role, error);
     }
     if (rc != CAI_OK) {
       warning(host, error);
@@ -370,16 +374,21 @@ uint64_t cai_cli_network_host_deadline(cai_cli_network_host *host) {
   pthread_mutex_unlock(&host->lock);
   return deadline;
 }
+static int listener_available(const network_attachment *peer,
+                              const cai_cli_network_scope *scope) {
+  return peer != NULL && peer->id != 0U &&
+         (peer->shared || peer->id == scope->controller) &&
+         (peer->flags & CAI_APP_NETWORK_AVAILABLE) != 0U;
+}
+
 static int listener_info(cai_cli_network_host *host, network_job *job,
                          network_attachment *peer,
                          const cai_cli_network_scope *scope) {
   const char *address = peer->advertise[0] ? peer->advertise : peer->address;
   int rc;
-  if (peer->id != scope->controller ||
-      !(peer->flags & CAI_APP_NETWORK_AVAILABLE))
+  if (!listener_available(peer, scope))
     return cai_cli_error(&job->error, CAI_ERR_INVALID,
-                         "selected listener cannot currently admit input; it "
-                         "must be a ready controller");
+                         "selected listener cannot currently admit input");
   if (!*address || (!peer->advertise[0] && (!strncmp(address, "0.0.0.0:", 8U) ||
                                             !strncmp(address, "[::]:", 5U))))
     return cai_cli_error(&job->error, CAI_ERR_INVALID,
@@ -475,12 +484,27 @@ static int run_job(cai_cli_network_host *host, network_job *job,
                                          &job->error);
     return rc;
   }
+  if (!strcmp(job->operation, "prompt_listener_info")) {
+    size_t i;
+    if (job->args->attachment_id == 0U && !listener_available(peer, scope)) {
+      peer = NULL;
+      for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i)
+        if (listener_available(&host->attachments[i], scope)) {
+          if (peer != NULL)
+            return cai_cli_error(&job->error, CAI_ERR_INVALID,
+                                 "select a prompt listener attachment");
+          peer = &host->attachments[i];
+        }
+    }
+    if (peer == NULL)
+      return cai_cli_error(&job->error, CAI_ERR_INVALID,
+                           "no ready prompt listener is attached");
+    return listener_info(host, job, peer, scope);
+  }
   if (peer == NULL || !id)
     return cai_cli_error(&job->error, CAI_ERR_INVALID,
                          "select an available frontend attachment; no "
                          "unambiguous controller exists");
-  if (!strcmp(job->operation, "prompt_listener_info"))
-    return listener_info(host, job, peer, scope);
   if (id != scope->controller || !(peer->flags & CAI_APP_NETWORK_CAN_SEND) ||
       host->active != NULL)
     return cai_cli_error(

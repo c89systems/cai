@@ -208,6 +208,9 @@ send '\024'
 expect 'Commands'
 expect 'split continued'
 send '\024'
+send_browser '/model gpt-6.1-sol'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Model changed to gpt-6.1-sol");'
+expect 'Model changed to gpt-6.1-sol'
 terminal_close
 
 # Paste goes through the served JS handlers and the binary credit protocol.

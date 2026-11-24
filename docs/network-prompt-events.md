@@ -20,9 +20,10 @@ and tabs remain text. Reject read errors, reset, invalid or incomplete UTF-8,
 other control characters and oversized input. Reject concurrent connections
 until the current connection is handed over or discarded.
 
-The receiver keeps the attachment, active session and authority stable while
-reading the prompt. After clean EOF, it hands the text to Softline on the
-controlling TUI or browser. Softline owns the typing and submission timing.
+The receiver keeps the attachment and active session stable while reading the
+prompt. TUI receivers also require terminal control. After clean EOF, the
+receiver hands the text to Softline in that TUI or a ready browser. Softline
+owns the typing and submission timing.
 For an occupied TUI draft or parked controller, offer the complete prompt to
 the ordinary turn queue and preserve the draft. A browser can decline a
 handoff when its composer is unavailable. The browser path is best effort
@@ -31,7 +32,7 @@ and requires no simulation reports.
 Typing profiles control start delay, character pacing, delay before submission
 and queue or steer intent. The TUI owns its local profile and the workspace
 owner publishes the browser profile over CBOR. The owner routes `/type PROMPT`
-to the controlling browser through that same attachment. See the [typing
+to a ready browser through its attachment. See the [typing
 profile controls](networking.md#typing-profiles).
 
 `--feed-tcp ADDRESS` is an executable-only stdin-to-TCP utility. Process it before normal CAI configuration, banner, workspace discovery, authentication, storage or agent startup. It understands the explicit address/family flags and ordinary `LOG_*` logging setup. It forwards arbitrary stdin bytes unchanged, handles short writes, and closes normally after successful transfer and stdin EOF. A detected stdin/transfer error aborts the connection rather than deliberately sending normal EOF for an incomplete prompt. It has no Unicode parsing or simulated typing. Its libpslog JSON records describe connection, transfer and failure; successful local transmission does not claim application-level delivery or inference completion. nc and socat are equally valid senders.

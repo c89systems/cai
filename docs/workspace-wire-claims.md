@@ -12,6 +12,9 @@ Mode `0` is an ordinary attachment. Mode `1` participates in control but
 does not extend the lifetime of a server that opts into passive attachments.
 Mode `2` is a private PTY channel. It can relay shell records and detach
 without acquiring control or extending the owner's lifetime.
+Mode `3` is a shared session attachment on servers that explicitly enable it.
+It can send application requests with the current generation independently of
+the terminal controller. It follows the server's passive lifetime policy.
 PROBE is a definite `[workspace, schema, requirements]`. Requirements are a
 definite array of definite `[name, digest]` pairs, strictly increasing by name.
 Names are ASCII letters/digits, dots, hyphens and underscores, 1–80 bytes;

@@ -41,7 +41,7 @@ struct cai_workspace_server {
   server_peer peers[CAI_ATTACHMENT_LIMIT];
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
   uint64_t now;
-  int pumping, allow_passive;
+  int pumping, allow_passive, allow_shared;
 };
 /** Enforce the server's opening-thread ownership before touching peer state. */
 static int valid(cai_workspace_server *server, cai_error *error) {
@@ -376,8 +376,9 @@ static int greeting(server_peer *peer, const cai_protocol_event *event,
       goto invalid;
     break;
   case 8:
-    if (token->type != C89CBOR_UINT ||
-        token->argument > CAI_WORKSPACE_AUXILIARY)
+    if (token->type != C89CBOR_UINT || token->argument > CAI_WORKSPACE_SHARED ||
+        (token->argument == CAI_WORKSPACE_SHARED &&
+         !peer->server->allow_shared))
       goto invalid;
     peer->mode = (enum cai_workspace_attachment_mode)token->argument;
     peer->part = 9U;
@@ -423,6 +424,11 @@ static int receive(void *context, const cai_protocol_event *event,
       header->kind != CAI_PROTOCOL_DETACH_NOW)
     return cai_set_error(error, CAI_ERR_PROTOCOL,
                          "auxiliary attachment is limited to its PTY");
+  if (peer->mode == CAI_WORKSPACE_SHARED &&
+      (header->kind == CAI_PROTOCOL_TAKEOVER ||
+       header->kind == CAI_PROTOCOL_SHUTDOWN))
+    return cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "workspace ownership control unavailable");
   control = header->kind == CAI_PROTOCOL_DETACH ||
             header->kind == CAI_PROTOCOL_DETACH_NOW ||
             header->kind == CAI_PROTOCOL_TAKEOVER ||
@@ -555,6 +561,25 @@ int cai_workspace_server_allow_passive(cai_workspace_server *server,
         "passive attachments must be enabled before readiness");
   server->allow_passive = 1;
   return CAI_OK;
+}
+int cai_workspace_server_allow_shared(cai_workspace_server *server,
+                                      cai_error *error) {
+  cai_attachment_state state;
+  int rc = valid(server, error);
+  if (rc != CAI_OK)
+    return rc;
+  (void)cai_attachment_controller_get_state(server->attachments, &state, NULL);
+  if (state.phase != CAI_ATTACHMENT_STARTING)
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "shared attachments must be enabled before readiness");
+  server->allow_shared = 1;
+  return CAI_OK;
+}
+int cai_workspace_server_is_shared(cai_workspace_server *server,
+                                   uint64_t attachment) {
+  server_peer *peer =
+      valid(server, NULL) == CAI_OK ? find(server, attachment) : NULL;
+  return peer != NULL && peer->mode == CAI_WORKSPACE_SHARED;
 }
 int cai_workspace_server_ready(cai_workspace_server *server, uint64_t now,
                                cai_error *error) {
@@ -717,6 +742,10 @@ int cai_workspace_server_pump(cai_workspace_server *server, uint64_t now,
       if (peer->mode == CAI_WORKSPACE_AUXILIARY)
         rc = cai_attachment_controller_attach_auxiliary(
             server->attachments, now, &peer->attachment, &local);
+      else if (peer->mode == CAI_WORKSPACE_SHARED)
+        rc = cai_attachment_controller_attach_shared(server->attachments, now,
+                                                     !server->allow_passive,
+                                                     &peer->attachment, &local);
       else if (server->allow_passive && peer->mode == CAI_WORKSPACE_PASSIVE)
         rc = cai_attachment_controller_attach_passive(
             server->attachments, now, &peer->attachment, &local);

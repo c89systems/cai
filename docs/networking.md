@@ -28,8 +28,8 @@ CAI validates the complete prompt before handing it to Softline. Softline
 types it and submits it through the editor's ordinary queue or steer path.
 Escape cancels an unfinished TUI connection or simulated typing. If a TUI
 draft or queue edit already exists, the complete prompt goes to the turn
-queue and preserves the draft. A session switch or control takeover during
-receipt discards the unfinished input. Observers cannot receive prompts.
+queue and preserves the draft. A session switch discards unfinished input.
+TUI listeners also require terminal control throughout receipt.
 
 Addresses accept `PORT`, `:PORT`, `HOST:PORT`, or `[IPv6]:PORT`. An omitted host binds only to loopback. Hostnames are resolved when opening the endpoint. Use `--proto tcpv6` for IPv6, with an IPv6-only listener. A wildcard bind requires an explicit address, for example `--prompt-listener 0.0.0.0:1911`. Set `--prompt-advertise reachable-host:1911` if the bind address is unsuitable for replies; wildcard addresses are never advertised as usable reply destinations automatically.
 
@@ -47,9 +47,9 @@ and submit at once. Softline owns all delays.
 
 The commands display the current profile when called without an argument.
 Changes apply to subsequent prompts for the lifetime of that frontend or
-owner. The workspace controller can change the headless profile.
-`/type PROMPT` uses that profile to hand a prompt to the controlling browser
-without a TCP sender.
+owner. A connected browser or the controlling TUI can change the headless
+profile. `/type PROMPT` uses it to hand a prompt to a ready browser without
+a TCP sender.
 
 The executable-only `--feed-tcp ADDRESS [--proto tcpv4|tcpv6]` utility bypasses CAI configuration, authentication, storage, the banner and agent startup. It forwards arbitrary stdin bytes unchanged and emits ordinary JSON diagnostics. It does not validate Unicode or simulate typing. Success means local TCP transmission completed, not that a prompt was admitted or an agent replied. Detected stdin/send errors use an abortive close so the receiver can reject incomplete input.
 
@@ -78,7 +78,9 @@ Publication uses the same JSONL event representation as the session journal, aft
 `--network-tools` enables three additional agent tools:
 
 - `network_list` lists registered endpoints, with optional `workspace` filtering and a continuation `cursor`.
-- `prompt_listener_info` returns the selected attachment's usable reply address and an example tool call. It requires explicit selection when no unambiguous controller exists.
+- `prompt_listener_info` returns an attachment's usable reply address and an
+  example tool call. When no attachment is specified, it uses the controlling
+  TUI's listener if available, or a sole ready browser listener.
 - `prompt_send` accepts `address`, `prompt`, optional `attachment_id`, `timeout_ms` (1–60,000; default 10,000) and `include_reply` (default false).
 
 `prompt_send` sends a correlated CBOR action to the selected controlling frontend. That frontend resolves, connects and transmits; the backend never opens an outbound prompt TCP connection. The UI remains responsive during transfer. A missing, unsupported, disconnected or revoked attachment fails explicitly. Deadlines and cancellation abort unfinished transfers, and receipts distinguish local transmission from remote admission and mark uncertain delivery. A cancelled request is never transferred to a new attachment or retried automatically. DNS runs off the UI thread; an operating-system resolver call already in progress returns on its resolver's own deadline, while backend request cancellation prevents subsequent transmission.

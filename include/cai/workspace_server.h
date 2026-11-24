@@ -72,6 +72,11 @@ int cai_workspace_server_set_claim(cai_workspace_server *,
 /** Honor passive lifetime requests. Set before the server starts accepting
  * attachments. Default lifetime counts every attachment. */
 int cai_workspace_server_allow_passive(cai_workspace_server *, cai_error *);
+/** Enable shared session attachments before readiness. The owner remains
+ * responsible for authorizing their application requests. */
+int cai_workspace_server_allow_shared(cai_workspace_server *, cai_error *);
+/** Whether a connected peer was admitted as a shared participant. */
+int cai_workspace_server_is_shared(cai_workspace_server *, uint64_t);
 /** Borrow poll interests, including POLLOUT only for queued output. Capacity
  * must be CAI_WORKSPACE_SERVER_FDS. deadline is an absolute monotonic time,
  * zero if none. Use it to schedule a single timer; no idle polling required.

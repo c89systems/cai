@@ -107,6 +107,7 @@ wait_for browser_sees 'any(.[]; .type == "completion_provider" and .trigger == "
 printf '%s\n' 'action=complete&request=slash&text=%2F&cursor=1&start=0&end=1&resolve=%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "slash" and .status == "ok")'
 browser_sees 'any(.[]; .type == "complete" and .request == "slash" and .candidate == "/status")'
+browser_sees 'all(.[]; .type != "complete" or .candidate != "/takeover")'
 printf '%s\n' 'action=complete&request=files&text=%40browser-files%2F&cursor=15&start=0&end=15&resolve=%40browser-files%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "files" and .status == "ok")'
 browser_sees 'any(.[]; .type == "complete" and .request == "files" and .value == "browser-files/example.txt")'
@@ -116,16 +117,15 @@ browser_sees 'all(.[]; .type != "complete" or .request != "shell-file")'
 printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start=0&end=9&resolve=%40outside%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
 wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
-printf '%s\n' 'action=image_begin&id=observer-image&media_type=image%2Fpng&size=20' >&8
-wait_for browser_sees 'any(.[]; .type == "image_error" and .id == "observer-image")'
 printf '%s\n' 'action=send&text=%2Fwebui&request=status&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "note" and ((.data | @base64d) | startswith("Web UI is running at ")))'
-printf '%s\n' 'action=send&text=%2Fwebui+off&request=observer&request_seq=2' >&8
-wait_for browser_sees 'any(.[]; .type == "error" and .request == "observer")'
-curl -fsS "$url" >/dev/null
+printf '%s\n' 'action=send&text=%2Fmodel+gpt-6.1-sol&request=model&request_seq=2' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "model")'
+wait_for browser_sees 'any(.[]; .type == "delta" and .role == "note" and ((.data | @base64d) | contains("Model changed to") and contains("gpt-6.1-sol")))'
+wait_for has "$term/feed" 'Model changed to gpt-6.1-sol'
 [[ $(requests) == 0 ]]
-printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=3' >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
+printf '%s\n' 'action=send&text=%2Ftakeover&request=unavailable&request_seq=3' >&8
+wait_for browser_sees 'any(.[]; .type == "error" and .request == "unavailable" and .text == "Command unavailable in this view.")'
 base64 -d >"$root/browser-image.png" <<'EOF'
 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII=
 EOF
@@ -162,16 +162,18 @@ release
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "BROWSER_ANSWER")'
 wait_for has "$term/feed" 'BROWSER_ANSWER'
 wait_for has "$term/feed" 'EDITED_QUEUE_ANSWER'
+jq -se '.[0].model == "gpt-6.1-sol"' "$root/peer/requests.jsonl" >/dev/null
 contains "$root/peer/requests.jsonl" 'Revised queue text'
 absent "$root/peer/requests.jsonl" 'Original queue text'
 printf '%s\n' "$send" >&8
+printf '%s\n' 'action=send&text=%2Fhelp&request=help&request_seq=8' >&8
+wait_for browser_feed_has 'Workspace connections'
+if browser_feed_has '/takeover'; then fail 'Browser help exposed a terminal ownership command'; fi
 browser_close
 browser_start
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "BROWSER_ANSWER")'
 [[ $(requests) == 2 ]]
 
-printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
 plan '{"plan":["BROWSER DEMO ANSWER","BROWSER TYPE ANSWER"]}'
 exec 9<>"/dev/tcp/${prompt%:*}/${prompt##*:}"
 printf 'Browser demo ' >&9
@@ -188,9 +190,7 @@ wait_for browser_sees '[.[] | select(.type == "simulate_end")] | length == 2'
 printf '%s\n' 'action=send&text=Browser+demo+%E2%82%AC&request=demo&request_seq=2' >&8
 wait_for has "$term/feed" 'BROWSER DEMO ANSWER'
 
-# The TUI controller changes headless timing. The browser uses it after takeover.
-wait_for has "$term/message" 'Observing workspace.'
-send '/takeover\r'
+# The TUI keeps its controls while the browser uses the shared typing profile.
 wait_for tui_controls_workspace
 send '/remotetypesettings 2:50:1:s\r'
 expect 'Browser typing settings 2:50:1:s'
@@ -198,8 +198,6 @@ send '/remotetypesettings -1:0:0:q\r'
 expect 'Usage: /remotetypesettings'
 send '/typesettings\r'
 expect 'TUI typing settings 0:13:0:s'
-printf '%s\n' 'action=send&text=%2Ftakeover&request=takeback&request_seq=3' >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeback")'
 printf '%s\n' 'action=send&text=%2Ftype+Browser+slash+prompt&request=type&request_seq=4' >&8
 wait_for browser_sees '[.[] | select(.type == "simulate_end")] | length == 3'
 browser_sees 'any(.[]; .type == "simulate_begin" and .start == "2000" and .pace == "50" and .submit == "1000" and .mode == "s")'
@@ -210,8 +208,6 @@ wait_for has "$term/feed" 'BROWSER TYPE ANSWER'
 [[ $(requests) == 4 ]]
 
 # The web listener can stop while a provider response is held open.
-wait_for has "$term/message" 'Observing workspace.'
-send '/takeover\r'
 wait_for tui_controls_workspace
 send '!printf "COMMANDS_VIEW_%s\\n" LIVE\r'
 expect 'Shell command exited 0'
@@ -250,11 +246,11 @@ expect "Web UI is running at $url"
 browser_start
 wait_for commands_seen
 terminal_close
-# The browser receives control after the last TUI leaves a persistent owner.
+# The browser remains usable after the last TUI leaves a persistent owner.
 curl -fsS "$url" >/dev/null
 wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
-printf '%s\n' 'action=send&text=%2Ftype+Control+without+takeover&request=type-alone&request_seq=1' >&8
-wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Control without takeover")'
+printf '%s\n' 'action=send&text=%2Ftype+Browser+alone&request=type-alone&request_seq=1' >&8
+wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Browser alone")'
 plan '{"plan":["PERSISTENT BROWSER ANSWER"]}'
 printf '%s\n' 'action=send&text=Continue+without+a+terminal&request=alone&request_seq=2' >&8
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "PERSISTENT BROWSER ANSWER")'
@@ -304,8 +300,6 @@ shell_pid=
 exec 6>&-
 send '\033s'
 expect 'TUI shells are disabled'
-printf '%s\n' 'action=send&text=%2Ftakeover&request=takeover&request_seq=1' >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "takeover")'
 printf '%s\n' 'action=send&text=%2Ftype+Without+TCP&request=direct&request_seq=2' >&8
 wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Without TCP")'
 printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=3' >&8
@@ -361,6 +355,11 @@ jq -es 'length == 4 and
   (.[2].input | tostring | contains("Queued browser prompt")) and
   (.[3].input | tostring | contains("Edited terminal prompt")) and
   all(.[]; .input | tostring | contains("Private terminal draft") | not)' "$root/shared-requests.jsonl" >/dev/null
+plan '{"plan":[{"pause":true,"pause_text":"BROWSER CAN CANCEL\n\n","text":"MUST NOT FINISH"}]}'
+send 'Cancel this turn from the browser\r'; expect 'BROWSER CAN CANCEL'
+printf '%s\n' 'action=cancel' >&8
+expect 'agent turn was cancelled'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
 plan '{"plan":[{"pause":true,"pause_text":"LAST TUI TURN IN FLIGHT\n\n","text":"LAST TUI FINAL"}]}'
 send 'Finish this turn after I leave\r'
 wait_for has "$term/feed" 'LAST TUI TURN IN FLIGHT'
@@ -372,7 +371,7 @@ wait_for web_closed "$url"
 wait "$browser_pid"
 browser_pid=
 exec 8>&-
-[[ $(requests) == $((before + 5)) ]]
+[[ $(requests) == $((before + 6)) ]]
 run --list-all; ok
 id=$(awk 'NR==1 {print $1}' "$root/stdout")
 run --export "$id" --export-out "$root/last-tui.md"; ok

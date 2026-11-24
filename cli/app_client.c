@@ -442,7 +442,7 @@ int cai_cli_app_client_open_browser(const cai_app_client_config *config,
                                     cai_app_client **out, cai_error *error) {
   return open_client(config, now,
                      terminal ? cai_workspace_client_open_auxiliary
-                              : cai_workspace_client_open_passive,
+                              : cai_workspace_client_open_shared,
                      out, error);
 }
 int cai_app_client_prepare(cai_app_client *client, struct pollfd *fd,

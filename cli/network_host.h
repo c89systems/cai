@@ -18,7 +18,7 @@ typedef struct cai_cli_network_host_config {
 } cai_cli_network_host_config;
 int cai_cli_network_host_open(const cai_cli_network_host_config *,
                               cai_cli_network_host **, cai_error *);
-int cai_cli_network_host_receive(cai_cli_network_host *, uint64_t,
+int cai_cli_network_host_receive(cai_cli_network_host *, uint64_t, int shared,
                                  const cai_app_network_event *, cai_error *);
 void cai_cli_network_host_detach(cai_cli_network_host *, uint64_t);
 int cai_cli_network_host_fd(cai_cli_network_host *);

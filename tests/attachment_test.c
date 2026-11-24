@@ -213,6 +213,36 @@ static void sole_client_control(void) {
   assert(state(controller).controller == 0U);
   cai_attachment_controller_close(controller);
 }
+static void shared_session_control(void) {
+  cai_attachment_controller *controller = NULL;
+  uint64_t a, b, first, second, generation;
+  assert(cai_attachment_controller_open(NULL, &controller, NULL) == CAI_OK);
+  assert(cai_attachment_controller_ready(controller, 0U, NULL) == CAI_OK);
+  assert(cai_attachment_controller_attach_shared(controller, 1U, 0, &a, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_attach_shared(controller, 2U, 0, &b, NULL) ==
+         CAI_OK);
+  assert(state(controller).controller == 0U && state(controller).generation);
+  assert(cai_attachment_controller_attach(controller, 3U, &first, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_attach(controller, 4U, &second, NULL) ==
+         CAI_OK);
+  assert(state(controller).controller == first);
+  assert(cai_attachment_controller_takeover(controller, a, &generation, NULL) ==
+         CAI_ERR_INVALID);
+  assert(cai_attachment_controller_takeover(controller, second, &generation,
+                                            NULL) == CAI_OK);
+  assert(state(controller).controller == second);
+  assert(cai_attachment_controller_detach(controller, second, NULL) == CAI_OK);
+  assert(state(controller).controller == first);
+  assert(cai_attachment_controller_busy(controller, 1, NULL) == CAI_OK);
+  assert(cai_attachment_controller_detach(controller, first, NULL) == CAI_OK);
+  assert(state(controller).controller == 0U && state(controller).count == 2U);
+  assert(state(controller).stop_reason == CAI_ATTACHMENT_LAST_DETACHED);
+  assert(cai_attachment_controller_busy(controller, 0, NULL) == CAI_OK);
+  assert(state(controller).phase == CAI_ATTACHMENT_STOPPING);
+  cai_attachment_controller_close(controller);
+}
 static void timing(void) {
   cai_attachment_controller *controller = NULL;
   cai_attachment_config config;
@@ -473,6 +503,7 @@ int main(void) {
   draining();
   passive_lifetime();
   sole_client_control();
+  shared_session_control();
   timing();
   capacity_and_roles();
   invalid();

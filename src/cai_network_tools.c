@@ -256,8 +256,9 @@ static const network_tool tools[] = {
      network_list_tool},
     {"prompt_listener_info",
      "Get a selected frontend attachment's usable reply endpoint and explicit "
-     "reply-tool instructions. Omit attachment only for an unambiguous "
-     "controller. Endpoints belong to attachments, not saved sessions.",
+     "reply-tool instructions. Without an attachment ID, use the controlling "
+     "TUI's listener or a sole ready browser listener. Endpoints belong to "
+     "attachments, not saved sessions.",
      SCHEMA(ATTACHMENT, ""), prompt_listener_info_tool},
     {"prompt_send",
      "Request one TCP transfer by a selected controlling frontend. The backend "

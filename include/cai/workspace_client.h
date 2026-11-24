@@ -76,6 +76,10 @@ int cai_workspace_client_open(const cai_workspace_client_config *config,
 int cai_workspace_client_open_passive(const cai_workspace_client_config *,
                                       uint64_t, cai_workspace_client **,
                                       cai_error *);
+/** Connect as a shared session participant without acquiring control. */
+int cai_workspace_client_open_shared(const cai_workspace_client_config *,
+                                     uint64_t, cai_workspace_client **,
+                                     cai_error *);
 /** Connect a private PTY channel without competing for workspace control. */
 int cai_workspace_client_open_auxiliary(const cai_workspace_client_config *,
                                         uint64_t, cai_workspace_client **,

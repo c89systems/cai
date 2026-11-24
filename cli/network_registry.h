@@ -10,7 +10,8 @@ int cai_cli_network_registry_open(cai_cli_pouch *, const cai_cli_options *,
                                   cai_cli_network_registry **, cai_error *);
 int cai_cli_network_registry_listener(cai_cli_network_registry *, uint64_t,
                                       const cai_app_network_event *,
-                                      const char *, int, cai_error *);
+                                      const char *, const char *role,
+                                      cai_error *);
 void cai_cli_network_registry_remove(cai_cli_network_registry *, uint64_t);
 int cai_cli_network_registry_session(cai_cli_network_registry *, const char *,
                                      cai_error *);

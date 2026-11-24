@@ -483,6 +483,11 @@ int cai_workspace_client_open_passive(const cai_workspace_client_config *config,
                                       cai_error *error) {
   return open_client(config, now, CAI_WORKSPACE_PASSIVE, out, error);
 }
+int cai_workspace_client_open_shared(const cai_workspace_client_config *config,
+                                     uint64_t now, cai_workspace_client **out,
+                                     cai_error *error) {
+  return open_client(config, now, CAI_WORKSPACE_SHARED, out, error);
+}
 int cai_workspace_client_open_auxiliary(
     const cai_workspace_client_config *config, uint64_t now,
     cai_workspace_client **out, cai_error *error) {
@@ -615,7 +620,9 @@ int cai_workspace_client_begin(cai_workspace_client *client,
        header->kind != CAI_PROTOCOL_TYPING &&
        header->kind != CAI_PROTOCOL_NETWORK) ||
       (mutation && (client->state.phase != CAI_WORKSPACE_CONNECTED ||
-                    client->state.controller != client->state.attachment ||
+                    (client->state.controller != client->state.attachment &&
+                     !(client->mode == CAI_WORKSPACE_SHARED &&
+                       header->kind == CAI_PROTOCOL_CANCEL)) ||
                     header->generation != client->state.generation)))
     return cai_set_error(error, CAI_ERR_INVALID,
                          "workspace request is not currently admissible");
@@ -660,6 +667,8 @@ static int control(cai_workspace_client *client, cai_protocol_kind kind,
        client->state.phase != CAI_WORKSPACE_GREETING) ||
       (kind != CAI_PROTOCOL_DETACH && kind != CAI_PROTOCOL_DETACH_NOW &&
        generation != client->state.generation) ||
+      (client->mode == CAI_WORKSPACE_SHARED &&
+       (kind == CAI_PROTOCOL_TAKEOVER || kind == CAI_PROTOCOL_SHUTDOWN)) ||
       (kind == CAI_PROTOCOL_SHUTDOWN &&
        (client->state.phase != CAI_WORKSPACE_CONNECTED ||
         client->state.controller != client->state.attachment)))

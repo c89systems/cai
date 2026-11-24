@@ -6,11 +6,11 @@ attachment contract. The executable also offers a local browser client.
 Run `cai -x --web` to serve the Softline Web UI. Open the loopback URL from the
 `web_ready` log entry. The default port is allocated by the operating system.
 Use `cai -x --web-port 8090` for a fixed port. Browser tabs and terminals
-attach to the same owner and can both queue prompts and steer. Each keeps its
-own draft. One frontend at a time controls workspace settings and lifecycle
-actions. A sole frontend receives control automatically. Use `/takeover`
-when several frontends share an owner. The Web UI trusts local users
-and accepts same-origin browser connections to its IPv4 loopback listener.
+attach to the same owner and share prompts, steering and session settings.
+Each keeps its own draft. Browsers can change the model, reasoning effort or
+active session directly. Terminal control is negotiated among TUI attachments
+only. The Web UI trusts local users and accepts same-origin browser
+connections to its IPv4 loopback listener.
 
 The browser feed renders prompts, assistant Markdown, reasoning, tool
 receipts and output, reviewer and worker output, and turn diagnostics from
@@ -26,7 +26,8 @@ the running server alone. Automatic startup retains its normal lifetime rules.
 In a running standalone workspace, `/webui` shows the listener status.
 `/webui on` starts it and prints the URL. `/webui off` disconnects browser tabs
 and closes the listener while the workspace and any active turn continue.
-Observers can query the status. Starting and stopping require the controller.
+Browsers and the controlling TUI can start or stop it. Other TUIs can query
+its status.
 
 Use `--browser-shell` or `[agent] browser_shell = true` to allow browser
 shells. The default is off. Each browser shell runs its own PTY on the owner
@@ -44,8 +45,8 @@ Clipboard paste accepts PNG and JPEG. Softline captures the image and CAI
 sends bounded chunks over the owner protocol. The owner stores the bytes
 under `[paths] clipboard_dir` and returns the absolute path to insert into
 the draft. Set `--image-max-bytes BYTES` or `[agent] image_max_bytes` on the
-owner. Zero selects the 10 MiB default. An upload must come from the
-controller. Temporary files belong to the owner and are removed on
+owner. Zero selects the 10 MiB default. A browser or the controlling TUI may
+upload. Temporary files belong to the owner and are removed on
 cancellation, disconnect or validation failure.
 
 When Chromium and its matching ChromeDriver are available at configure time,
@@ -63,9 +64,10 @@ endpoint ownership remains until runtime/store shutdown. Core transport and
 application clients create no model runtime or SDK storage client.
 
 The executable supports persistent `-x` owners, quiet automatic startup,
-verified `-s` selectors and a Softline terminal attachment. One controller
-owns workspace controls. Other attachments can submit and edit prompts in the
-shared queue or explicitly take over. Drafts stay in their own editors. Native contexts use captured
+verified `-s` selectors and a Softline terminal attachment. One TUI holds
+terminal control. Other TUIs can submit and edit prompts in the shared queue
+or explicitly take over. Browsers can operate the session alongside the TUI.
+Drafts stay in their own editors. Native contexts use captured
 environment/directory views; configuration does not install `[env]` into the
 process. Interactive synchronous run now composes this owner and socket
 frontend while retaining callbacks on the calling thread. Temporary interactive
@@ -358,7 +360,7 @@ other backend settings constrain attachment through per-field fingerprints.
 | `--workspace-name NAME` | Assign the workspace discovery name when starting its server. |
 | `/workspace` | List available running workspaces and identify the current one. |
 | `/workspace SELECTOR` | Select an existing owner after verified discovery and handshake. Retain visited attachments until client quit; do not stop either owner or carry accepted inputs across workspaces. |
-| `/takeover` | Acquire control when multiple frontends share the owner. A sole frontend already has it. |
+| `/takeover` | Acquire terminal control when multiple TUIs share the owner. A sole TUI already has it. |
 | `/quit`, `/exit`, Alt-Q, terminal EOF | Detach. Alt-Q saves the local draft in prompt history. A nonpersistent TUI-started server finishes its current turn and stops when the last TUI leaves. Reattaching a terminal cancels pending shutdown. |
 | `/quit now`, `/quit force`, `/quit -f`, `/quit --force` | Detach immediately and skip the turn-completion wait for a nonpersistent server at last detach. |
 | `/terminate`, `/shutdown` | In the TUI, stop the workspace server even if it is persistent. Requires control. The terminal confirms the server has stopped before exiting. In batch input, `/terminate` is an immediate detach. |
@@ -399,10 +401,11 @@ never waits for an answer; `--force` still deletes its owned workspace.
 
 ## Control ownership and request outcomes
 
-The first frontend acquires control. Subsequent frontends observe. When the
-controller disconnects, the sole remaining frontend automatically acquires
-control. If several remain, control is vacant until one takes over. Private
-browser shell channels do not participate in control.
+The first TUI acquires control. Subsequent TUIs observe. When the controller
+disconnects, the sole remaining TUI automatically acquires control. If several
+remain, control is vacant until one takes over. Browser attachments can
+operate the shared session independently of terminal control. Each browser
+shell uses a private channel governed by the owner's shell policy.
 Takeover advances a server-owned control generation and broadcasts a role
 change. Every mutation carries that generation; pending unadmitted requests
 from the previous generation fail explicitly. Already durably admitted work
@@ -412,9 +415,10 @@ released through normal queue transitions without submitting its local draft.
 Viewers can request status, replay, catalogs and attachment-local settings.
 They can queue, steer, edit, promote and withdraw ordinary prompts through
 the shared queue. Revisions and edit holds protect pending items from stale
-edits. The controller retains model, goal, session, approval, shared shell,
-and shutdown controls. Graceful detach and abrupt socket loss use one cleanup
-path. Browser and TUI drafts stay local until submitted.
+edits. Models, goals, session selection and approvals are available to browsers
+and the controlling TUI. Terminal shutdown and shared shell recording use the
+controlling TUI. Graceful detach and abrupt socket loss use one cleanup path.
+Browser and TUI drafts stay local until submitted.
 
 Read-only slash queries and display preferences use that same accepted queue,
 with per-producer receipt settlement and normal feed/request seams. Observer
@@ -425,8 +429,9 @@ approval barrier, supply a provenance key, or change global queue state.
 Bare `/tier` cycles routing and is privileged. `/tier list` is a query.
 Changing controller generations releases the former controller's edits while
 preserving an unrelated observer's query draft. Stale generations remain
-invalid even for queries. Protocol cancellation, shared shell recording and
-prompt-history writes retain controller authority.
+invalid even for queries. Protocol cancellation accepts browsers and the
+controlling TUI. Shared shell recording and prompt-history writes retain
+terminal controller authority.
 
 Requests have stable attachment identity, monotonic request ID, selected
 session epoch and control generation. Distinguish received, durably
@@ -459,8 +464,8 @@ control later cannot cause the same rejected request ID to execute.
 ## CBOR and framing
 
 The workspace host accepts `HELLO` with zero metadata and the five-item array
-defined in [Startup identity requirements](workspace-wire-claims.md). The
-attachment's passive lifetime mode applies only on servers that opt in.
+defined in [Startup identity requirements](workspace-wire-claims.md). Servers
+opt in to passive lifetime behavior and shared session attachments separately.
 Identity fields are compared as chunks arrive, without gathering the greeting.
 Only successful record completion validates it. A completed greeting
 may wait while the application is STARTING; it acquires no authority until

@@ -12,7 +12,7 @@ typedef struct fixture {
   cai_sink *sink;
   char output[4096];
   size_t length, sends, cancels;
-  const char *arguments;
+  const char *operation, *arguments;
   int result;
 } fixture;
 static int get_scope(void *context, cai_cli_network_scope *scope,
@@ -48,7 +48,7 @@ static int capture(void *context, const void *bytes, size_t length,
 }
 static void *call(void *context) {
   fixture *f = context;
-  f->result = cai_cli_network_host_call(f->host, "prompt_send", f->arguments,
+  f->result = cai_cli_network_host_call(f->host, f->operation, f->arguments,
                                         f->sink, NULL);
   return NULL;
 }
@@ -92,6 +92,7 @@ static void *run(void *root) {
   callbacks.write = capture;
   callbacks.context = f;
   assert(cai_sink_from_callbacks(&callbacks, &f->sink, NULL) == CAI_OK);
+  f->operation = "prompt_send";
   f->arguments = "{\"address\":\"127.0.0.1:1234\",\"prompt\":\"hello\"}";
   /* A missing frontend fails before any action can be sent. */
   start(f);
@@ -104,7 +105,7 @@ static void *run(void *root) {
   event.header.conversation = 3U;
   event.flags = CAI_APP_NETWORK_CAN_SEND;
   event.address = event.advertise = "";
-  assert(cai_cli_network_host_receive(f->host, 1U, &event, NULL) == CAI_OK);
+  assert(cai_cli_network_host_receive(f->host, 1U, 0, &event, NULL) == CAI_OK);
   for (mode = 0U; mode < 5U; mode++) {
     size_t before = f->sends;
     start(f);
@@ -116,7 +117,8 @@ static void *run(void *root) {
     event.reason = "locally transmitted";
     if (mode == 0U) {
       event.header.request++;
-      assert(cai_cli_network_host_receive(f->host, 1U, &event, NULL) == CAI_OK);
+      assert(cai_cli_network_host_receive(f->host, 1U, 0, &event, NULL) ==
+             CAI_OK);
       assert(f->host->active !=
              NULL); /* An unrelated receipt cannot settle it. */
       event.header.request--;
@@ -129,7 +131,8 @@ static void *run(void *root) {
     else
       cai_cli_network_host_cancel(f->host);
     if (mode <= 1U)
-      assert(cai_cli_network_host_receive(f->host, 1U, &event, NULL) == CAI_OK);
+      assert(cai_cli_network_host_receive(f->host, 1U, 0, &event, NULL) ==
+             CAI_OK);
     else if (mode != 4U)
       assert(cai_cli_network_host_pump(f->host, NULL) == CAI_OK);
     join(f);
@@ -146,10 +149,25 @@ static void *run(void *root) {
       event.header.conversation = 3U;
       event.flags = CAI_APP_NETWORK_CAN_SEND;
       event.address = event.advertise = "";
-      assert(cai_cli_network_host_receive(f->host, 1U, &event, NULL) == CAI_OK);
+      assert(cai_cli_network_host_receive(f->host, 1U, 0, &event, NULL) ==
+             CAI_OK);
     }
   }
   assert(f->cancels == 3U);
+  memset(&event, 0, sizeof(event));
+  event.operation = CAI_APP_NETWORK_CAPABILITY;
+  event.header.attachment = 2U;
+  event.header.generation = f->scope.generation;
+  event.header.conversation = f->scope.epoch;
+  event.flags = CAI_APP_NETWORK_AVAILABLE;
+  event.address = event.advertise = "127.0.0.1:18345";
+  assert(cai_cli_network_host_receive(f->host, 2U, 1, &event, NULL) == CAI_OK);
+  f->scope.controller = 0U;
+  f->operation = "prompt_listener_info";
+  f->arguments = "{}";
+  start(f);
+  join(f);
+  assert(f->result == CAI_OK && strstr(f->output, "127.0.0.1:18345"));
   cai_cli_network_host_stop(f->host);
   assert(cai_cli_network_host_call(f->host, "prompt_send", f->arguments,
                                    f->sink, NULL) == CAI_ERR_INVALID);

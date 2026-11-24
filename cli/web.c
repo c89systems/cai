@@ -17,6 +17,7 @@
 #include <cai/app_client.h>
 #include <cai/dtg.h>
 #include <cai/skills.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -58,8 +59,8 @@ typedef struct web_owner {
   cai_net *prompt_listener;
   cai_cli_prompt_receipt prompt_receipt;
   knurl_watch *listener_watch, *prompt_watch;
-  web_peer *controller;
-  cai_input_scope receipt_scope;
+  web_peer *prompt_peer;
+  uint64_t receipt_session;
 } web_owner;
 
 typedef struct web_request {
@@ -97,7 +98,6 @@ struct web_peer {
   int watch_fd;
   int binding, subscribing, ready, closing;
   uint64_t binding_epoch, request_high, browser_high, control;
-  web_request takeover;
   web_request pending[WEB_REQUESTS];
   web_queue_row queue[WEB_QUEUE];
   size_t queue_count, queue_sent, queue_offset;
@@ -922,28 +922,9 @@ static int observe(void *context, const cai_app_client_event *event,
     return cai_cli_error(error, CAI_ERR_PROTOCOL,
                          "browser queue bind rejected");
   if (event->type == CAI_APP_CLIENT_CONTROL_RESULT) {
-    if (peer->takeover.sequence != 0U &&
-        peer->takeover.sequence == event->request) {
-      const char *reason =
-          input->result.code == CAI_OK ? NULL : input->result.reason;
-      peer->takeover.sequence = 0U;
-      if (reply(peer, peer->takeover.id, reason) != SL_OK)
-        return output_failure(error);
-    } else if (input->result.code != CAI_OK &&
-               reply(peer, NULL, input->result.reason) != SL_OK) {
+    if (input != NULL && input->result.code != CAI_OK &&
+        reply(peer, NULL, input->result.reason) != SL_OK)
       return output_failure(error);
-    }
-  } else if (event->type == CAI_APP_CLIENT_CONNECTION && peer->ready &&
-             event->state->transport.phase == CAI_WORKSPACE_CONNECTED) {
-    /* The workspace protocol confirms takeover with a correlated ROLE. */
-    if (peer->takeover.sequence != 0U &&
-        peer->takeover.sequence == event->request &&
-        event->state->transport.controller ==
-            event->state->transport.attachment) {
-      peer->takeover.sequence = 0U;
-      if (reply(peer, peer->takeover.id, NULL) != SL_OK)
-        return output_failure(error);
-    }
   } else if (event->type == CAI_APP_CLIENT_STATUS && peer->ready &&
              event->status->available) {
     return send_status(peer, event->status, error);
@@ -1066,8 +1047,6 @@ static int completion_action(web_peer *peer, const sl_www_request_t *message,
   if (completion.all || resolve[0] == '/') {
     for (i = 0U; rc == SL_OK && i < cai_cli_command_count(); ++i)
       rc = completion_item(cai_cli_command_at(i), &completion);
-    if (rc == SL_OK)
-      rc = completion_item("/takeover", &completion);
     if (rc == SL_OK && !completion.all)
       rc = cai_cli_theme_completions(completion_item, &completion);
   }
@@ -1343,30 +1322,22 @@ static int action(void *context, const sl_www_request_t *message) {
     if (sequence <= peer->browser_high)
       return SL_OK;
     peer->browser_high = sequence;
-    if (!edit && strcmp(text, "/takeover") == 0) {
-      if (peer->takeover.sequence != 0U)
-        return reply(peer, id, "Wait for the pending takeover.");
-      rc = cai_app_client_takeover(peer->client, ++peer->control,
-                                   scope.generation, &error);
-      if (rc == CAI_OK) {
-        peer->takeover.sequence = peer->control;
-        strcpy(peer->takeover.id, id);
-      }
-    } else {
-      if (edit) {
-        if (!positive(sl_www_field(message, "id"), &value))
-          return reply(peer, id, "Invalid queue item.");
-        request.item_id = value;
-        if (!positive(sl_www_field(message, "revision"), &value))
-          return reply(peer, id, "Invalid queue item revision.");
-        request.item_revision = value;
-      }
-      request.operation = edit ? CAI_INPUT_REPLACE : CAI_INPUT_OFFER;
-      request.intent = strcmp(operation, "steer") == 0 ? CAI_INPUT_STEERING
-                                                       : CAI_INPUT_QUEUED;
-      request.text = text;
-      rc = track_request(peer, &scope, id, &request, &error);
+    if (strncmp(text, "/takeover", 9U) == 0 &&
+        (text[9] == '\0' || isspace((unsigned char)text[9])))
+      return reply(peer, id, "Command unavailable in this view.");
+    if (edit) {
+      if (!positive(sl_www_field(message, "id"), &value))
+        return reply(peer, id, "Invalid queue item.");
+      request.item_id = value;
+      if (!positive(sl_www_field(message, "revision"), &value))
+        return reply(peer, id, "Invalid queue item revision.");
+      request.item_revision = value;
     }
+    request.operation = edit ? CAI_INPUT_REPLACE : CAI_INPUT_OFFER;
+    request.intent =
+        strcmp(operation, "steer") == 0 ? CAI_INPUT_STEERING : CAI_INPUT_QUEUED;
+    request.text = text;
+    rc = track_request(peer, &scope, id, &request, &error);
   } else
     return reply(peer, id, "Action unavailable in this view.");
   result = rc == CAI_OK
@@ -1467,8 +1438,7 @@ static void release_peer(void *context) {
 static int prompt_scope(web_peer *peer, cai_app_client_state *state) {
   return peer != NULL && peer->ready && !peer->closing &&
          cai_app_client_get_state(peer->client, state, NULL) == CAI_OK &&
-         state->ready && state->transport.phase == CAI_WORKSPACE_CONNECTED &&
-         state->transport.attachment == state->transport.controller;
+         state->ready && state->transport.phase == CAI_WORKSPACE_CONNECTED;
 }
 
 static int browser_type(web_peer *peer, const char *text) {
@@ -1533,12 +1503,12 @@ static int capability(web_peer *peer, const cai_app_client_state *state,
   return CAI_OK;
 }
 
-static void remove_controller(web_peer *peer) {
-  if (peer->owner->controller == peer) {
-    peer->owner->controller = NULL;
+static void release_prompt_peer(web_peer *peer) {
+  if (peer->owner->prompt_peer == peer) {
+    peer->owner->prompt_peer = NULL;
     if (peer->owner->prompt_receipt.peer != NULL)
       finish_receipt(peer->owner, "Browser TCP prompt discarded: attachment "
-                                  "authority or active session changed.");
+                                  "or active session changed.");
   }
 }
 
@@ -1560,7 +1530,7 @@ static void close_peer(web_peer *peer, unsigned short code) {
   if (peer->closing)
     return;
   peer->closing = 1;
-  remove_controller(peer);
+  release_prompt_peer(peer);
   unwatch(peer);
   cai_app_client_close(peer->client);
   peer->client = NULL;
@@ -1591,17 +1561,16 @@ static int synchronize_terminal(web_peer *peer, cai_error *error) {
 static void receipt_ready(knurl_watch *watch, unsigned int events,
                           void *context) {
   web_owner *owner = context;
-  web_peer *peer = owner->controller;
+  web_peer *peer = owner->prompt_peer;
   cai_app_client_state state;
   const char *reason = NULL;
   int rc;
   (void)watch;
   (void)events;
   if (!prompt_scope(peer, &state) ||
-      owner->receipt_scope.conversation != state.conversation ||
-      owner->receipt_scope.generation != state.transport.generation) {
-    finish_receipt(owner, "Browser TCP prompt discarded: attachment authority "
-                          "or active session changed.");
+      owner->receipt_session != state.conversation) {
+    finish_receipt(owner, "Browser TCP prompt discarded: attachment or "
+                          "active session changed.");
     return;
   }
   rc = cai_cli_prompt_receipt_read(&owner->prompt_receipt, &reason);
@@ -1628,14 +1597,13 @@ static void listener_ready(knurl_watch *watch, unsigned int events,
         socket == NULL)
       break;
     if (owner->prompt_receipt.peer != NULL ||
-        !prompt_scope(owner->controller, &state) ||
+        !prompt_scope(owner->prompt_peer, &state) ||
         cai_cli_prompt_receipt_begin(&owner->prompt_receipt, socket) != 0) {
       cai_net_close(socket, 1);
       continue;
     }
-    owner->receipt_scope.conversation = state.conversation;
-    owner->receipt_scope.generation = state.transport.generation;
-    if (knurl_loop_watch(knurl_websocket_loop(owner->controller->ws),
+    owner->receipt_session = state.conversation;
+    if (knurl_loop_watch(knurl_websocket_loop(owner->prompt_peer->ws),
                          cai_net_fd(socket), KNURL_READABLE, receipt_ready,
                          NULL, owner, &owner->prompt_watch, NULL) != KNURL_OK)
       finish_receipt(owner, "Cannot watch browser TCP prompt connection.");
@@ -1679,11 +1647,11 @@ static void step(web_peer *peer, int pump) {
     memset(&state, 0, sizeof(state));
     available = prompt_scope(peer, &state) && peer->typing_ready;
     if (available) {
-      if (peer->owner->controller != NULL && peer->owner->controller != peer)
-        remove_controller(peer->owner->controller);
-      peer->owner->controller = peer;
+      if (peer->owner->prompt_peer == NULL)
+        peer->owner->prompt_peer = peer;
+      available = peer->owner->prompt_peer == peer;
     } else
-      remove_controller(peer);
+      release_prompt_peer(peer);
     if (state.transport.phase == CAI_WORKSPACE_CONNECTED && !peer->closing)
       rc = capability(peer, &state, available, &error);
   }
@@ -1816,7 +1784,7 @@ static void closed(knurl_websocket *ws, const knurl_websocket_outcome *outcome,
   if (!outcome->opened || peer == NULL)
     return;
   --peer->owner->peers;
-  remove_controller(peer);
+  release_prompt_peer(peer);
   unwatch(peer);
   cai_app_client_close(peer->client);
   release_peer(peer);

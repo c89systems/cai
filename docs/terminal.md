@@ -275,7 +275,8 @@ Ordinary `cai` attaches to an existing owner or quietly starts a nonpersistent o
 `cai -s NAME` attaches to an existing owner by name, workspace path or stable ID.
 `/workspace` lists running owners; `/workspace SELECTOR` switches the frontend.
 Drafts, accepted input and recall stay with their original workspace and session.
-One attachment controls the owner; other attachments observe until explicit `/takeover`.
+One TUI controls the owner. Other TUIs observe until explicit `/takeover`.
+Browsers can operate the shared session independently of the terminal role.
 `/shutdown` stops the selected server; `/quit` detaches all visited workspaces.
 A persistent server continues after the last detach.
 An ordinary last detach from a nonpersistent server waits for durable completion of the current turn, including an active review or export. It does not start another queued turn or automatic goal continuation. The frontend exits immediately; a new authenticated attachment cancels pending shutdown. Alt-Q and Ctrl-D on an empty draft use this same path. Force quit skips the wait but leaves persistent servers and servers with other attachments running.

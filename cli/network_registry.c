@@ -417,7 +417,7 @@ int cai_cli_network_registry_open(cai_cli_pouch *pouch,
 int cai_cli_network_registry_listener(cai_cli_network_registry *r,
                                       uint64_t attachment,
                                       const cai_app_network_event *event,
-                                      const char *session, int controller,
+                                      const char *session, const char *role,
                                       cai_error *error) {
   endpoint_record *record;
   if (r == NULL)
@@ -451,9 +451,9 @@ int cai_cli_network_registry_listener(cai_cli_network_registry *r,
   record->host_local = !strncmp(record->advertised, "127.", 4U) ||
                        !strncmp(record->advertised, "[::1]:", 6U);
   snprintf(record->session_id, sizeof(record->session_id), "%s", session);
-  strcpy(record->role, controller ? "controller" : "observer");
-  record->available =
-      controller && (event->flags & CAI_APP_NETWORK_AVAILABLE) != 0U;
+  snprintf(record->role, sizeof(record->role), "%s", role);
+  record->available = strcmp(role, "observer") != 0 &&
+                      (event->flags & CAI_APP_NETWORK_AVAILABLE) != 0U;
   return save(r, record, 0, error);
 }
 void cai_cli_network_registry_remove(cai_cli_network_registry *r,

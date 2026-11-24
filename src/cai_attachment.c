@@ -11,7 +11,7 @@ struct cai_attachment_controller {
   cai_attachment_state state;
   uint64_t slots[CAI_ATTACHMENT_LIMIT];
   unsigned char keeps_alive[CAI_ATTACHMENT_LIMIT];
-  unsigned char auxiliary[CAI_ATTACHMENT_LIMIT];
+  unsigned char noncontrolling[CAI_ATTACHMENT_LIMIT];
   size_t keepers, clients;
   uint64_t serial, now, timeout;
   int busy;
@@ -106,7 +106,7 @@ int cai_attachment_controller_ready(cai_attachment_controller *controller,
   return CAI_OK;
 }
 static int attach(cai_attachment_controller *controller, uint64_t now_ms,
-                  int keeps_alive, int auxiliary, uint64_t *id,
+                  int keeps_alive, int noncontrolling, uint64_t *id,
                   cai_error *error) {
   size_t i;
   int rc = owner(controller, error);
@@ -124,7 +124,7 @@ static int attach(cai_attachment_controller *controller, uint64_t now_ms,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "server is not ready for attachments");
   if (controller->serial == UINT64_MAX ||
-      (!auxiliary && controller->clients == 0U &&
+      (!noncontrolling && controller->clients == 0U &&
        controller->state.generation == UINT64_MAX) ||
       controller->state.count == CAI_ATTACHMENT_LIMIT)
     return cai_set_error(error, CAI_ERR_LIMIT,
@@ -134,14 +134,14 @@ static int attach(cai_attachment_controller *controller, uint64_t now_ms,
       break;
   *id = controller->slots[i] = ++controller->serial;
   ++controller->state.count;
-  controller->auxiliary[i] = (unsigned char)auxiliary;
+  controller->noncontrolling[i] = (unsigned char)noncontrolling;
   controller->keeps_alive[i] = (unsigned char)keeps_alive;
   if (keeps_alive) {
     ++controller->keepers;
     controller->state.stop_reason = CAI_ATTACHMENT_NOT_STOPPED;
     controller->state.deadline_ms = 0U;
   }
-  if (!auxiliary && ++controller->clients == 1U) {
+  if (!noncontrolling && ++controller->clients == 1U) {
     controller->state.controller = *id;
     ++controller->state.generation;
   }
@@ -156,6 +156,14 @@ int cai_attachment_controller_attach_passive(
     cai_attachment_controller *controller, uint64_t now_ms, uint64_t *id,
     cai_error *error) {
   return attach(controller, now_ms, 0, 0, id, error);
+}
+int cai_attachment_controller_attach_shared(
+    cai_attachment_controller *controller, uint64_t now_ms, int keep_alive,
+    uint64_t *id, cai_error *error) {
+  int rc = attach(controller, now_ms, keep_alive != 0, 1, id, error);
+  if (rc == CAI_OK && controller->state.generation == 0U)
+    controller->state.generation = 1U;
+  return rc;
 }
 int cai_attachment_controller_attach_auxiliary(
     cai_attachment_controller *controller, uint64_t now_ms, uint64_t *id,
@@ -174,7 +182,7 @@ static int detach(cai_attachment_controller *controller, uint64_t id, int force,
     return cai_set_error(error, CAI_ERR_INVALID, "attachment is not connected");
   controller->slots[slot] = 0U;
   --controller->state.count;
-  if (!controller->auxiliary[slot]) {
+  if (!controller->noncontrolling[slot]) {
     --controller->clients;
     next = controller->state.controller;
     if (next == id)
@@ -183,7 +191,7 @@ static int detach(cai_attachment_controller *controller, uint64_t id, int force,
         controller->state.phase == CAI_ATTACHMENT_READY &&
         controller->state.generation != UINT64_MAX)
       for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i)
-        if (controller->slots[i] != 0U && !controller->auxiliary[i]) {
+        if (controller->slots[i] != 0U && !controller->noncontrolling[i]) {
           next = controller->slots[i];
           break;
         }
@@ -236,7 +244,7 @@ int cai_attachment_controller_takeover(cai_attachment_controller *controller,
   if (rc != CAI_OK)
     return rc;
   slot = find(controller, id);
-  if (generation == NULL || slot < 0 || controller->auxiliary[slot] ||
+  if (generation == NULL || slot < 0 || controller->noncontrolling[slot] ||
       controller->state.phase != CAI_ATTACHMENT_READY)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "takeover requires a connected ready attachment");

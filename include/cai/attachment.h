@@ -65,6 +65,10 @@ int cai_attachment_controller_attach(cai_attachment_controller *controller,
  * server's nonpersistent lifetime or cancelling a pending drain. */
 int cai_attachment_controller_attach_passive(cai_attachment_controller *,
                                              uint64_t, uint64_t *, cai_error *);
+/** Attach a session participant without entering controller election. */
+int cai_attachment_controller_attach_shared(cai_attachment_controller *,
+                                            uint64_t, int keep_alive,
+                                            uint64_t *, cai_error *);
 /** Admit a side channel that participates in neither control nor lifetime. */
 int cai_attachment_controller_attach_auxiliary(cai_attachment_controller *,
                                                uint64_t, uint64_t *,

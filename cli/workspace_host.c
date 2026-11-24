@@ -36,6 +36,7 @@ typedef struct host_peer {
   unsigned long long prompt_position;
   char prompt_reason[192];
   int detached, binding, managed_delivery;
+  int shared;
   uint64_t cancel_request, cancel_generation, cancel_conversation;
   int cancel_code;
   char cancel_reason[192];
@@ -148,12 +149,12 @@ int cai_cli_workspace_host_type(cai_cli_workspace_host *host, const char *text,
   if (host == NULL)
     return CAI_OK;
   rc = cai_workspace_server_get_state(host->server, &state, error);
-  if (rc != CAI_OK || state.controller == 0U)
+  if (rc != CAI_OK || state.phase != CAI_ATTACHMENT_READY)
     return rc;
   for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
     host_peer *peer = &host->peers[i];
     size_t pending;
-    if (peer->attachment == state.controller && peer->typing_subscribed &&
+    if (peer->shared && peer->attachment != 0U && peer->typing_subscribed &&
         !peer->detached &&
         cai_workspace_server_pending(host->server, peer->attachment, &pending,
                                      NULL) == CAI_OK &&
@@ -534,6 +535,10 @@ static int send_image(host_peer *peer, const cai_protocol_header *request,
   return send_message(peer, &reply, error);
 }
 
+/** Browser peers may operate the session without joining TUI election. */
+static int authorize_session_control(host_peer *peer, uint64_t generation,
+                                     cai_error *error);
+
 static int image_request(host_peer *peer, const cai_cli_input_wire_message *m,
                          cai_error *error) {
   cai_cli_workspace_host *host = peer->host;
@@ -553,8 +558,7 @@ static int image_request(host_peer *peer, const cai_cli_input_wire_message *m,
     return CAI_OK;
   }
   cai_error_init(&local);
-  rc = cai_workspace_server_authorize(host->server, peer->attachment,
-                                      h->generation, &local);
+  rc = authorize_session_control(peer, h->generation, &local);
   if (rc == CAI_OK && host->input != NULL)
     rc = cai_input_controller_conversation(host->input, &session, &local);
   if (rc == CAI_OK && (session == 0U || h->conversation != session))
@@ -610,7 +614,7 @@ static int expire_image(host_peer *peer, const cai_attachment_state *state,
   if (peer->upload == NULL ||
       (now < peer->image_deadline &&
        state->generation == peer->image_generation &&
-       state->controller == peer->attachment &&
+       (peer->shared || state->controller == peer->attachment) &&
        peer->host->status.conversation == peer->image_session))
     return CAI_OK;
   memset(&h, 0, sizeof(h));
@@ -728,7 +732,8 @@ static int authorize(void *context, const cai_input_admission *a,
       state.phase != CAI_ATTACHMENT_READY || a->generation != state.generation)
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "attachment is stale or stopping");
-  if (state.controller != a->attachment && !observer_request(a))
+  if (!host->peers[i].shared && state.controller != a->attachment &&
+      !observer_request(a))
     return cai_cli_error(
         error, CAI_ERR_INVALID,
         "attachment is observing; use /takeover to change shared state");
@@ -750,6 +755,30 @@ static int authorize_control(cai_cli_workspace_host *host, uint64_t attachment,
         host->admission.authorize(host->admission.authorize_context, &a, error);
   }
   return rc;
+}
+
+static int authorize_session_control(host_peer *peer, uint64_t generation,
+                                     cai_error *error) {
+  cai_cli_workspace_host *host = peer->host;
+  cai_attachment_state state;
+  cai_input_admission admission;
+  int rc;
+  if (!peer->shared)
+    return authorize_control(host, peer->attachment, generation, error);
+  rc = cai_workspace_server_get_state(host->server, &state, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (peer->detached || state.phase != CAI_ATTACHMENT_READY ||
+      state.generation != generation)
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "attachment is stale or stopping");
+  if (host->admission.authorize == NULL)
+    return CAI_OK;
+  memset(&admission, 0, sizeof(admission));
+  admission.attachment = peer->attachment;
+  admission.generation = generation;
+  return host->admission.authorize(host->admission.authorize_context,
+                                   &admission, error);
 }
 
 static int finish_pty_capture(host_peer *peer, int code,
@@ -1187,6 +1216,8 @@ static int message(void *context, const cai_workspace_server_event *event,
                            "workspace input attachment limit reached");
     peer->host = host;
     peer->attachment = event->attachment;
+    peer->shared =
+        cai_workspace_server_is_shared(host->server, event->attachment);
     return CAI_OK;
   }
   if (event->type == CAI_WORKSPACE_DETACHED) {
@@ -1219,7 +1250,7 @@ static int message(void *context, const cai_workspace_server_event *event,
                                      error);
     return rc == CAI_OK && network != NULL
                ? cai_cli_network_host_receive(host->network, peer->attachment,
-                                              network, error)
+                                              peer->shared, network, error)
                : rc;
   }
   if (event->message->header->kind == CAI_PROTOCOL_HISTORY_GET ||
@@ -1246,7 +1277,7 @@ static int message(void *context, const cai_workspace_server_event *event,
       if (rc != CAI_OK)
         cai_cli_error(&local, rc, peer->cancel_reason);
     } else {
-      rc = authorize_control(host, peer->attachment, h->generation, &local);
+      rc = authorize_session_control(peer, h->generation, &local);
       if (rc == CAI_OK)
         rc =
             host->input != NULL
@@ -1604,6 +1635,8 @@ int cai_cli_workspace_host_open(
     rc = cai_workspace_server_open(&config, &host->server, error);
   if (rc == CAI_OK && bridge != NULL && bridge->terminal_lifetime)
     rc = cai_workspace_server_allow_passive(host->server, error);
+  if (rc == CAI_OK && bridge != NULL && bridge->web != NULL)
+    rc = cai_workspace_server_allow_shared(host->server, error);
   if (rc == CAI_OK)
     rc = publish(host, error);
   if (rc != CAI_OK)
