@@ -150,7 +150,7 @@
       add_test(NAME cai_cli_web_browser COMMAND bash
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_browser_test.sh"
         "$<TARGET_FILE:cai_cli>" "${CAI_TEST_CHROMIUM}" "${CAI_TEST_CHROMEDRIVER}")
-      set_tests_properties(cai_cli_web_browser PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77 LABELS "cli;local;offline")
+      set_tests_properties(cai_cli_web_browser PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77 LABELS "cli;local;offline")
     endif()
     add_test(NAME cai_cli_web_startup COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_web_startup_test.sh" "$<TARGET_FILE:cai_cli>")

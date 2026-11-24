@@ -57,6 +57,10 @@ typedef struct host_peer {
   cai_cli_image_upload *upload;
   uint64_t image_id, image_generation, image_session, image_deadline;
 } host_peer;
+typedef struct commands_session {
+  struct commands_session *next;
+  char id[CAI_AGENT_SESSION_ID_MAX];
+} commands_session;
 struct cai_cli_workspace_host {
   cai_workspace_server *server;
   cai_app_bridge *bridge;
@@ -66,6 +70,7 @@ struct cai_cli_workspace_host {
   unsigned char *commands;
   uint64_t commands_end;
   int commands_cr;
+  commands_session *commands_sessions;
   cai_cli_typing typing;
   const char *clipboard_directory;
   size_t image_limit;
@@ -181,6 +186,28 @@ void cai_cli_workspace_host_commands(cai_cli_workspace_host *host, int text,
     host->commands[host->commands_end++ % COMMANDS_CAPACITY] = byte;
     host->commands_cr = byte == '\r';
   }
+}
+
+int cai_cli_workspace_host_commands_session(cai_cli_workspace_host *host,
+                                            const char *id) {
+  commands_session *session;
+  size_t length;
+  if (host == NULL)
+    return 0;
+  for (session = host->commands_sessions; session != NULL;
+       session = session->next)
+    if (strcmp(session->id, id) == 0)
+      return 0;
+  length = strlen(id) + 1U;
+  if (length > sizeof(session->id))
+    return 0;
+  session = malloc(sizeof(*session));
+  if (session == NULL)
+    return 0;
+  memcpy(session->id, id, length);
+  session->next = host->commands_sessions;
+  host->commands_sessions = session;
+  return 1;
 }
 
 static int commands_pending(const host_peer *peer) {
@@ -1994,6 +2021,7 @@ void cai_cli_workspace_host_stop(cai_cli_workspace_host *host) {
   }
 }
 void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
+  commands_session *session;
   size_t i;
   if (host != NULL) {
     cai_cli_workspace_host_network_close(host);
@@ -2012,6 +2040,10 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
     }
     cai_workspace_server_close(host->server);
     cai_cli_status_cleanup(&host->status);
+    while ((session = host->commands_sessions) != NULL) {
+      host->commands_sessions = session->next;
+      free(session);
+    }
     free(host->commands);
     free(host);
   }

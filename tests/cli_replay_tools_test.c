@@ -32,6 +32,29 @@ static int capture(void *context, const void *bytes, size_t count,
 static int markdown(void *context, const char *bytes, size_t count) {
   return capture(context, bytes, count, NULL) == CAI_OK ? 0 : -1;
 }
+static int capture_command(void *context, const cai_agent_runtime_event *event,
+                           cai_error *error) {
+  char status[64];
+  int length;
+  switch (event->type) {
+  case CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED:
+    capture(context, "$ ", 2U, error);
+    capture(context, event->data, event->data_length, error);
+    return capture(context, "\n", 1U, error);
+  case CAI_AGENT_EVENT_TERMINAL_OUTPUT:
+    return capture(context, event->data, event->data_length, error);
+  case CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED:
+    length = event->terminal_has_signal
+                 ? snprintf(status, sizeof(status), "[signal %lld]\n",
+                            event->terminal_signal)
+                 : snprintf(status, sizeof(status), "[exit %lld]\n",
+                            event->terminal_exit_code);
+    return capture(context, status, (size_t)length, error);
+  default:
+    assert(0);
+    return CAI_ERR_INVALID;
+  }
+}
 static void open_fixture(fixture *f, int full) {
   cai_sink_callbacks sink;
   cai_tool_display_config config;
@@ -86,6 +109,9 @@ static int record(fixture *f, const char *session, const char *id,
                                        f->mode, 72U, markdown, NULL, f,
                                        &handled, &f->error);
       assert(handled);
+    } else if (f->phase == 3) {
+      rc = cai_cli_replay_tools_commands(&f->tools, &r, capture_command, f,
+                                         &f->error);
     } else {
       rc = cai_cli_replay_tools_render(f->tools, &r, f->display, f->mode, 72U,
                                        markdown, NULL, f, &handled, &f->error);
@@ -98,6 +124,38 @@ static int record(fixture *f, const char *session, const char *id,
 }
 #define FEED(s, id, tool, kind, field, data, step)                             \
   assert(record(&f, s, id, tool, kind, field, data, step) == CAI_OK)
+static void workspace_commands(void) {
+  fixture *f = calloc(1U, sizeof(*f));
+  assert(f != NULL);
+  f->phase = 3;
+  cai_error_init(&f->error);
+  assert(record(f, "parent", "exec", "exec_command", "tool.arguments", "data",
+                "{\"cmd\":\"run pipes\"}", 1U) == CAI_OK);
+  assert(record(f, "parent", "exec", "exec_command", "tool.output", "data",
+                "{\"session_id\":\"terminal-1\",\"command_id\":2,"
+                "\"output_offset\":0,\"output\":\"one\\n\"}",
+                1U) == CAI_OK);
+  assert(record(f, "parent", "busy", "exec_command", "tool.output", "data",
+                "{\"accepted\":false,\"session_id\":\"terminal-1\","
+                "\"command_id\":2,\"output\":\"ignored\"}",
+                1U) == CAI_OK);
+  assert(record(f, "child", "exec", "exec_command", "tool.arguments", "data",
+                "{\"cmd\":\"child command\"}", 1U) == CAI_OK);
+  assert(record(f, "child", "exec", "exec_command", "tool.output", "data",
+                "{\"session_id\":\"terminal-1\",\"command_id\":2,"
+                "\"exit_code\":0,\"signal\":0,\"output\":\"\"}",
+                1U) == CAI_OK);
+  assert(record(f, "parent", "poll", "write_stdin", "tool.output", "data",
+                "{\"session_id\":\"terminal-1\",\"command_id\":2,"
+                "\"signal\":2,\"output_offset\":0,"
+                "\"output\":\"one\\n\\u03bb\\n\"}",
+                1U) == CAI_OK);
+  assert(strcmp(f->text, "$ run pipes\none\n$ child command\n[exit 0]\n"
+                         "λ\n[signal 2]\n") == 0);
+  close_fixture(f);
+  free(f);
+}
+
 static void commands(int full, size_t step) {
   fixture f;
   int phase;
@@ -628,6 +686,7 @@ static void network_chunks(void) {
   free(body);
 }
 int main(void) {
+  workspace_commands();
   network_chunks();
   live_ranges();
   call_timestamps();

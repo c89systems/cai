@@ -16,6 +16,12 @@ int cai_cli_replay_tools_live(cai_cli_replay_tools *,
  * Finish a preceding Markdown document before following it; other tool-body
  * chunks retain their parser until a semantic boundary or display receipt. */
 int cai_cli_replay_tools_command_output(const cai_execution_record *);
+/** Decode saved runner results into command start, output and exit events for
+ * the workspace Commands view. One decoder belongs to one restoration pass. */
+int cai_cli_replay_tools_commands(cai_cli_replay_tools **,
+                                  const cai_execution_record *,
+                                  cai_agent_runtime_event_fn, void *,
+                                  cai_error *);
 /* Index only bounded labels/status, never tool output. Older selected turns
  * can be evicted while the normal recovery/index pass advances. */
 int cai_cli_replay_tools_index(cai_cli_replay_tools **tools,

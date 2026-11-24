@@ -32,10 +32,14 @@ int cai_cli_workspace_host_type(cai_cli_workspace_host *, const char *,
                                 int *offered, cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
                                 int tui_disabled, int browser_enabled);
-/** Append to the live, bounded workspace Commands view on the owner loop.
+/** Append to the bounded workspace Commands view on the owner loop.
  * Text is a display heading. Raw subprocess bytes retain terminal controls. */
 void cai_cli_workspace_host_commands(cai_cli_workspace_host *, int text,
                                      const void *, size_t);
+/** Register a session with this workspace feed. Returns one on first use,
+ * before either replay or live output from the session is appended. */
+int cai_cli_workspace_host_commands_session(cai_cli_workspace_host *,
+                                            const char *);
 void cai_cli_workspace_host_images(cai_cli_workspace_host *, const char *,
                                    size_t);
 /** Owner work remains busy through its durable terminal record and settlement.

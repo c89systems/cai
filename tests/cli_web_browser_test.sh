@@ -16,6 +16,7 @@ finish_browser() {
         output:e.querySelector(".feed-text")?.textContent,
         text:e.querySelector(".body")?.textContent.slice(0,80)
       }));' >&2 || :
+      evaluate 'return [...document.querySelectorAll("#transcripts .xterm-rows > div")].map(row => row.textContent);' >&2 || :
     fi
     curl -fsS --max-time 2 -X DELETE "$driver_url/session/$session" >/dev/null 2>&1 || :
   fi
@@ -37,18 +38,21 @@ plan "$(jq -nc --arg patch "$patch" --arg command "$command" --arg interrupt "$i
         {tool:"exec_command",arguments:{cmd:$interrupt,yield_time_ms:0}},
         {tool:"apply_patch",arguments:$patch},
         "**Browser Markdown rendered.**","**Second session ready.**"]}')"
-"${base[@]}" -x -N --terminal --foreground --runtime-dir "$root/run" --web --prompt-listener 0 \
-  --remote-type-settings 0:0:0:q >"$root/server.out" 2>"$root/server.log" &
-server_pid=$!
+start_server() {
+  "${base[@]}" -x "$@" --terminal --foreground --runtime-dir "$root/run" --web --prompt-listener 0 \
+    --remote-type-settings 0:0:0:q >"$root/server.out" 2>"$root/server.log" &
+  server_pid=$!
+  wait_for has "$root/server.log" '"event":"web_ready"'
+  url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
+}
+start_server -N
 "$driver" --port=0 --verbose --enable-chrome-logs >"$root/driver.log" 2>&1 &
 driver_pid=$!
-wait_for has "$root/server.log" '"event":"web_ready"'
 driver_port() {
   sed -nE 's/.*(started successfully|successfully started) on port ([0-9]+).*/\2/p' "$root/driver.log"
 }
 driver_ready() { port=$(driver_port); [[ -n $port ]]; }
 wait_for driver_ready
-url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
 listener=$(jq -er 'select(.event == "web_ready") | .prompt_listener' "$root/server.log")
 driver_url="http://127.0.0.1:$port"
 post() {
@@ -81,8 +85,13 @@ wait_for satisfied 'const feed = document.getElementById("messages");
   const running = labels.find(e => e.textContent.startsWith("Running "));
   return !labels.some(e => e.textContent.startsWith("Ran ")) &&
     running?.closest(".feed-card").querySelector(".feed-text")?.textContent === "command started\n";'
+evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
+wait_for satisfied 'return document.querySelector("#transcripts .xterm-rows")?.textContent.includes("command started") === true;'
 touch "$work/command-release"
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Browser Markdown rendered.")'
+wait_for satisfied 'const commands = document.querySelector("#transcripts .xterm-rows")?.textContent || "";
+  return commands.includes("command-release") && commands.includes("command finished");'
+evaluate 'document.getElementById("transcript-close").click();' >/dev/null
 jq -es 'length == 4 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
 feed_rendered='const feed = document.getElementById("messages");
   const diff = feed.querySelector(".feed-diff");
@@ -137,7 +146,7 @@ send_browser '/background'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Background commands:")'
 split="printf 'split %s\\n' first; while [ ! -f release-split ]; do sleep .02; done; printf 'split %s\\n' last; while [ ! -f release-visible ]; do sleep .02; done; printf 'split %s\\n' continued; kill -s INT \$\$"
 plan "$(jq -nc --arg split "$split" '{
-  plan:[{tool:"exec_command",arguments:{cmd:$split,yield_time_ms:100}},
+  plan:[{tool:"exec_command",arguments:{cmd:$split,tty:true,yield_time_ms:100}},
         {reasoning:["**Checking the continued command**"],
          tool:"write_stdin",arguments:{session_id:"terminal-3",chars:"",yield_time_ms:800}},
         {reasoning:["**Checking the final result**\n\nVisible reasoning belongs here."],
@@ -173,6 +182,34 @@ wait_for satisfied "$split_rendered"
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
   document.getElementById("activity").textContent === "Ready" && !document.getElementById("prompt").disabled'
 
+# A fresh headless process must fill Commands from the same saved session.
+kill -TERM "$server_pid"
+wait "$server_pid"
+server_pid=
+start_server
+wait_for has "$root/server.log" '"event":"workspace_ready"'
+restored_session=$(jq -er 'select(.event == "workspace_ready") | .session_id' "$root/server.log")
+post "session/$session/url" "$(jq -nc --arg url "$url" '{url:$url}')" >/dev/null
+wait_for satisfied "$split_rendered"
+evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
+commands_rendered='const rows = Array.from(document.querySelectorAll("#transcripts .xterm-rows > div"), row => row.textContent.trim()).filter(Boolean);
+  const pipe = rows.indexOf("command started"), pty = rows.indexOf("split first");
+  return pipe > 0 && rows.some(row => row.startsWith("$ printf") && row.includes("command-release")) &&
+    rows[pipe+1] === "command finished" &&
+    pty > pipe && rows.some(row => row.startsWith("$ printf") && row.includes("release-split")) && rows[pty+1] === "split last" &&
+    rows[pty+2] === "split continued" && rows[pty+3] === "[signal 2]" &&
+    rows.filter(row => row === "split first").length === 1;'
+wait_for satisfied "$commands_rendered"
+evaluate 'document.getElementById("transcript-close").click();' >/dev/null
+
+# The TUI receives the same workspace Commands buffer on a new attachment.
+terminal_start --runtime-dir "$root/run" --terminal --foreground
+send '\024'
+expect 'Commands'
+expect 'split continued'
+send '\024'
+terminal_close
+
 # Paste goes through the served JS handlers and the binary credit protocol.
 evaluate 'const p = document.getElementById("prompt");
   const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII="), c => c.charCodeAt(0));
@@ -190,4 +227,8 @@ wait_for satisfied 'return document.getElementById("connection").textContent ===
   !document.getElementById("messages").textContent.includes("Browser Markdown rendered.")'
 send_browser 'After browser reconnect'
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Second session ready.")'
+send_browser "/resume $restored_session"
+wait_for satisfied "$split_rendered"
+evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
+wait_for satisfied "$commands_rendered"
 [[ $(requests) == 9 ]]

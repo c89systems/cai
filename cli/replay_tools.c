@@ -39,6 +39,7 @@ typedef struct replay_call {
   replay_value value;
   lonejson_path_value_visitor visitor;
   cai_tool_display *display;
+  cai_cli_replay_tools *commands;
   cai_agent_runtime_event event;
   cai_cli_tool_result *receipt;
   cai_error *error;
@@ -49,6 +50,8 @@ struct cai_cli_replay_tools {
   replay_call *calls;
   uint64_t last_presentation, presenting_command;
   int following, replaying;
+  cai_agent_runtime_event_fn command_event;
+  void *command_context;
 };
 uint64_t
 cai_cli_replay_tools_presenting_command(const cai_cli_replay_tools *r) {
@@ -143,6 +146,42 @@ static void append(char *dst, size_t *used, size_t capacity, const char *bytes,
   *used += n;
   dst[*used] = '\0';
 }
+
+/** Match saved polls to their command using the runner's result identity.
+ * The terminal handle can be reused, including after restarting the owner. */
+static replay_call *command_origin(cai_cli_replay_tools *r, replay_call *c) {
+  replay_call *candidate;
+  if (c->action == CAI_AGENT_TOOL_ACTION_EXECUTE)
+    return c;
+  if (c->origin != NULL)
+    return c->origin;
+  if (c->terminal_length == 0U)
+    return NULL;
+  for (candidate = r->calls; candidate != NULL; candidate = candidate->next)
+    if (candidate->action == CAI_AGENT_TOOL_ACTION_EXECUTE &&
+        candidate->opened && same(candidate->session, c->session) &&
+        strcmp(candidate->terminal, c->terminal) == 0 &&
+        candidate->command_id == c->command_id) {
+      c->origin = candidate;
+      return candidate;
+    }
+  return NULL;
+}
+
+static replay_call *replay_command_begin(replay_call *c) {
+  replay_call *origin = command_origin(c->commands, c);
+  cai_agent_runtime_event start = {0};
+  if (origin == NULL || origin->opened)
+    return origin;
+  start.type = CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED;
+  start.data = origin->label_length != 0U ? origin->label : origin->name;
+  start.data_length = strlen(start.data);
+  c->rc = c->commands->command_event(c->commands->command_context, &start,
+                                     c->error);
+  origin->opened = c->rc == CAI_OK;
+  return origin;
+}
+
 static lonejson_status string_chunk(void *context,
                                     const lonejson_value_path *path,
                                     const char *bytes, size_t count,
@@ -155,6 +194,15 @@ static lonejson_status string_chunk(void *context,
     c->has_body |= count != 0U;
     if (!c->rendering)
       return LONEJSON_STATUS_OK;
+    if (c->commands != NULL) {
+      if (c->busy)
+        return LONEJSON_STATUS_OK;
+      origin = replay_command_begin(c);
+      if (c->rc != CAI_OK)
+        return LONEJSON_STATUS_IO_ERROR;
+      if (origin == NULL)
+        return LONEJSON_STATUS_OK;
+    }
     if (c->has_output_offset && count > ULLONG_MAX - c->output_position) {
       c->rc = CAI_ERR_PROTOCOL;
       return LONEJSON_STATUS_IO_ERROR;
@@ -166,7 +214,10 @@ static lonejson_status string_chunk(void *context,
     c->event.type = CAI_AGENT_EVENT_TERMINAL_OUTPUT;
     c->event.data = bytes + skip;
     c->event.data_length = count - skip;
-    c->rc = cai_tool_display_event(c->display, &c->event, c->error);
+    c->rc = c->commands != NULL
+                ? c->commands->command_event(c->commands->command_context,
+                                             &c->event, c->error)
+                : cai_tool_display_event(c->display, &c->event, c->error);
     if (c->rc == CAI_OK && c->has_output_offset) {
       c->output_position += count;
       if (c->output_position > origin->displayed_bytes)
@@ -463,6 +514,50 @@ int cai_cli_replay_tools_index(cai_cli_replay_tools **out,
                                unsigned long long first, cai_error *error) {
   return tools_index(out, record, sequence, first, 0, error);
 }
+
+int cai_cli_replay_tools_commands(cai_cli_replay_tools **out,
+                                  const cai_execution_record *record,
+                                  cai_agent_runtime_event_fn emit,
+                                  void *context, cai_error *error) {
+  cai_cli_replay_tools *r;
+  replay_call *c, *origin;
+  int rc;
+  if (!(same(record->tool_name, "exec_command") ||
+        same(record->tool_name, "write_stdin")))
+    return CAI_OK;
+  rc = tools_index(out, record, record->source_sequence, 0U, 1, error);
+  if (rc != CAI_OK)
+    return rc;
+  r = *out;
+  if (r == NULL || !cai_cli_replay_tools_command_output(record) ||
+      (c = find(r, record)) == NULL)
+    return CAI_OK;
+  r->command_event = emit;
+  r->command_context = context;
+  c->commands = r;
+  c->error = error;
+  c->rendering = 1;
+  rc = parse_feed(r, c, record, 1);
+  c->rendering = 0;
+  if (c->rc != CAI_OK)
+    return c->rc;
+  if (rc != CAI_OK || !record->final || c->busy || c->terminal_length == 0U)
+    return CAI_OK;
+  origin = replay_command_begin(c);
+  if (origin == NULL || c->rc != CAI_OK ||
+      (!c->has_exit && (!c->has_signal || c->signal == 0)))
+    return c->rc;
+  c->event.type = CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED;
+  c->event.data = NULL;
+  c->event.data_length = 0U;
+  c->event.terminal_has_exit_code = c->has_exit;
+  c->event.terminal_exit_code = c->exit_code;
+  c->event.terminal_has_signal = c->has_signal && c->signal != 0;
+  c->event.terminal_signal = c->signal;
+  origin->opened = 0;
+  return emit(context, &c->event, error);
+}
+
 static void event_init(replay_call *c) {
   memset(&c->event, 0, sizeof(c->event));
   c->event.type = c->failed ? CAI_AGENT_EVENT_TOOL_CALL_FAILED

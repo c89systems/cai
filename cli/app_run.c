@@ -23,6 +23,7 @@
 #include "options.h"
 #include "pouch.h"
 #include "quota_refresh.h"
+#include "replay_tools.h"
 #include "review_report.h"
 #include "runtime_options.h"
 #include "session_commands.h"
@@ -152,6 +153,8 @@ typedef struct cli_state {
   int was_busy;
   int awaiting_turn;
   int suppress_replay;
+  int commands_replaying;
+  cai_cli_replay_tools *commands_replay;
   int sandbox_notice_emitted;
   int automation_done;
   int automation_failed;
@@ -407,6 +410,31 @@ static void commands_exit(cli_state *state, int has_code, long long code,
   else
     strcpy(line, "\n[command ended]\n");
   cai_cli_workspace_host_commands(state->workspace_host, 1, line, strlen(line));
+}
+
+static int cli_commands_event(void *context,
+                              const cai_agent_runtime_event *event,
+                              cai_error *error) {
+  cli_state *state = context;
+  (void)error;
+  switch (event->type) {
+  case CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED:
+    commands_start(state, event->data, event->data_length);
+    break;
+  case CAI_AGENT_EVENT_TERMINAL_OUTPUT:
+    cai_cli_workspace_host_commands(state->workspace_host, 0, event->data,
+                                    event->data_length);
+    break;
+  case CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED:
+  case CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED:
+    commands_exit(state, event->terminal_has_exit_code,
+                  event->terminal_exit_code, event->terminal_has_signal,
+                  event->terminal_signal);
+    break;
+  default:
+    break;
+  }
+  return CAI_OK;
 }
 
 static int cli_shell_output(void *context, const char *bytes, size_t length,
@@ -1006,16 +1034,7 @@ static int cli_event_body(void *context, const cai_agent_runtime_event *event,
     }
   }
   cli_log_event(state, event);
-  if (event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED)
-    commands_start(state, event->data, event->data_length);
-  else if (event->type == CAI_AGENT_EVENT_TERMINAL_OUTPUT)
-    cai_cli_workspace_host_commands(state->workspace_host, 0, event->data,
-                                    event->data_length);
-  else if (event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED ||
-           event->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED)
-    commands_exit(state, event->terminal_has_exit_code,
-                  event->terminal_exit_code, event->terminal_has_signal,
-                  event->terminal_signal);
+  (void)cli_commands_event(state, event, error);
   if (event->type == CAI_AGENT_EVENT_TERMINAL_OUTPUT &&
       event->data_length != 0U && event->tool_call_id != NULL) {
     int forwarded =
@@ -1227,22 +1246,38 @@ static int cli_messages_process(cli_state *state, int at_boundary,
   }
   return rc == CAI_OK ? cli_sync_queue(state, 0, error) : rc;
 }
-/** Replay diagnostics share the restoration pass; no renderer or second
- * journal reader is involved. Preserve source tool/child provenance in logs. */
+/** Restore the workspace Commands view and log source provenance as the
+ * runtime reads its journal. This path owns no attachment renderer. */
 static int cli_log_replay(cli_state *state,
                           const cai_agent_session_event *source,
                           cai_error *error) {
   cai_agent_session_event projected;
   const cai_agent_session_event *event = &projected;
   int rc = cai_agent_session_event_project_input(source, &projected, error);
+  int child;
   if (rc != CAI_OK)
     return rc;
-  if (strcmp(event->type, "subagent") == 0) {
+  child = strcmp(event->type, "subagent") == 0;
+  if (child ||
+      (state->commands_replaying && strcmp(event->type, "execution") == 0)) {
     cai_execution_record record;
     cai_error ignored;
     cai_execution_record_init(&record);
     cai_error_init(&ignored);
-    if (cai_execution_record_parse(event->data, &record, &ignored) == CAI_OK &&
+    rc = cai_execution_record_parse(event->data, &record, &ignored);
+    if (rc == CAI_OK && state->commands_replaying &&
+        cai_cli_replay_tools_commands(&state->commands_replay, &record,
+                                      cli_commands_event, state,
+                                      &ignored) != CAI_OK) {
+      const char *message = ignored.message != NULL
+                                ? ignored.message
+                                : "Could not restore Commands output";
+      state->commands_replaying = 0;
+      cai_cli_log_message(cli_logger(state), PSLOG_LEVEL_WARN,
+                          "commands_replay_failed", "diagnostic", message,
+                          strlen(message), NULL, 0U);
+    }
+    if (rc == CAI_OK && child &&
         (strcmp(record.kind, "assistant_text_delta") == 0 ||
          strcmp(record.kind, "reasoning_summary") == 0)) {
       pslog_field fields[6];
@@ -1293,8 +1328,8 @@ static int cli_log_replay(cli_state *state,
   return CAI_OK;
 }
 
-/** Restoration invokes the host observer once. Console replay belongs solely
- * to an attachment's retained journal reader, never to the runtime owner. */
+/** The runtime owner and host observer share restoration. Each attachment
+ * reads its own chat replay separately from the workspace Commands view. */
 static int cli_replay_event(void *context, const cai_agent_session_event *event,
                             cai_error *error) {
   cli_state *state = context;
@@ -1345,6 +1380,9 @@ static int cli_prompt_configure(cli_state *state, cai_error *error) {
 static int cli_replay_begin(void *context, const char *id, cai_error *error) {
   cli_state *state = context;
   int rc = cli_session_log(state, id, error);
+  if (rc == CAI_OK)
+    state->commands_replaying =
+        cai_cli_workspace_host_commands_session(state->workspace_host, id);
   return rc;
 }
 
@@ -1843,8 +1881,14 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
                                             state->pouch.active_agent_name,
                                             state->pouch.active_agent_revision,
                                             &opened, error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK) {
     state->runtime = opened;
+    (void)cai_cli_workspace_host_commands_session(
+        state->workspace_host, cai_agent_runtime_session_id(opened));
+  }
+  cai_cli_replay_tools_close(state->commands_replay);
+  state->commands_replay = NULL;
+  state->commands_replaying = 0;
   cai_cli_instruction_files_close(&instruction_files);
   if (current != NULL)
     return rc;
