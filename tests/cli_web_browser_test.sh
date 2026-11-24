@@ -100,6 +100,7 @@ feed_rendered='const feed = document.getElementById("messages");
     (!running || !!(running.compareDocumentPosition(completion[0]) & Node.DOCUMENT_POSITION_FOLLOWING)) &&
     interrupted?.textContent.includes("kill -s INT") === true &&
     interrupted.closest(".feed-card").dataset.tone === "error" &&
+    /^\d{6}/.test(interrupted.closest("article").querySelector(".feed-timestamp")?.textContent || "") &&
     !feed.textContent.includes("exit=-1") && !feed.textContent.includes("signal=2") &&
     !feed.textContent.includes("Output from ") &&
     card?.querySelector(".feed-label")?.textContent.endsWith("browser-diff.txt") === true &&
@@ -134,7 +135,7 @@ wait_for satisfied 'return document.getElementById("connection").textContent ===
 # Poll the same managed command across a title-only reasoning section.
 send_browser '/background'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Background commands:")'
-split="printf 'split %s\\n' first; while [ ! -f release-split ]; do sleep .02; done; printf 'split %s\\n' last; while [ ! -f release-visible ]; do sleep .02; done; printf 'split %s\\n' continued"
+split="printf 'split %s\\n' first; while [ ! -f release-split ]; do sleep .02; done; printf 'split %s\\n' last; while [ ! -f release-visible ]; do sleep .02; done; printf 'split %s\\n' continued; kill -s INT \$\$"
 plan "$(jq -nc --arg split "$split" '{
   plan:[{tool:"exec_command",arguments:{cmd:$split,yield_time_ms:100}},
         {reasoning:["**Checking the continued command**"],
@@ -155,8 +156,12 @@ split_rendered='const feed = document.getElementById("messages");
     e.textContent.includes("split continued\n"));
   const reasoning = [...feed.querySelectorAll("blockquote")].find(e =>
     e.textContent.includes("Visible reasoning belongs here"));
+  const outcome = [...feed.querySelectorAll(".feed-label")].find(e =>
+    e.textContent.startsWith("Interrupted ") && e.textContent.includes("release-visible"));
   return entries.length === 2 && entries[0].textContent === "split first\nsplit last\n" &&
-    entries[1].textContent === "split continued\n" && !!reasoning &&
+    entries[1].textContent === "split continued\n" && !!reasoning && !!outcome &&
+    !!(entries[1].compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    /^\d{6}/.test(outcome.closest("article").querySelector(".feed-timestamp")?.textContent || "") &&
     !!(entries[0].compareDocumentPosition(reasoning) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     !!(reasoning.compareDocumentPosition(entries[1]) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     entries[0].closest(".feed-card")?.querySelector(".feed-label")?.textContent.includes("release-split") &&

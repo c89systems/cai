@@ -457,10 +457,13 @@ static void following_subagents(void) {
 static void interrupted_after_busy(void) {
   fixture f;
   const char *busy, *interrupted;
-  char outcome[128];
+  char outcome[128], stamp[CAI_DTG_CAPACITY], expected[128];
+  const time_t finished = (time_t)1793622720;
+  const time_t started = finished - 120;
   open_fixture(&f, 0);
   f.phase = 2;
   f.replay = 1;
+  f.timestamp_ns = (unsigned long long)started * 1000000000ULL;
   FEED("s", "running", "exec_command", "tool.arguments", "data",
        "{\"cmd\":\"wait for signal\"}", 4096U);
   FEED("s", "running", "exec_command", "tool.output", "data",
@@ -476,11 +479,20 @@ static void interrupted_after_busy(void) {
   snprintf(outcome, sizeof(outcome),
            "{\"session_id\":\"terminal-3\",\"signal\":%d,\"output\":\"\"}",
            SIGINT);
+  f.timestamp_ns = (unsigned long long)finished * 1000000000ULL;
   FEED("s", "stop", "write_stdin", "tool.output", "data", outcome, 4096U);
-  busy = strstr(f.text, "* Busy command not started");
-  interrupted = strstr(f.text, "* Interrupted wait for signal (SIGINT)\n");
+  assert(cai_dtg_format_time(started, time(NULL), 1, stamp, sizeof(stamp)) ==
+         CAI_DTG_OK);
+  snprintf(expected, sizeof(expected), "* %s Ran wait for signal\nwaiting\n",
+           stamp);
+  assert(strstr(f.text, expected) != NULL);
+  assert(cai_dtg_format_time(finished, time(NULL), 1, stamp, sizeof(stamp)) ==
+         CAI_DTG_OK);
+  snprintf(expected, sizeof(expected),
+           "* %s Interrupted wait for signal (SIGINT)\n", stamp);
+  busy = strstr(f.text, " Busy command not started\n");
+  interrupted = strstr(f.text, expected);
   assert(busy != NULL && interrupted != NULL && busy < interrupted);
-  assert(strstr(f.text, "* Ran wait for signal\nwaiting\n") != NULL);
   assert(strstr(f.text, "exit=") == NULL && strstr(f.text, "signal=") == NULL);
   close_fixture(&f);
 }

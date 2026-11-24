@@ -1648,7 +1648,9 @@ int cai_tool_display_event(cai_tool_display *d,
           error);
     if (rc == CAI_OK && ((!c->replay && c->running_shown) ||
                          (c->replay && !c->outcome_shown && !ok))) {
-      if (d->sections.heading != NULL || c->replay)
+      if (!ok)
+        d->timestamp_ns = e->timestamp_ns;
+      else if (d->sections.heading != NULL)
         d->timestamp_ns = 0U;
       rc = display_command_outcome(d, e, c->command, ok, cancelled,
                                    CAI_TOOL_SECTION_MARKDOWN, error);

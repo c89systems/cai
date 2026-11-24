@@ -872,6 +872,10 @@ int cai_cli_replay_tools_render(cai_cli_replay_tools *r,
     c->event.type = CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED;
     c->event.data = NULL;
     c->event.data_length = 0U;
+    if (command) {
+      c->event.timestamp_ns = record->timestamp_ns;
+      c->event.utc_offset_seconds = record->utc_offset_seconds;
+    }
     if (!command || c->failed || (!origin->has_exit && !origin->has_signal)) {
       c->event.terminal_has_exit_code = 1;
       c->event.terminal_exit_code = 0;
