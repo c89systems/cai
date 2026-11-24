@@ -148,13 +148,17 @@ int cai_tool_display_summary(cai_tool_display *display,
                              const cai_agent_runtime_event *event,
                              const char *verb, const char *label, int success,
                              cai_error *error);
+/** Duration unavailable when opening a saved command receipt. */
+#define CAI_TOOL_DURATION_UNKNOWN ((unsigned long long)-1)
+
 /** Begin a saved completion with its final heading before streaming its body.
  * Unlike summary(), retains per-call preview/control state. Follow with
  * TERMINAL_OUTPUT events and a TERMINAL_COMMAND_COMPLETED event (empty data)
  * to flush and release it, without another heading. The completion's terminal
  * status is used by that final event for command failures. No output is saved
  * or executed. A "Ran" verb includes event->terminal_duration_ms in the
- * heading. Labels and success follow summary() semantics. */
+ * heading unless it is CAI_TOOL_DURATION_UNKNOWN. Labels and success follow
+ * summary() semantics. */
 int cai_tool_display_replay_begin(cai_tool_display *display,
                                   const cai_agent_runtime_event *event,
                                   const char *verb, const char *label,

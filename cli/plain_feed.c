@@ -112,9 +112,9 @@ int cai_cli_plain_feed_execution(cai_cli_plain_feed *f,
     if (cai_cli_replay_tools_command_output(r))
       rc = cai_cli_plain_feed_finish(f, error);
     if (rc == CAI_OK)
-      rc = cai_cli_replay_tools_follow(&f->tools, r, f->ui.tool_display,
-                                       f->mode, 72U, markdown, busy_details, f,
-                                       &handled, error);
+      rc = cai_cli_replay_tools_follow(
+          &f->tools, r, f->ui.tool_display, CAI_CLI_COMPLETION_FOOTER, f->mode,
+          72U, markdown, busy_details, f, &handled, error);
   } else if (strcmp(r->kind, "command.markdown") == 0 ||
              strcmp(r->kind, "application.markdown") == 0 ||
              (event->subagent &&

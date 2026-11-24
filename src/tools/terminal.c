@@ -418,14 +418,15 @@ static const lonejson_field cai_terminal_result_fields[] = {
                                "signal"),
     LONEJSON_FIELD_I64_REQ(cai_terminal_result, command_id, "command_id"),
     LONEJSON_FIELD_I64_REQ(cai_terminal_result, output_offset, "output_offset"),
-    LONEJSON_FIELD_STRING_ALLOC_REQ(cai_terminal_result, output, "output"),
     LONEJSON_FIELD_I64_REQ(cai_terminal_result, original_byte_count,
                            "original_byte_count"),
     LONEJSON_FIELD_BOOL_REQ(cai_terminal_result, output_truncated,
                             "output_truncated"),
     LONEJSON_FIELD_BOOL_REQ(cai_terminal_result, detached_processes_possible,
                             "detached_processes_possible"),
-    LONEJSON_FIELD_I64_REQ(cai_terminal_result, duration_ms, "duration_ms")};
+    LONEJSON_FIELD_I64_REQ(cai_terminal_result, duration_ms, "duration_ms"),
+    /* Keep the bounded status and duration available before streamed bytes. */
+    LONEJSON_FIELD_STRING_ALLOC_REQ(cai_terminal_result, output, "output")};
 LONEJSON_MAP_DEFINE(cai_terminal_result_map, cai_terminal_result,
                     cai_terminal_result_fields);
 

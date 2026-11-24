@@ -1406,13 +1406,11 @@ static int display_running(cai_tool_display *d, cai_display_call *c,
                            cai_error *error) {
   unsigned long long saved = d->timestamp_ns;
   int rc;
-  if (!c->command_active || c->running_shown ||
-      (c->replay && (!c->saved_footer || d->sections.heading == NULL)))
+  if (!c->command_active || c->running_shown || c->replay)
     return CAI_OK;
   d->timestamp_ns = c->timestamp_ns;
-  rc = display_marker_suffix(d, -1, c->replay ? "Output from" : "Running",
-                             c->command, strlen(c->command), NULL,
-                             CAI_TOOL_SECTION_TEXT, error);
+  rc = display_marker_suffix(d, -1, "Running", c->command, strlen(c->command),
+                             NULL, CAI_TOOL_SECTION_TEXT, error);
   d->timestamp_ns = saved;
   if (rc == CAI_OK)
     c->running_shown = 1;
@@ -1691,9 +1689,13 @@ int cai_tool_display_replay_begin(cai_tool_display *d,
   call->command_active = 1;
   call->replay = 1;
   if (strcmp(verb, "Ran") == 0 || strcmp(verb, "Cancelled") == 0) {
-    display_command_duration(completed, e->terminal_duration_ms);
+    const char *suffix = NULL;
+    if (e->terminal_duration_ms != CAI_TOOL_DURATION_UNKNOWN) {
+      display_command_duration(completed, e->terminal_duration_ms);
+      suffix = completed;
+    }
     return display_marker_suffix(d, success != 0, verb, label, strlen(label),
-                                 completed, CAI_TOOL_SECTION_TEXT, error);
+                                 suffix, CAI_TOOL_SECTION_TEXT, error);
   }
   return display_marker(d, success != 0, verb, label, strlen(label), error);
 }

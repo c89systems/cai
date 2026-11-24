@@ -15,6 +15,7 @@ typedef struct fixture {
   size_t length;
   unsigned long long sequence, timestamp_ns;
   int fail, phase, mode;
+  cai_cli_completion_placement placement;
 } fixture;
 static int capture(void *context, const void *bytes, size_t count,
                    cai_error *error) {
@@ -81,8 +82,9 @@ static int record(fixture *f, const char *session, const char *id,
       rc = cai_cli_replay_tools_index(&f->tools, &r, ++f->sequence, 1U,
                                       &f->error);
     else if (f->phase == 2) {
-      rc = cai_cli_replay_tools_follow(&f->tools, &r, f->display, f->mode, 72U,
-                                       markdown, NULL, f, &handled, &f->error);
+      rc = cai_cli_replay_tools_follow(&f->tools, &r, f->display, f->placement,
+                                       f->mode, 72U, markdown, NULL, f,
+                                       &handled, &f->error);
       assert(handled);
     } else {
       rc = cai_cli_replay_tools_render(f->tools, &r, f->display, f->mode, 72U,
@@ -407,6 +409,25 @@ static void following(void) {
          strstr(f.text, "Ran printf progress (1s)") != NULL &&
          strstr(f.text, "exit=2 signal=0") != NULL);
   assert(strstr(strstr(f.text, "Ran") + 3U, "Ran") == NULL);
+  f.placement = CAI_CLI_COMPLETION_CARD;
+  FEED("s", "next", "exec_command", "tool.arguments", "data",
+       "{\"cmd\":\"cat HELLO.md\"}", 4096U);
+  FEED("s", "next", "exec_command", "tool.output", "data",
+       "{\"session_id\":\"next-slot\",\"exit_code\":0,\"output\":\"# Hello "
+       "world\\n\","
+       "\"duration_ms\":10}",
+       4096U);
+  assert(strstr(f.text, "* Ran cat HELLO.md (10ms)\n# Hello world\n") != NULL);
+  FEED("s", "split", "exec_command", "tool.arguments", "data",
+       "{\"cmd\":\"split command\"}", 4096U);
+  FEED("s", "split", "exec_command", "tool.output", "data",
+       "{\"exit_code\":0,\"duration_ms\":90,\"output\":\"first line\\nsecond "
+       "line\\nthird line\\n"
+       "fourth line\\nfifth line\\n\"}",
+       64U);
+  assert(
+      strstr(f.text, "* Ran split command (90ms)\nfirst line\nsecond line\n") !=
+      NULL);
   close_fixture(&f);
 }
 static void following_subagents(void) {

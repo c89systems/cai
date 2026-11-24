@@ -10,6 +10,13 @@ server_pid= driver_pid= session=
 finish_browser() {
   local result=$?
   if [[ -n $session ]]; then
+    if ((result)); then
+      evaluate 'return [...document.querySelectorAll("#messages article")].map(e => ({
+        label:e.querySelector(".feed-label")?.textContent,
+        output:e.querySelector(".feed-text")?.textContent,
+        text:e.querySelector(".body")?.textContent.slice(0,80)
+      }));' >&2 || :
+    fi
     curl -fsS --max-time 2 -X DELETE "$driver_url/session/$session" >/dev/null 2>&1 || :
   fi
   if [[ -n $driver_pid ]]; then kill "$driver_pid" 2>/dev/null || :; wait "$driver_pid" 2>/dev/null || :; fi
@@ -80,13 +87,14 @@ feed_rendered='const feed = document.getElementById("messages");
   const card = diff?.closest(".feed-card");
   const added = diff?.querySelectorAll(".diff-row.added");
   const completion = [...feed.querySelectorAll(".feed-label")].filter(e => e.textContent.startsWith("Ran "));
-  const outputLabel = [...feed.querySelectorAll(".feed-label")].find(e =>
-    e.textContent.startsWith("Running ") || e.textContent.startsWith("Output from "));
+  const running = [...feed.querySelectorAll(".feed-label")].find(e => e.textContent.startsWith("Running "));
+  const outputLabel = running || completion[0];
   const commandOutput = outputLabel?.closest(".feed-card").querySelector(".feed-text");
   const response = [...feed.querySelectorAll("article.assistant")].find(e =>
     e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
   return completion.length === 1 && commandOutput?.textContent === "command started\ncommand finished\n" &&
-    !!(outputLabel.compareDocumentPosition(completion[0]) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    (!running || !!(running.compareDocumentPosition(completion[0]) & Node.DOCUMENT_POSITION_FOLLOWING)) &&
+    !feed.textContent.includes("Output from ") &&
     card?.querySelector(".feed-label")?.textContent.endsWith("browser-diff.txt") === true &&
     !!(completion[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     card.dataset.tone === "success" &&
@@ -109,6 +117,8 @@ wait_for satisfied 'return document.getElementById("messages").textContent.inclu
 post "session/$session/refresh" '{}' >/dev/null
 wait_for satisfied "$literal_rendered"
 wait_for satisfied "$feed_rendered"
+wait_for satisfied 'return ![...document.querySelectorAll("#messages .feed-label")].some(e =>
+  e.textContent.startsWith("Running "));'
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 
 # Paste goes through the served JS handlers and the binary credit protocol.

@@ -1009,9 +1009,9 @@ static int execution_body(void *context, const cai_app_execution_event *event,
         (cai_cli_presenter_finish_response(f->ui) != 0 ||
          cai_cli_presenter_finish_reasoning(f->ui) != 0))
       return CAI_ERR_TRANSPORT;
-    rc = cai_cli_replay_tools_follow(&f->tools, r, f->ui->tool_display,
-                                     f->full_output, 72U, tool_markdown,
-                                     busy_details, f, &handled, error);
+    rc = cai_cli_replay_tools_follow(
+        &f->tools, r, f->ui->tool_display, CAI_CLI_COMPLETION_FOOTER,
+        f->full_output, 72U, tool_markdown, busy_details, f, &handled, error);
     if (rc == CAI_OK && r->tool_name != NULL &&
         strcmp(r->tool_name, "run_review") == 0) {
       const char *header = NULL;
