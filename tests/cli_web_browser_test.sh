@@ -69,9 +69,9 @@ wait_for satisfied 'return [...document.querySelectorAll("#messages article.note
 printf 'Typed from TCP\nsecond line €' | "$cli" --feed-tcp "$listener" >"$root/feeder.log" 2>&1
 wait_for satisfied 'const feed = document.getElementById("messages");
   const labels = [...feed.querySelectorAll(".feed-label")];
-  return labels.some(e => e.textContent.startsWith("Running ")) &&
-    !labels.some(e => e.textContent.startsWith("Ran ")) &&
-    [...feed.querySelectorAll(".feed-text")].some(e => e.textContent === "command started\n");'
+  const running = labels.find(e => e.textContent.startsWith("Running "));
+  return !labels.some(e => e.textContent.startsWith("Ran ")) &&
+    running?.closest(".feed-card").querySelector(".feed-text")?.textContent === "command started\n";'
 touch "$work/command-release"
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Browser Markdown rendered.")'
 jq -es 'length == 3 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
@@ -80,10 +80,13 @@ feed_rendered='const feed = document.getElementById("messages");
   const card = diff?.closest(".feed-card");
   const added = diff?.querySelectorAll(".diff-row.added");
   const completion = [...feed.querySelectorAll(".feed-label")].filter(e => e.textContent.startsWith("Ran "));
-  const commandOutput = [...feed.querySelectorAll(".feed-text")].map(e => e.textContent).join("");
+  const outputLabel = [...feed.querySelectorAll(".feed-label")].find(e =>
+    e.textContent.startsWith("Running ") || e.textContent.startsWith("Output from "));
+  const commandOutput = outputLabel?.closest(".feed-card").querySelector(".feed-text");
   const response = [...feed.querySelectorAll("article.assistant")].find(e =>
     e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
-  return completion.length === 1 && commandOutput.includes("command started\ncommand finished\n") &&
+  return completion.length === 1 && commandOutput?.textContent === "command started\ncommand finished\n" &&
+    !!(outputLabel.compareDocumentPosition(completion[0]) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     card?.querySelector(".feed-label")?.textContent.endsWith("browser-diff.txt") === true &&
     !!(completion[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     card.dataset.tone === "success" &&

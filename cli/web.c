@@ -357,15 +357,17 @@ static int feed_write(web_peer *peer, web_feed_kind kind, const char *data,
 }
 
 static int feed_heading(void *context, const char *verb, const char *label,
-                        int result, int patch, unsigned long long timestamp_ns,
+                        int result, int body, unsigned long long timestamp_ns,
                         cai_error *error) {
   web_peer *peer = context;
   const char *tone = strcmp(verb, "Busy") == 0 ? "warning"
                      : result < 0              ? "info"
                      : result == 0             ? "error"
                                                : "success";
-  int rc = feed_begin(peer, patch ? WEB_FEED_DIFF : WEB_FEED_NOTE, label, tone,
-                      timestamp_ns);
+  web_feed_kind kind = body == CAI_TOOL_SECTION_DIFF   ? WEB_FEED_DIFF
+                       : body == CAI_TOOL_SECTION_TEXT ? WEB_FEED_LITERAL
+                                                       : WEB_FEED_NOTE;
+  int rc = feed_begin(peer, kind, label, tone, timestamp_ns);
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 

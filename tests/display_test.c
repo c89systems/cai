@@ -1070,6 +1070,55 @@ static void command_durations(capture *c) {
   cai_error_cleanup(&error);
 }
 
+static int completed_heading(void *context, const char *verb, const char *label,
+                             int result, int body,
+                             unsigned long long timestamp_ns,
+                             cai_error *error) {
+  assert(strcmp(verb, "Ran") == 0 && result == 1);
+  assert(body == CAI_TOOL_SECTION_TEXT && timestamp_ns == 0U);
+  return write_capture(context, label, strlen(label), error);
+}
+
+static int unexpected_diff(void *context, cai_tool_diff_kind kind,
+                           const char *data, size_t length, cai_error *error) {
+  (void)context;
+  (void)kind;
+  (void)data;
+  (void)length;
+  (void)error;
+  return CAI_ERR_PROTOCOL;
+}
+
+static void completed_section(capture *c) {
+  cai_sink_callbacks callbacks;
+  cai_tool_display_config config;
+  cai_tool_display_sections sections;
+  cai_sink *sink = NULL;
+  cai_tool_display *display = NULL;
+  cai_error error;
+  reset(c);
+  memset(&callbacks, 0, sizeof(callbacks));
+  memset(&config, 0, sizeof(config));
+  callbacks.write = write_capture;
+  callbacks.context = c;
+  sections.context = c;
+  sections.heading = completed_heading;
+  sections.diff = unexpected_diff;
+  cai_error_init(&error);
+  assert(cai_sink_from_callbacks(&callbacks, &sink, &error) == CAI_OK);
+  config.sink = sink;
+  assert(cai_tool_display_new(&config, &display, &error) == CAI_OK);
+  assert(cai_tool_display_set_sections(display, &sections, &error) == CAI_OK);
+  event(display, CAI_AGENT_EVENT_TERMINAL_COMMAND_STARTED, "fast", "command",
+        CAI_AGENT_TOOL_ACTION_EXECUTE, 0);
+  event(display, CAI_AGENT_EVENT_TERMINAL_COMMAND_COMPLETED, "fast",
+        "literal\n", CAI_AGENT_TOOL_ACTION_EXECUTE, 0);
+  assert(strcmp(c->bytes, "Ran command (0ms)literal\n") == 0);
+  cai_tool_display_close(display);
+  cai_sink_close(sink);
+  cai_error_cleanup(&error);
+}
+
 static void command_delay(capture *c) {
 #ifdef CAI_TEST_DISPLAY_CLOCK
   cai_tool_display_config config;
@@ -1317,6 +1366,7 @@ int main(void) {
   palette_validation(&c);
   commands(&c);
   command_durations(&c);
+  completed_section(&c);
   command_delay(&c);
   command_controls();
   timestamps(&c);

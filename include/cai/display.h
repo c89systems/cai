@@ -52,17 +52,24 @@ typedef enum cai_tool_diff_kind {
   CAI_TOOL_DIFF_REMOVED
 } cai_tool_diff_kind;
 
+typedef enum cai_tool_section_body {
+  CAI_TOOL_SECTION_MARKDOWN = 0,
+  CAI_TOOL_SECTION_DIFF,
+  CAI_TOOL_SECTION_TEXT
+} cai_tool_section_body;
+
 /** Optional output for frontends that render their own headings and diff
  * rows. Callbacks borrow UTF-8 for the call and return a CAI status. Heading
  * text contains the verb, bounded label and any duration. Result is negative
- * for activity, zero for failure, positive for success. A patch heading opens
- * a file's diff. Diff chunks can span calls and change kind at LF boundaries.
- * The normal sink continues to receive plain output. Set before consuming
- * events. The display copies the callbacks and borrows their context. */
+ * for activity, zero for failure, positive for success. Body is a
+ * cai_tool_section_body value describing the output beneath the heading.
+ * Diff chunks can span calls and change kind at LF boundaries. The normal
+ * sink continues to receive plain output. Set before consuming events.
+ * The display copies the callbacks and borrows their context. */
 typedef struct cai_tool_display_sections {
   void *context;
   int (*heading)(void *context, const char *verb, const char *label, int result,
-                 int patch, unsigned long long timestamp_ns, cai_error *error);
+                 int body, unsigned long long timestamp_ns, cai_error *error);
   int (*diff)(void *context, cai_tool_diff_kind kind, const char *data,
               size_t length, cai_error *error);
 } cai_tool_display_sections;

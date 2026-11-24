@@ -283,7 +283,8 @@ static int display_heading_style(cai_tool_display *d, int label,
 }
 static int display_section_heading(cai_tool_display *d, int result,
                                    const char *verb, const char *text, size_t n,
-                                   const char *suffix, int patch,
+                                   const char *suffix,
+                                   cai_tool_section_body body,
                                    cai_error *error) {
   char heading[1024];
   const char *ellipsis = "…";
@@ -308,12 +309,12 @@ static int display_section_heading(cai_tool_display *d, int result,
   snprintf(heading + d->heading_length, sizeof(heading) - d->heading_length,
            "%s%s", d->heading_clipped ? ellipsis : "",
            suffix != NULL ? suffix : "");
-  return d->sections.heading(d->sections.context, verb, heading, result, patch,
+  return d->sections.heading(d->sections.context, verb, heading, result, body,
                              d->timestamp_ns, error);
 }
 static int display_marker_suffix(cai_tool_display *d, int result,
                                  const char *verb, const char *text, size_t n,
-                                 const char *suffix, int patch,
+                                 const char *suffix, cai_tool_section_body body,
                                  cai_error *error) {
   int rc;
   const char *star = !d->config.color ? "* "
@@ -321,7 +322,7 @@ static int display_marker_suffix(cai_tool_display *d, int result,
                      : result         ? "\033[92m*\033[0m "
                                       : "\033[91m*\033[0m ";
   if (d->sections.heading != NULL)
-    return display_section_heading(d, result, verb, text, n, suffix, patch,
+    return display_section_heading(d, result, verb, text, n, suffix, body,
                                    error);
   rc = display_flush_utf8(d, error);
   if (rc == CAI_OK && d->config.begin_block != NULL)
@@ -373,7 +374,8 @@ static int display_marker_suffix(cai_tool_display *d, int result,
 }
 static int display_marker(cai_tool_display *d, int result, const char *verb,
                           const char *text, size_t n, cai_error *error) {
-  return display_marker_suffix(d, result, verb, text, n, NULL, 0, error);
+  return display_marker_suffix(d, result, verb, text, n, NULL,
+                               CAI_TOOL_SECTION_MARKDOWN, error);
 }
 static void display_call_free(cai_display_call *c) {
   while (c->locations != NULL) {
@@ -735,7 +737,7 @@ static int patch_line(cai_tool_display *d, cai_display_call *c, const char *s,
       } else if (strcmp(verb, "Moved to") != 0)
         c->old_line = c->new_line = 0U;
       return display_marker_suffix(d, 1, verb, path, n - (size_t)(path - s),
-                                   NULL, 1, error);
+                                   NULL, CAI_TOOL_SECTION_DIFF, error);
     }
     if (n >= 3U && strncmp(s, "***", 3U) == 0)
       return CAI_OK;
@@ -1404,10 +1406,13 @@ static int display_running(cai_tool_display *d, cai_display_call *c,
                            cai_error *error) {
   unsigned long long saved = d->timestamp_ns;
   int rc;
-  if (!c->command_active || c->running_shown || c->replay)
+  if (!c->command_active || c->running_shown ||
+      (c->replay && (!c->saved_footer || d->sections.heading == NULL)))
     return CAI_OK;
   d->timestamp_ns = c->timestamp_ns;
-  rc = display_marker(d, -1, "Running", c->command, strlen(c->command), error);
+  rc = display_marker_suffix(d, -1, c->replay ? "Output from" : "Running",
+                             c->command, strlen(c->command), NULL,
+                             CAI_TOOL_SECTION_TEXT, error);
   d->timestamp_ns = saved;
   if (rc == CAI_OK)
     c->running_shown = 1;
@@ -1560,7 +1565,8 @@ int cai_tool_display_event(cai_tool_display *d,
           d, ok,
           e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
                                                                 : "Ran",
-          c->command, strlen(c->command), completed, 0, error);
+          c->command, strlen(c->command), completed, CAI_TOOL_SECTION_TEXT,
+          error);
     if (rc == CAI_OK)
       rc = command_feed(d, c, e->data, e->data_length, 1, error);
     if (rc == CAI_OK && c->partial_line)
@@ -1570,11 +1576,14 @@ int cai_tool_display_event(cai_tool_display *d,
           d, "  [command output truncated by the tool's output limit]\n",
           error);
     if (rc == CAI_OK && (c->saved_footer || (c->running_shown && !c->replay))) {
+      if (d->sections.heading != NULL && c->running_shown)
+        d->timestamp_ns = 0U;
       rc = display_marker_suffix(
           d, ok,
           e->type == CAI_AGENT_EVENT_TERMINAL_COMMAND_CANCELLED ? "Cancelled"
                                                                 : "Ran",
-          c->command, strlen(c->command), completed, 0, error);
+          c->command, strlen(c->command), completed,
+          ok ? CAI_TOOL_SECTION_MARKDOWN : CAI_TOOL_SECTION_TEXT, error);
     }
     if (rc == CAI_OK && !ok) {
       char status[96];
@@ -1684,7 +1693,7 @@ int cai_tool_display_replay_begin(cai_tool_display *d,
   if (strcmp(verb, "Ran") == 0 || strcmp(verb, "Cancelled") == 0) {
     display_command_duration(completed, e->terminal_duration_ms);
     return display_marker_suffix(d, success != 0, verb, label, strlen(label),
-                                 completed, 0, error);
+                                 completed, CAI_TOOL_SECTION_TEXT, error);
   }
   return display_marker(d, success != 0, verb, label, strlen(label), error);
 }
