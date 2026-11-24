@@ -12,7 +12,7 @@
 /* The Codex backend gates models by its client protocol version, not CAI's
  * unrelated release number. Maintain this compatibility baseline alongside
  * the catalog adapter; keep the HTTP originator and User-Agent CAI's own. */
-#define CAI_CODEX_CATALOG_CLIENT_VERSION "0.160.0"
+#define CAI_CODEX_CATALOG_CLIENT_VERSION "0.170.0"
 
 static double cai_catalog_retry_clock(void) {
   struct timespec now;

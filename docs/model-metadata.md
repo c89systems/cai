@@ -11,7 +11,7 @@ catalog is cached for five minutes per client. Other providers can use the
 JSON fallback catalog directly.
 
 ChatGPT's catalog filters models by Codex client compatibility. Its
-`client_version` query uses the independently maintained `0.160.0` baseline
+`client_version` query uses the independently maintained `0.170.0` baseline
 in `src/cai_model_catalog.c`, rather than CAI's release version. For example,
 `gpt-6.1-sol` requires at least `0.153.0`; sending CAI's `0.0.0` development
 version hides it on the server. Keep this baseline aligned with the supported
@@ -125,10 +125,10 @@ official documentation.
 ## Codex compatibility baseline maintenance
 
 Review upstream Codex releases and protocol changes during ChatGPT provider
-updates and before a release. The maintained baseline is currently `0.160.0`;
-the last live account-catalog check was 2026-10-04. That account returned 10
-models, including `gpt-6.1-sol`. This records observed account access, not a
-guarantee that every subscription returns the same models.
+updates and before a release. With the `0.170.0` baseline, the 2026-11-24
+live check returned 12 models, including `gpt-6.2-sol` and
+`gpt-6.2-astra`. The same login returned 10 models at `0.160.0`. Catalogs
+reflect the provider's account and client-version eligibility.
 
 When considering an update:
 

@@ -198,10 +198,10 @@ Track upstream Codex client/protocol changes during provider maintenance and
 before a release. The catalog compatibility baseline is maintained separately
 from CAI's release version and session compaction hashes.
 
-- Current baseline: `0.160.0` in `CAI_CODEX_CATALOG_CLIENT_VERSION`
-  (`src/cai_model_catalog.c`). Last account-catalog verification: 2026-10-04;
-  the account returned `gpt-6.1-sol` among 10 models. Availability and counts
-  are account-specific evidence, not universal test expectations.
+- Current baseline: `0.170.0` in `CAI_CODEX_CATALOG_CLIENT_VERSION`
+  (`src/cai_model_catalog.c`). The 2026-11-24 account-catalog check returned
+  `gpt-6.2-sol` and `gpt-6.2-astra` among 12 models. Availability and counts
+  are account-specific.
 - Compare the current and proposed baseline against the same signed-in
   account, retaining CAI's own originator and User-Agent. Check returned model
   IDs, reasoning choices, context limits, and compatibility metadata.

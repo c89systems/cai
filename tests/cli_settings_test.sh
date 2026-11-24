@@ -88,4 +88,4 @@ plan "$(cat "$root/catalog")"
 base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" --no-terminal --no-image-generation -C "$work")
 terminal_start -N; send '/model\r'; expect future-account-only-model; expect catalog-model-69; expect gpt-6.1-sol
 absent "$term/text" 'Showing 50'; terminal_close
-contains "$root/peer/gets" 'client_version=0.160.0'
+contains "$root/peer/gets" 'client_version=0.170.0'

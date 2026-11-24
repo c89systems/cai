@@ -29239,7 +29239,7 @@ done:
 
 static void test_agent_runtime_model_switch(test_state *state) {
   static const char *catalog_required[] = {
-      "GET /v1/models?client_version=0.160.0 HTTP/",
+      "GET /v1/models?client_version=0.170.0 HTTP/",
       "Authorization: Bearer mock-chatgpt-token",
       ("originator: " CAI_CHATGPT_AUTH_DEFAULT_ORIGINATOR),
   };
@@ -29274,7 +29274,7 @@ static void test_agent_runtime_model_switch(test_state *state) {
   static const char *captured_turn_required[] = {"capture model metadata"};
   static const char *original_assistant_required[] = {"original assistant"};
   static const mock_http_expectation catalog_script[] = {
-      {"GET /v1/models?client_version=0.160.0 HTTP/", catalog_required,
+      {"GET /v1/models?client_version=0.170.0 HTTP/", catalog_required,
        sizeof(catalog_required) / sizeof(catalog_required[0]), NULL, 0U, 200,
        "OK", "application/json", NULL, catalog_body},
       {"POST /v1/responses HTTP/", captured_turn_required,
@@ -29660,9 +29660,9 @@ test_agent_runtime_model_switch_catalog_recovery(test_state *state) {
       "{\"error\":{\"message\":\"temporary failure\",\"type\":"
       "\"server_error\"}}";
   static const mock_http_expectation script[] = {
-      {"GET /v1/models?client_version=0.160.0 HTTP/", NULL, 0U, NULL, 0U, 500,
+      {"GET /v1/models?client_version=0.170.0 HTTP/", NULL, 0U, NULL, 0U, 500,
        "Internal Server Error", "application/json", NULL, error_body},
-      {"GET /v1/models?client_version=0.160.0 HTTP/", NULL, 0U, NULL, 0U, 200,
+      {"GET /v1/models?client_version=0.170.0 HTTP/", NULL, 0U, NULL, 0U, 200,
        "OK", "application/json", NULL, catalog_body},
       {"POST /v1/responses HTTP/", NULL, 0U, NULL, 0U, 500,
        "Internal Server Error", "application/json", NULL, error_body}};
@@ -29788,11 +29788,11 @@ test_agent_runtime_model_switch_live_catalog_outage(test_state *state) {
       "{\"error\":{\"message\":\"temporary failure\",\"type\":"
       "\"server_error\"}}";
   static const mock_http_expectation script[] = {
-      {"GET /v1/models?client_version=0.160.0 HTTP/", NULL, 0U, NULL, 0U, 200,
+      {"GET /v1/models?client_version=0.170.0 HTTP/", NULL, 0U, NULL, 0U, 200,
        "OK", "application/json", NULL, catalog_body},
       {"POST /v1/responses HTTP/", NULL, 0U, NULL, 0U, 200, "OK",
        "text/event-stream", NULL, response_body},
-      {"GET /v1/models?client_version=0.160.0 HTTP/", NULL, 0U, NULL, 0U, 500,
+      {"GET /v1/models?client_version=0.170.0 HTTP/", NULL, 0U, NULL, 0U, 500,
        "Internal Server Error", "application/json", NULL, error_body},
       {"POST /v1/responses HTTP/", NULL, 0U, NULL, 0U, 500,
        "Internal Server Error", "application/json", NULL, error_body},
@@ -45133,7 +45133,7 @@ static void test_codex_catalog_large_fields(test_state *state) {
     memcpy(body[i] + offset + length, suffix, sizeof(suffix));
   }
   for (i = 0; i < 5; i++) {
-    script[i].request_prefix = "GET /v1/models?client_version=0.160.0 HTTP/";
+    script[i].request_prefix = "GET /v1/models?client_version=0.170.0 HTTP/";
     script[i].status = 200;
     script[i].status_text = "OK";
     script[i].content_type = "application/json";
@@ -45279,7 +45279,7 @@ static void test_codex_catalog_validation(test_state *state) {
   cai_error_init(&error);
   memset(script, 0, sizeof(script));
   for (i = 0U; i < sizeof(script) / sizeof(script[0]); i++) {
-    script[i].request_prefix = "GET /v1/models?client_version=0.160.0 HTTP/";
+    script[i].request_prefix = "GET /v1/models?client_version=0.170.0 HTTP/";
     script[i].status = 200;
     script[i].status_text = "OK";
     script[i].content_type = "application/json";
