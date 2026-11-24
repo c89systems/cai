@@ -76,6 +76,9 @@ browser_close() {
 browser_sees() {
   jq -se "$1" "$root/browser.jsonl" >/dev/null 2>&1
 }
+tui_controls_workspace() {
+  [[ -s "$term/message" ]] && ! has "$term/message" 'Observing workspace.'
+}
 browser_feed_has() {
   jq -j 'if .type == "delta" then .data | @base64d
          elif .type == "begin" then .label // "" else empty end' "$root/browser.jsonl" |
@@ -112,7 +115,7 @@ wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "shell-f
 browser_sees 'all(.[]; .type != "complete" or .request != "shell-file")'
 printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start=0&end=9&resolve=%40outside%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
-wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
 printf '%s\n' 'action=image_begin&id=observer-image&media_type=image%2Fpng&size=20' >&8
 wait_for browser_sees 'any(.[]; .type == "image_error" and .id == "observer-image")'
 printf '%s\n' 'action=send&text=%2Fwebui&request=status&request_seq=1' >&8
@@ -186,8 +189,9 @@ printf '%s\n' 'action=send&text=Browser+demo+%E2%82%AC&request=demo&request_seq=
 wait_for has "$term/feed" 'BROWSER DEMO ANSWER'
 
 # The TUI controller changes headless timing. The browser uses it after takeover.
+wait_for has "$term/message" 'Observing workspace.'
 send '/takeover\r'
-wait_for browser_sees '[.[] | select(.type == "status")][-1].text | startswith("Observing")'
+wait_for tui_controls_workspace
 send '/remotetypesettings 2:50:1:s\r'
 expect 'Browser typing settings 2:50:1:s'
 send '/remotetypesettings -1:0:0:q\r'
@@ -206,8 +210,9 @@ wait_for has "$term/feed" 'BROWSER TYPE ANSWER'
 [[ $(requests) == 4 ]]
 
 # The web listener can stop while a provider response is held open.
+wait_for has "$term/message" 'Observing workspace.'
 send '/takeover\r'
-wait_for browser_sees '[.[] | select(.type == "status")][-1].text | startswith("Observing")'
+wait_for tui_controls_workspace
 send '!printf "COMMANDS_VIEW_%s\\n" LIVE\r'
 expect 'Shell command exited 0'
 wait_for browser_sees 'any(.[]; .type == "transcript_open" and .title == "Commands")'
@@ -315,7 +320,7 @@ send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 browser_start
-wait_for browser_sees 'any(.[]; .type == "status" and (.text | startswith("Observing")))'
+wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
 review=$(jq -c . "$support/fixtures/review.json")
 plan "$(jq -nc --arg review "$review" '{plan:[$review]}')"
 send '/review custom Inspect browser feed parity\r'
@@ -327,7 +332,8 @@ before=$(requests)
 printf 'Shared input fixture\n' >"$work/shared-input.txt"
 plan '{"plan":[{"reasoning":["**Checking the shared input**"],"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
 send 'start the shared turn\r'; expect 'SHARED TURN IN FLIGHT'
-wait_for browser_sees 'any(.[]; .type == "status" and .busy == "1" and .text == "Observing. Checking the shared input")'
+wait_for browser_sees 'any(.[]; .type == "status" and .busy == "1" and .text == "Checking the shared input")'
+browser_sees 'all(.[]; .type != "status" or (.text | startswith("Observing") | not))'
 browser_sees 'all(.[]; .type != "delta" or (.data | @base64d | contains("Checking the shared input") | not))'
 send 'Private terminal draft'; expect_prompt 'Private terminal draft'
 printf '%s\n' 'action=send&text=Queued+browser+prompt&request=shared-q&request_seq=1' >&8

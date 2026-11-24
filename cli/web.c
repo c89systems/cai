@@ -878,12 +878,9 @@ static int send_queue(web_peer *peer) {
   return rc;
 }
 
-static int send_status(web_peer *peer, const cai_app_client_state *state,
-                       const cai_app_view *view, cai_error *error) {
+static int send_status(web_peer *peer, const cai_app_view *view,
+                       cai_error *error) {
   const char *title = NULL;
-  const char *text;
-  char observing[sizeof(peer->reasoning.title) + sizeof("Observing. ")];
-  int controller = state->transport.controller == state->transport.attachment;
   int busy =
       view != NULL && view->available &&
       (view->metrics.turn_active || view->runtime_state == CAI_AGENT_SAMPLING ||
@@ -894,31 +891,24 @@ static int send_status(web_peer *peer, const cai_app_client_state *state,
       (cai_cli_reasoning_title(peer->status_reasoning, &title) != 0 ||
        title[0] == '\0' || !cai_cli_completion_printable(title)))
     title = NULL;
-  if (controller)
-    text = title != NULL ? title : busy ? "Working" : "Ready";
-  else if (title != NULL) {
-    snprintf(observing, sizeof(observing), "Observing. %s", title);
-    text = observing;
-  } else
-    text = "Observing. Prompts and steers are shared.";
-  if (emit_values(peer, "status", "text", text, "busy", busy ? "1" : "0") !=
-      SL_OK)
+  if (emit_values(peer, "status", "text",
+                  title != NULL ? title
+                  : busy        ? "Working"
+                                : "Ready",
+                  "busy", busy ? "1" : "0") != SL_OK)
     return output_failure(error);
   return CAI_OK;
 }
 
 static int reasoning_status(web_peer *peer, cai_cli_reasoning *reasoning,
                             cai_error *error) {
-  cai_app_client_state state;
   const cai_app_view *view;
   int rc;
   peer->status_reasoning = reasoning;
   if (!peer->ready)
     return CAI_OK;
-  rc = cai_app_client_get_state(peer->client, &state, error);
-  if (rc == CAI_OK)
-    rc = cai_app_client_get_view(peer->client, &view, error);
-  return rc == CAI_OK ? send_status(peer, &state, view, error) : rc;
+  rc = cai_app_client_get_view(peer->client, &view, error);
+  return rc == CAI_OK ? send_status(peer, view, error) : rc;
 }
 
 static int observe(void *context, const cai_app_client_event *event,
@@ -943,7 +933,6 @@ static int observe(void *context, const cai_app_client_event *event,
     }
   } else if (event->type == CAI_APP_CLIENT_CONNECTION && peer->ready &&
              event->state->transport.phase == CAI_WORKSPACE_CONNECTED) {
-    const cai_app_view *view = NULL;
     /* The workspace protocol confirms takeover with a correlated ROLE. */
     if (peer->takeover.sequence != 0U &&
         peer->takeover.sequence == event->request &&
@@ -953,11 +942,9 @@ static int observe(void *context, const cai_app_client_event *event,
       if (reply(peer, peer->takeover.id, NULL) != SL_OK)
         return output_failure(error);
     }
-    (void)cai_app_client_get_view(peer->client, &view, NULL);
-    return send_status(peer, event->state, view, error);
   } else if (event->type == CAI_APP_CLIENT_STATUS && peer->ready &&
              event->status->available) {
-    return send_status(peer, event->state, event->status, error);
+    return send_status(peer, event->status, error);
   } else if (event->type == CAI_APP_CLIENT_INPUT && input != NULL) {
     if (input->type == CAI_INPUT_OBSERVATION_DISCONNECTED) {
       if (peer->binding_epoch != 0U && input->conversation == 0U)
@@ -1456,7 +1443,7 @@ static int synchronize(web_peer *peer, cai_error *error) {
     if (completion_provider(peer, "/", 0, 0, 0) != SL_OK ||
         completion_provider(peer, "@", 1, 1, 1) != SL_OK)
       return output_failure(error);
-    return send_status(peer, &state, view, error);
+    return send_status(peer, view, error);
   }
   return rc;
 }
