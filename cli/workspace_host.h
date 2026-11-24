@@ -27,7 +27,7 @@ int cai_cli_workspace_host_web_port(cai_cli_workspace_host *, unsigned short,
 /** Publish a workspace typing profile to subscribed browser attachments. */
 void cai_cli_workspace_host_typing(cai_cli_workspace_host *,
                                    const cai_cli_typing *);
-/** Offer one prompt to the controlling browser, if one is attached. */
+/** Offer one prompt to a ready browser, if one is attached. */
 int cai_cli_workspace_host_type(cai_cli_workspace_host *, const char *,
                                 int *offered, cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
@@ -63,6 +63,15 @@ void cai_cli_workspace_host_prompt_limit(cai_cli_workspace_host *,
  * one bounded completion row at a time; does no discovery or model work. */
 int cai_cli_workspace_host_catalog(cai_cli_workspace_host *,
                                    cai_agent_runtime *, cai_error *);
+/** Replace the completion names after the corresponding command lists them. */
+int cai_cli_workspace_host_models(cai_cli_workspace_host *,
+                                  const cai_model_catalog *, size_t,
+                                  cai_error *);
+int cai_cli_workspace_host_reasoning(cai_cli_workspace_host *, const char *,
+                                     const char *const *, size_t, cai_error *);
+/** Invalidate reasoning choices if the requested model changes. */
+void cai_cli_workspace_host_reasoning_model(cai_cli_workspace_host *,
+                                            const char *);
 /* Borrow the owner snapshot only for this call. Cache semantic changes; no
  * socket I/O, subscriber callbacks or elapsed-only publication here. */
 int cai_cli_workspace_host_status(cai_cli_workspace_host *,

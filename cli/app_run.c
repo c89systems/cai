@@ -10,6 +10,7 @@
 #include "agents.h"
 #include "app_internal.h"
 #include "app_startup.h"
+#include "catalog_wire.h"
 #include "command_help.h"
 #include "commands.h"
 #include "config.h"
@@ -3247,7 +3248,8 @@ static int cli_settings_command(cli_state *state, const char *arguments,
   char buffer[512], message[1024], target_model[257];
   char *first, *second, *extra, *save = NULL;
   const char *model, *effort;
-  size_t i;
+  const char *const *choices = NULL;
+  size_t i, count = 0U;
   int rc, listing;
   while (*arguments == ' ' || *arguments == '\t')
     arguments++;
@@ -3378,18 +3380,17 @@ static int cli_settings_command(cli_state *state, const char *arguments,
   }
   if (listing && reasoning_only) {
     int known = entry != NULL && entry->reasoning_efforts_known;
-    size_t count = known ? entry->reasoning_effort_count
-                         : sizeof(cli_reasoning_efforts) /
-                               sizeof(cli_reasoning_efforts[0]);
-    const char *const *choices =
-        known ? (const char *const *)entry->reasoning_efforts
-              : cli_reasoning_efforts;
     const char *note =
         known ? "Provider-advertised choices:\n\n"
               : "Model-specific reasoning choices are unavailable. The "
                 "application accepts "
                 "the "
                 "following values; support depends on the provider/model.\n\n";
+    count = known ? entry->reasoning_effort_count
+                  : sizeof(cli_reasoning_efforts) /
+                        sizeof(cli_reasoning_efforts[0]);
+    choices = known ? (const char *const *)entry->reasoning_efforts
+                    : cli_reasoning_efforts;
     snprintf(message, sizeof(message), "Choices for `%s`:\n\n", target_model);
     rc = cli_text(state, message, strlen(message)) == 0 ? CAI_OK
                                                         : CAI_ERR_TRANSPORT;
@@ -3420,9 +3421,10 @@ static int cli_settings_command(cli_state *state, const char *arguments,
       rc =
           cli_text(state, note, strlen(note)) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
     } else {
-      size_t limit = catalog->count;
-      if (strcmp(state->options.provider, "chatgpt") != 0 && limit > 50U)
-        limit = 50U;
+      size_t limit = strcmp(state->options.provider, "chatgpt") == 0
+                         ? CAI_CLI_MODEL_COMPLETION_LIMIT
+                         : 50U;
+      count = catalog->count < limit ? catalog->count : limit;
       rc =
           catalog->is_stale
               ? (cli_text(state,
@@ -3433,7 +3435,7 @@ static int cli_settings_command(cli_state *state, const char *arguments,
                      ? CAI_OK
                      : CAI_ERR_TRANSPORT)
               : CAI_OK;
-      for (i = 0U; rc == CAI_OK && i < limit; i++) {
+      for (i = 0U; rc == CAI_OK && i < count; i++) {
         snprintf(message, sizeof(message), "- `%s`%s%s\n",
                  catalog->entries[i].slug,
                  catalog->entries[i].display_name != NULL ? " — " : "",
@@ -3443,23 +3445,34 @@ static int cli_settings_command(cli_state *state, const char *arguments,
         if (cli_text(state, message, strlen(message)) != 0)
           rc = CAI_ERR_TRANSPORT;
       }
-      if (rc == CAI_OK && catalog->count > limit) {
+      if (rc == CAI_OK && catalog->count > count) {
         snprintf(message, sizeof(message),
                  "\nShowing %lu of %lu models. Enter any model ID directly.\n",
-                 (unsigned long)limit, (unsigned long)catalog->count);
+                 (unsigned long)count, (unsigned long)catalog->count);
         if (cli_text(state, message, strlen(message)) != 0)
           rc = CAI_ERR_TRANSPORT;
       }
     }
   }
+  if (listing) {
+    if (rc == CAI_OK && cli_finish_response(state) != 0)
+      rc = CAI_ERR_TRANSPORT;
+    if (rc == CAI_OK && reasoning_only)
+      rc = cai_cli_workspace_host_reasoning(state->workspace_host, target_model,
+                                            choices, count, error);
+    else if (rc == CAI_OK && catalog != NULL)
+      rc = cai_cli_workspace_host_models(state->workspace_host, catalog, count,
+                                         error);
+  }
   cai_model_catalog_close(catalog);
   if (listing)
-    return rc == CAI_OK && cli_finish_response(state) == 0 ? CAI_OK
-                                                           : CAI_ERR_TRANSPORT;
+    return rc;
   rc = cai_agent_runtime_update_settings(state->runtime, &requested, &result,
                                          error);
   if (rc != CAI_OK)
     return rc;
+  if (requested.model != NULL)
+    cai_cli_workspace_host_reasoning_model(state->workspace_host, target_model);
   effort = requested.reasoning_effort;
   if (requested.model != NULL)
     snprintf(

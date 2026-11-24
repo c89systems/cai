@@ -89,6 +89,7 @@ typedef struct frontend {
   size_t skill_count, skill_candidate_count;
   uint64_t skill_conversation;
   int skills_ready;
+  cai_cli_setting_completions setting_completions;
   const cai_app_config *application;
   const cai_cli_options *options;
   const cai_cli_frontend_boot *boot;
@@ -217,6 +218,9 @@ static int completion_catalog(void *context, char trigger,
       rc = emit("/typesettings", emit_context);
     if (rc == SL_OK)
       rc = cai_cli_theme_completions(emit, emit_context);
+    if (rc == SL_OK && f->bound && !f->pending_context)
+      rc = cai_cli_setting_completions_emit(
+          &f->setting_completions, f->state.conversation, emit, emit_context);
   } else if (trigger == '$' && f->skills_ready && f->bound &&
              !f->pending_context &&
              f->skill_conversation == f->state.conversation) {
@@ -246,7 +250,13 @@ static void clear_skills(frontend *f) {
 static int catalog(void *context, const cai_app_catalog_event *e,
                    cai_error *error) {
   frontend *f = context;
-  if (e->phase == CAI_APP_CATALOG_BEGIN || e->phase == CAI_APP_CATALOG_ERROR) {
+  if (e->kind != CAI_APP_CATALOG_SKILLS) {
+    int rc =
+        cai_cli_setting_completions_update(&f->setting_completions, e, error);
+    if (rc != CAI_OK)
+      return rc;
+  } else if (e->phase == CAI_APP_CATALOG_BEGIN ||
+             e->phase == CAI_APP_CATALOG_ERROR) {
     clear_skills(f);
     f->skill_conversation = e->conversation;
     if (e->phase == CAI_APP_CATALOG_ERROR) {
@@ -3314,6 +3324,7 @@ done:
     free(f->workspace);
     free(f->runtime_directory);
     clear_skills(f);
+    cai_cli_setting_completions_cleanup(&f->setting_completions);
     cai_sink_close(f->execution_sink);
     free(f);
     f = next;

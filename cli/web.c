@@ -135,6 +135,7 @@ struct web_peer {
   char *skills[CAI_SKILLS_MAX_PACKAGES];
   size_t skill_count;
   int skills_ready, skill_provider;
+  cai_cli_setting_completions setting_completions;
   cai_cli_typing typing;
   int typing_ready;
 };
@@ -231,6 +232,9 @@ static void clear_skills(web_peer *peer) {
 static int completion_catalog(void *context, const cai_app_catalog_event *row,
                               cai_error *error) {
   web_peer *peer = context;
+  if (row->kind != CAI_APP_CATALOG_SKILLS)
+    return cai_cli_setting_completions_update(&peer->setting_completions, row,
+                                              error);
   if (row->phase == CAI_APP_CATALOG_BEGIN ||
       row->phase == CAI_APP_CATALOG_ERROR)
     clear_skills(peer);
@@ -998,6 +1002,9 @@ static int completion_item(const char *candidate, void *context) {
       knurl_websocket_queued_bytes(completion->peer->ws) >=
           WEB_OUTPUT_CAPACITY - 8192U)
     return SL_ERROR_FULL;
+  if (!completion->all && candidate[0] == '/')
+    return emit_values(completion->peer, "complete", "request", completion->id,
+                       "candidate", candidate);
   fields[0].value = completion->id;
   fields[1].value = fields[3].value = candidate;
   fields[2].value = strip && !expand ? candidate + 1 : candidate;
@@ -1049,6 +1056,10 @@ static int completion_action(web_peer *peer, const sl_www_request_t *message,
       rc = completion_item(cai_cli_command_at(i), &completion);
     if (rc == SL_OK && !completion.all)
       rc = cai_cli_theme_completions(completion_item, &completion);
+    if (rc == SL_OK && !completion.all)
+      rc = cai_cli_setting_completions_emit(&peer->setting_completions,
+                                            peer->binding_epoch,
+                                            completion_item, &completion);
   }
   if (rc == SL_OK && (completion.all || resolve[0] == '$') &&
       peer->skills_ready) {
@@ -1426,6 +1437,7 @@ static void release_peer(void *context) {
   if (--peer->references == 0U) {
     clear_queue(peer);
     clear_skills(peer);
+    cai_cli_setting_completions_cleanup(&peer->setting_completions);
     cai_cli_replay_tools_close(peer->tools);
     cai_tool_display_close(peer->tool_display);
     cai_sink_close(peer->tool_sink);

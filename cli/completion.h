@@ -1,5 +1,6 @@
 #ifndef CAI_CLI_COMPLETION_H
 #define CAI_CLI_COMPLETION_H
+#include <cai/app_catalog.h>
 #include <softline/softline.h>
 
 /* The controller supplies names; the frontend owns editor interaction. Names
@@ -12,6 +13,25 @@ typedef struct cai_cli_completions {
   cai_cli_completion_catalog_fn catalog;
   void *context;
 } cai_cli_completions;
+
+typedef struct cai_cli_completion_names {
+  char **names;
+  size_t count, capacity;
+  uint64_t session;
+} cai_cli_completion_names;
+typedef struct cai_cli_setting_completions {
+  cai_cli_completion_names models, reasoning;
+} cai_cli_setting_completions;
+
+/** Apply a model or reasoning catalog row. Names become selectable at END. */
+int cai_cli_setting_completions_update(cai_cli_setting_completions *,
+                                       const cai_app_catalog_event *,
+                                       cai_error *);
+/** Visit the loaded argument candidates for the slash completion provider. */
+int cai_cli_setting_completions_emit(const cai_cli_setting_completions *,
+                                     uint64_t session, sl_completion_emit_t,
+                                     void *);
+void cai_cli_setting_completions_cleanup(cai_cli_setting_completions *);
 
 /* Keep the workspace and callback context alive until the editor is closed.
  * Files are resolved one directory at a time, never by recursively scanning.

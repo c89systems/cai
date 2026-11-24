@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct catalog_cursor {
+  uint64_t revision, conversation, index;
+  int open, failed;
+} catalog_cursor;
+
 struct cai_app_client {
   cai_cli_network_decoder *network_decoder;
   cai_app_network_event_fn network_handler;
@@ -55,8 +60,7 @@ struct cai_app_client {
   char history_session[129];
   int history_open;
   cai_cli_catalog_decoder *catalog_decoder;
-  uint64_t catalog_revision, catalog_conversation, catalog_index;
-  int catalog_open, catalog_failed;
+  catalog_cursor catalogs[CAI_CLI_CATALOG_KINDS];
 };
 static int receive_history(cai_app_client *, const cai_protocol_event *,
                            cai_error *);
@@ -158,6 +162,7 @@ static int receive(void *context, const cai_protocol_event *event,
   }
   if (event->header->kind == CAI_PROTOCOL_CATALOG) {
     const cai_app_catalog_event *row = NULL;
+    catalog_cursor *cursor;
     if (client->catalog_decoder == NULL) {
       rc = cai_cli_catalog_decoder_open(&client->catalog_decoder, error);
       if (rc != CAI_OK)
@@ -166,27 +171,28 @@ static int receive(void *context, const cai_protocol_event *event,
     rc = cai_cli_catalog_decode(client->catalog_decoder, event, &row, error);
     if (rc != CAI_OK || row == NULL)
       return rc;
+    cursor = &client->catalogs[row->kind];
     if (row->phase == CAI_APP_CATALOG_BEGIN) {
-      if (row->revision <= client->catalog_revision)
+      if (row->revision <= cursor->revision)
         return invalid(error);
-      client->catalog_revision = row->revision;
-      client->catalog_conversation = row->conversation;
-      client->catalog_index = 0U;
-      client->catalog_open = 1;
-      client->catalog_failed = 0;
+      cursor->revision = row->revision;
+      cursor->conversation = row->conversation;
+      cursor->index = 0U;
+      cursor->open = 1;
+      cursor->failed = 0;
     } else {
-      if (client->catalog_failed || row->revision != client->catalog_revision ||
-          row->conversation != client->catalog_conversation ||
-          row->index != client->catalog_index ||
-          (!client->catalog_open && row->phase != CAI_APP_CATALOG_ERROR))
+      if (cursor->failed || row->revision != cursor->revision ||
+          row->conversation != cursor->conversation ||
+          row->index != cursor->index ||
+          (!cursor->open && row->phase != CAI_APP_CATALOG_ERROR))
         return invalid(error);
       if (row->phase == CAI_APP_CATALOG_ITEM) {
-        if (client->catalog_index >= CAI_SKILLS_MAX_PACKAGES)
+        if (cursor->index >= CAI_CLI_CATALOG_LIMIT(row->kind))
           return invalid(error);
-        ++client->catalog_index;
+        ++cursor->index;
       } else {
-        client->catalog_open = 0;
-        client->catalog_failed = row->phase == CAI_APP_CATALOG_ERROR;
+        cursor->open = 0;
+        cursor->failed = row->phase == CAI_APP_CATALOG_ERROR;
       }
     }
     return client->config.catalog != NULL

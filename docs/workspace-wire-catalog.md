@@ -1,7 +1,8 @@
 # Presentation catalogs
 
-The owner pushes its loaded skill names independently of status, transcript and
-input-queue binding. Observers receive the same catalog. Names are presentation
+The owner pushes loaded skill names and explicitly listed model and reasoning
+choices independently of status, transcript and input-queue binding.
+Observers receive the same catalogs. Names are presentation
 metadata: they do not enter model context, open a resource, authorize an action
 or execute a tool. `cai_app_client_config.catalog` receives completed borrowed
 rows on its opening thread. It must not reenter pump, detach or close.
@@ -13,28 +14,30 @@ transport supplies and authenticates attachment/generation normally. This uses
 the existing workspace envelope without a version negotiation or another
 socket.
 
-Kind 0 is SKILLS. Phases are BEGIN=0, ITEM=1, END=2 and ERROR=3. BEGIN has index
+Kinds are SKILLS=0, MODELS=1 and REASONING=2. Phases are BEGIN=0, ITEM=1, END=2
+and ERROR=3. BEGIN has index
 zero, code zero and empty text. ITEM has a zero-based contiguous index, code
-zero and the skill name. END has index equal to the row count, code zero and
+zero and one name. END has index equal to the row count, code zero and
 empty text. ERROR uses that count and a nonzero CAI code, with a bounded literal
 reason. A completed catalog may subsequently receive ERROR when its context
-closes. A new BEGIN must have a newer revision. Repeated terminal errors,
+closes. A new BEGIN must have a newer revision for its kind. Repeated terminal errors,
 unannounced revisions, changed source epochs, missing/duplicate rows and rows
 after END are invalid. The client accepts at most CAI_SKILLS_MAX_PACKAGES
-(256) names, each at most CAI_SKILL_NAME_MAX (64) bytes. Error text is at most
-191 bytes; strings cannot contain NUL.
+(256) skill names of up to 64 bytes, 256 model IDs of up to 256 bytes and
+64 reasoning efforts of up to 64 bytes. Error text is at most 191 bytes.
+Strings cannot contain NUL.
 
 The codec derives each row's size from its fields and emits tokens directly.
 Its decoder retains one bounded row; provisional bytes do not invoke a consumer.
-The owner emits one row per credited event-loop step using the existing public
-immutable catalog visitor. Its early-stop lookup is bounded by the runtime's
-256-entry cap. There is no catalog copy on the owner, resource read, model call,
-worker, SDK client or idle polling timer. Once END is sent, catalog work stops
-until another runtime context is bound. Unbind invalidates the old revision
-before releasing the borrowed runtime.
+The owner emits one row per catalog per credited event-loop step. Skill rows
+use the runtime's bounded immutable catalog visitor. Model and reasoning rows
+come from the names printed by `/model` and `/reasoning`, without an extra
+provider request. The owner publishes replacements after each list and clears
+reasoning choices when the selected model changes. Unbind invalidates the
+active catalogs before releasing the runtime.
 
-The native terminal explicitly retains a bounded candidate name list for
-Softline's completion provider. It becomes available only at END. Context
+The terminal and Web UI retain bounded name lists for their Softline completion
+providers. Each becomes available at END. Context
 replacement invalidates the previous list. Names containing terminal controls
 or invalid UTF-8 are omitted from completion suggestions. `$` is added only to
 the editor's literal candidate; Softline owns removing that prefix on submission.

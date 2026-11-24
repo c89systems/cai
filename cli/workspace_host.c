@@ -20,6 +20,16 @@
 
 #define COMMANDS_CAPACITY (64U * 1024U)
 
+typedef struct catalog_cursor {
+  uint64_t revision, index;
+  int complete;
+} catalog_cursor;
+typedef struct catalog_names {
+  char **names;
+  size_t count;
+  int published;
+} catalog_names;
+
 typedef struct host_peer {
   cai_cli_workspace_host *host;
   uint64_t attachment;
@@ -47,8 +57,7 @@ typedef struct host_peer {
   cai_agent_runtime *shell_runtime;
   uint64_t shell_id, shell_sequence, shell_high, shell_generation,
       shell_conversation, shell_started;
-  uint64_t catalog_revision, catalog_index;
-  int catalog_phase;
+  catalog_cursor catalogs[CAI_CLI_CATALOG_KINDS];
   void *pty;
   uint64_t pty_id, pty_generation;
   int pty_closing, pty_shared, pty_browser;
@@ -82,7 +91,9 @@ struct cai_cli_workspace_host {
   cai_cli_pouch *pouch;
   unsigned int prompt_limit;
   cai_agent_runtime *catalog_runtime;
-  uint64_t catalog_revision;
+  uint64_t catalog_revisions[CAI_CLI_CATALOG_KINDS];
+  catalog_names choices[CAI_CLI_CATALOG_KINDS];
+  char reasoning_model[CAI_CLI_MODEL_ID_MAX + 1U];
   char session[129];
   uint64_t generation, controller;
   cai_cli_network_host *network;
@@ -297,8 +308,9 @@ typedef struct catalog_row {
   size_t skip;
   int found, rc;
 } catalog_row;
-static int send_catalog(host_peer *peer, cai_app_catalog_phase phase,
-                        const char *text, int code, cai_error *error) {
+static int send_catalog(host_peer *peer, cai_app_catalog_kind kind,
+                        cai_app_catalog_phase phase, const char *text, int code,
+                        cai_error *error) {
   cai_cli_input_wire_output output;
   cai_app_catalog_event e;
   unsigned long long epoch;
@@ -306,10 +318,11 @@ static int send_catalog(host_peer *peer, cai_app_catalog_phase phase,
   if (rc != CAI_OK)
     return rc;
   memset(&e, 0, sizeof(e));
+  e.kind = kind;
   e.phase = phase;
   e.conversation = epoch;
-  e.revision = peer->catalog_revision;
-  e.index = peer->catalog_index;
+  e.revision = peer->catalogs[kind].revision;
+  e.index = peer->catalogs[kind].index;
   e.text = text;
   e.code = code;
   output.context = peer;
@@ -326,40 +339,70 @@ static int catalog_item(void *context, const cai_skill_info *skill,
     return CAI_OK;
   }
   row->found = 1;
-  row->rc =
-      send_catalog(row->peer, CAI_APP_CATALOG_ITEM, skill->name, CAI_OK, error);
+  row->rc = send_catalog(row->peer, CAI_APP_CATALOG_SKILLS,
+                         CAI_APP_CATALOG_ITEM, skill->name, CAI_OK, error);
   return row->rc == CAI_OK ? CAI_ERR_CANCELLED : row->rc;
 }
-static int catalog_pending(const host_peer *peer) {
+static int catalog_pending_kind(const host_peer *peer,
+                                cai_app_catalog_kind kind) {
+  uint64_t revision = peer->host->catalog_revisions[kind];
   return peer->host->catalog_runtime != NULL &&
-         (peer->catalog_revision != peer->host->catalog_revision ||
-          peer->catalog_phase != CAI_APP_CATALOG_END);
+         (kind == CAI_APP_CATALOG_SKILLS ||
+          peer->host->choices[kind].published) &&
+         (peer->catalogs[kind].revision != revision ||
+          !peer->catalogs[kind].complete);
 }
-static int output_catalog(host_peer *peer, cai_error *error) {
+static int catalog_pending(const host_peer *peer) {
+  unsigned int kind;
+  for (kind = 0U; kind < CAI_CLI_CATALOG_KINDS; ++kind)
+    if (catalog_pending_kind(peer, (cai_app_catalog_kind)kind))
+      return 1;
+  return 0;
+}
+static int output_catalog_row(host_peer *peer, cai_app_catalog_kind kind,
+                              cai_error *error) {
+  catalog_cursor *cursor = &peer->catalogs[kind];
+  cai_cli_workspace_host *host = peer->host;
   catalog_row row;
   int rc;
-  if (peer->catalog_revision != peer->host->catalog_revision) {
-    peer->catalog_revision = peer->host->catalog_revision;
-    peer->catalog_index = 0U;
-    peer->catalog_phase = CAI_APP_CATALOG_ITEM;
-    return send_catalog(peer, CAI_APP_CATALOG_BEGIN, "", CAI_OK, error);
+  if (cursor->revision != host->catalog_revisions[kind]) {
+    cursor->revision = host->catalog_revisions[kind];
+    cursor->index = 0U;
+    cursor->complete = 0;
+    return send_catalog(peer, kind, CAI_APP_CATALOG_BEGIN, "", CAI_OK, error);
   }
-  memset(&row, 0, sizeof(row));
-  row.peer = peer;
-  row.skip = (size_t)peer->catalog_index;
-  rc = cai_agent_runtime_visit_skills(peer->host->catalog_runtime, catalog_item,
-                                      &row, error);
-  if (row.found) {
-    if (row.rc == CAI_OK && rc == CAI_ERR_CANCELLED) {
-      ++peer->catalog_index;
-      return CAI_OK;
+  if (kind == CAI_APP_CATALOG_SKILLS) {
+    memset(&row, 0, sizeof(row));
+    row.peer = peer;
+    row.skip = (size_t)cursor->index;
+    rc = cai_agent_runtime_visit_skills(host->catalog_runtime, catalog_item,
+                                        &row, error);
+    if (row.found) {
+      if (row.rc == CAI_OK && rc == CAI_ERR_CANCELLED) {
+        ++cursor->index;
+        return CAI_OK;
+      }
+      return row.rc != CAI_OK ? row.rc : rc;
     }
-    return row.rc != CAI_OK ? row.rc : rc;
-  }
-  if (rc != CAI_OK)
+    if (rc != CAI_OK)
+      return rc;
+  } else if (cursor->index < host->choices[kind].count) {
+    rc = send_catalog(peer, kind, CAI_APP_CATALOG_ITEM,
+                      host->choices[kind].names[cursor->index], CAI_OK, error);
+    if (rc == CAI_OK)
+      ++cursor->index;
     return rc;
-  peer->catalog_phase = CAI_APP_CATALOG_END;
-  return send_catalog(peer, CAI_APP_CATALOG_END, "", CAI_OK, error);
+  }
+  cursor->complete = 1;
+  return send_catalog(peer, kind, CAI_APP_CATALOG_END, "", CAI_OK, error);
+}
+static int output_catalog(host_peer *peer, cai_error *error) {
+  unsigned int kind;
+  int rc = CAI_OK;
+  for (kind = 0U; rc == CAI_OK && kind < CAI_CLI_CATALOG_KINDS; ++kind)
+    if (catalog_pending_kind(peer, (cai_app_catalog_kind)kind))
+      rc = output_catalog_row(peer, (cai_app_catalog_kind)kind, error);
+  return rc;
 }
 int cai_cli_workspace_host_catalog(cai_cli_workspace_host *host,
                                    cai_agent_runtime *runtime,
@@ -367,12 +410,85 @@ int cai_cli_workspace_host_catalog(cai_cli_workspace_host *host,
   if (host == NULL)
     return CAI_OK;
   if (runtime == NULL || host->input == NULL ||
-      host->catalog_revision == UINT64_MAX)
+      host->catalog_revisions[CAI_APP_CATALOG_SKILLS] == UINT64_MAX)
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "open catalog context required");
   host->catalog_runtime = runtime;
-  ++host->catalog_revision;
+  ++host->catalog_revisions[CAI_APP_CATALOG_SKILLS];
   return CAI_OK;
+}
+
+static void free_catalog_names(catalog_names *list) {
+  while (list->count != 0U)
+    free(list->names[--list->count]);
+  free(list->names);
+  memset(list, 0, sizeof(*list));
+}
+
+static int replace_choices(cai_cli_workspace_host *host,
+                           cai_app_catalog_kind kind,
+                           const cai_model_catalog *models,
+                           const char *const *efforts, size_t count,
+                           cai_error *error) {
+  catalog_names list = {NULL, 0U, 1};
+  size_t i, limit = CAI_CLI_CATALOG_LIMIT(kind);
+  if (host->catalog_revisions[kind] == UINT64_MAX)
+    return cai_cli_error(error, CAI_ERR_LIMIT, "completion catalog revision");
+  if (count > limit)
+    count = limit;
+  if (count != 0U) {
+    list.names = calloc(count, sizeof(*list.names));
+    if (list.names == NULL)
+      return cai_cli_error(error, CAI_ERR_NOMEM, "allocate completion names");
+  }
+  for (i = 0U; i < count; ++i) {
+    const char *name = models != NULL ? models->entries[i].slug : efforts[i];
+    if (*name == '\0' || strlen(name) > CAI_CLI_MODEL_ID_MAX ||
+        strpbrk(name, " \t\r\n") != NULL)
+      continue;
+    list.names[list.count] = strdup(name);
+    if (list.names[list.count] == NULL) {
+      free_catalog_names(&list);
+      return cai_cli_error(error, CAI_ERR_NOMEM, "copy completion name");
+    }
+    ++list.count;
+  }
+  free_catalog_names(&host->choices[kind]);
+  host->choices[kind] = list;
+  ++host->catalog_revisions[kind];
+  return CAI_OK;
+}
+
+int cai_cli_workspace_host_models(cai_cli_workspace_host *host,
+                                  const cai_model_catalog *models, size_t count,
+                                  cai_error *error) {
+  return host != NULL ? replace_choices(host, CAI_APP_CATALOG_MODELS, models,
+                                        NULL, count, error)
+                      : CAI_OK;
+}
+
+int cai_cli_workspace_host_reasoning(cai_cli_workspace_host *host,
+                                     const char *model,
+                                     const char *const *choices, size_t count,
+                                     cai_error *error) {
+  int rc;
+  if (host == NULL)
+    return CAI_OK;
+  rc = replace_choices(host, CAI_APP_CATALOG_REASONING, NULL, choices, count,
+                       error);
+  if (rc == CAI_OK)
+    snprintf(host->reasoning_model, sizeof(host->reasoning_model), "%s", model);
+  return rc;
+}
+
+void cai_cli_workspace_host_reasoning_model(cai_cli_workspace_host *host,
+                                            const char *model) {
+  if (host != NULL && host->reasoning_model[0] != '\0' &&
+      strcmp(host->reasoning_model, model) != 0) {
+    (void)replace_choices(host, CAI_APP_CATALOG_REASONING, NULL, NULL, 0U,
+                          NULL);
+    host->reasoning_model[0] = '\0';
+  }
 }
 static int send_transcript(host_peer *peer, const cai_transcript_event *event,
                            cai_error *error) {
@@ -1515,6 +1631,7 @@ int cai_cli_workspace_host_input(cai_cli_workspace_host *host,
                                  cai_input_controller *input,
                                  const char *session, cai_error *error) {
   size_t i;
+  unsigned int kind;
   int result = CAI_OK;
   if (host == NULL)
     return CAI_OK;
@@ -1528,12 +1645,18 @@ int cai_cli_workspace_host_input(cai_cli_workspace_host *host,
   }
   for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
     host_peer *peer = &host->peers[i];
-    if (!peer->detached && host->catalog_runtime != NULL &&
-        peer->catalog_revision == host->catalog_revision)
-      (void)send_catalog(peer, CAI_APP_CATALOG_ERROR, "Session closed",
-                         CAI_ERR_CANCELLED, NULL);
+    if (!peer->detached && host->catalog_runtime != NULL)
+      for (kind = 0U; kind < CAI_CLI_CATALOG_KINDS; ++kind)
+        if (peer->catalogs[kind].revision != 0U)
+          (void)send_catalog(peer, (cai_app_catalog_kind)kind,
+                             CAI_APP_CATALOG_ERROR, "Session closed",
+                             CAI_ERR_CANCELLED, NULL);
+    memset(peer->catalogs, 0, sizeof(peer->catalogs));
   }
   host->catalog_runtime = NULL;
+  free_catalog_names(&host->choices[CAI_APP_CATALOG_MODELS]);
+  free_catalog_names(&host->choices[CAI_APP_CATALOG_REASONING]);
+  host->reasoning_model[0] = '\0';
   for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i)
     if (host->peers[i].stream != 0U) {
       (void)transcript_error(&host->peers[i], host->peers[i].stream,
@@ -2073,6 +2196,8 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
     }
     cai_workspace_server_close(host->server);
     cai_cli_status_cleanup(&host->status);
+    free_catalog_names(&host->choices[CAI_APP_CATALOG_MODELS]);
+    free_catalog_names(&host->choices[CAI_APP_CATALOG_REASONING]);
     while ((session = host->commands_sessions) != NULL) {
       host->commands_sessions = session->next;
       free(session);

@@ -4,7 +4,7 @@
 #include <string.h>
 struct cai_cli_catalog_decoder {
   cai_app_catalog_event row;
-  char text[192];
+  char text[CAI_CLI_MODEL_ID_MAX + 1U];
   size_t part, offset, length;
 };
 static int invalid(cai_error *error) {
@@ -12,12 +12,16 @@ static int invalid(cai_error *error) {
 }
 static int valid(const cai_app_catalog_event *e) {
   size_t n = e->text != NULL ? strlen(e->text) : 0U;
-  if (e->kind != CAI_APP_CATALOG_SKILLS || e->revision == 0U ||
-      e->conversation == 0U || e->phase < CAI_APP_CATALOG_BEGIN ||
-      e->phase > CAI_APP_CATALOG_ERROR)
+  if (e->kind < CAI_APP_CATALOG_SKILLS || e->kind > CAI_APP_CATALOG_REASONING ||
+      e->revision == 0U || e->conversation == 0U ||
+      e->phase < CAI_APP_CATALOG_BEGIN || e->phase > CAI_APP_CATALOG_ERROR)
     return 0;
-  if (e->phase == CAI_APP_CATALOG_ITEM)
-    return n != 0U && n <= CAI_SKILL_NAME_MAX && e->code == CAI_OK;
+  if (e->phase == CAI_APP_CATALOG_ITEM) {
+    size_t max = e->kind == CAI_APP_CATALOG_MODELS   ? CAI_CLI_MODEL_ID_MAX
+                 : e->kind == CAI_APP_CATALOG_SKILLS ? CAI_SKILL_NAME_MAX
+                                                     : 64U;
+    return n != 0U && n <= max && e->code == CAI_OK;
+  }
   if (e->phase == CAI_APP_CATALOG_ERROR)
     return n < 192U && e->code > CAI_OK && e->code <= CAI_ERR_LIMIT;
   return n == 0U && e->code == CAI_OK &&
@@ -117,7 +121,7 @@ int cai_cli_catalog_decode(cai_cli_catalog_decoder *d,
     if (t->type != C89CBOR_UINT)
       return invalid(error);
     if (d->part == 1U) {
-      if (t->argument != CAI_APP_CATALOG_SKILLS)
+      if (t->argument > CAI_APP_CATALOG_REASONING)
         return invalid(error);
       d->row.kind = (cai_app_catalog_kind)t->argument;
     } else if (d->part == 2U) {

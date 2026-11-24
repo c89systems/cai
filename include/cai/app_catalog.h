@@ -8,7 +8,9 @@
 extern "C" {
 #endif
 typedef enum cai_app_catalog_kind {
-  CAI_APP_CATALOG_SKILLS = 0
+  CAI_APP_CATALOG_SKILLS = 0,
+  CAI_APP_CATALOG_MODELS,
+  CAI_APP_CATALOG_REASONING
 } cai_app_catalog_kind;
 typedef enum cai_app_catalog_phase {
   CAI_APP_CATALOG_BEGIN = 0,
@@ -18,7 +20,8 @@ typedef enum cai_app_catalog_phase {
 } cai_app_catalog_phase;
 /** One completed, borrowed catalog row. BEGIN replaces the previous candidate;
  * ITEM has a zero-based index; END's index is the accepted row count. Publish
- * a candidate only at END. ERROR discards it. Revision increases per owner;
+ * a candidate only at END. ERROR discards the catalog. Revisions increase per
+ * kind and owner;
  * session is the source epoch, never an authority grant. Text is literal
  * untrusted data: a name for ITEM, a diagnostic for ERROR, empty otherwise.
  * No descriptions, resource bodies or complete catalog are gathered by the

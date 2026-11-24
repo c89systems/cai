@@ -137,6 +137,8 @@ static const char *const help[] = {
     "## Completions\n\n"
     "| Prefix/key | Action |\n| --- | --- |\n"
     "| `/` | Complete slash commands and aliases at draft start. |\n"
+    "| `/model …`, `/reasoning …` | Complete listed choices after running "
+    "the command without arguments. |\n"
     "| `@` | Complete workspace file paths. Right/Ctrl-F commits a directory "
     "and previews its children. Hidden files except .git are included. |\n"
     "| `$` | Complete names from the loaded skills catalog. |\n",

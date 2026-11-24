@@ -11,6 +11,8 @@ finish_browser() {
   local result=$?
   if [[ -n $session ]]; then
     if ((result)); then
+      evaluate 'return {draft: document.getElementById("prompt").value,
+        ghost: document.getElementById("completion-ghost").textContent};' >&2 || :
       evaluate 'return [...document.querySelectorAll("#messages article")].map(e => ({
         label:e.querySelector(".feed-label")?.textContent,
         output:e.querySelector(".feed-text")?.textContent,
@@ -28,6 +30,8 @@ finish_browser() {
 trap finish_browser EXIT
 
 peer_start
+printf '%s\n' '{"models":[{"provider":"custom","id":"gpt-5.6-luna","reasoning_efforts":["medium","high"]},{"provider":"custom","id":"gpt-6-astra"}]}' >"$root/models.json"
+base+=(--model-metadata "$root/models.json")
 printf 'context\nold value\n' >"$work/browser-diff.txt"
 printf -v padding '%2030s' ''
 patch=$(printf '*** Begin Patch\n*** Update File: browser-diff.txt\n@@\n context\n-old value\n+new %s tail\n*** End Patch' "${padding// /x}")
@@ -263,4 +267,20 @@ output_boundaries='const entries = Array.from(document.querySelectorAll("#messag
 wait_for satisfied "$output_boundaries"
 post "session/$session/refresh" '{}' >/dev/null
 wait_for satisfied "$output_boundaries"
+[[ $(requests) == 10 ]]
+
+complete_browser() {
+  local element
+  element=$(post "session/$session/element" '{"using":"css selector","value":"#prompt"}' |
+    jq -er '.value["element-6066-11e4-a52e-4f735466cecf"]')
+  post "session/$session/element/$element/value" '{"text":"/"}' >/dev/null
+  wait_for satisfied 'return document.getElementById("completion-ghost").textContent.length > 0;'
+  post "session/$session/element/$element/value" "$(jq -nc --arg input "${1:1}" '{text: ($input + "\uE004")}')" >/dev/null
+}
+complete_browser '/model gpt-6-a'
+wait_for satisfied 'return document.getElementById("prompt").value === "/model gpt-6-astra";'
+send_browser '/reasoning'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Choices for");'
+complete_browser '/r hi'
+wait_for satisfied 'return document.getElementById("prompt").value === "/r high";'
 [[ $(requests) == 10 ]]

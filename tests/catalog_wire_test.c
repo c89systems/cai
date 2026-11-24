@@ -110,6 +110,7 @@ static void *run(void *unused) {
   fixture *f = malloc(sizeof(*f));
   cai_app_catalog_event row;
   char longest[65], too_long[66], reason[192];
+  char model[CAI_CLI_MODEL_ID_MAX + 2U];
   int phase, scenario;
   (void)unused;
   assert(f != NULL);
@@ -161,6 +162,24 @@ static void *run(void *unused) {
     assert((f->row != NULL) == (scenario == 0));
     close_fixture(f);
   }
+  memset(model, 'm', sizeof(model) - 1U);
+  model[sizeof(model) - 1U] = '\0';
+  memset(&row, 0, sizeof(row));
+  row.revision = row.conversation = 1U;
+  row.phase = CAI_APP_CATALOG_ITEM;
+  row.kind = CAI_APP_CATALOG_MODELS;
+  row.text = model + 1;
+  open_fixture(f);
+  assert(send(f, &row) == CAI_OK && f->row->kind == CAI_APP_CATALOG_MODELS);
+  assert(strcmp(f->row->text, model + 1) == 0);
+  close_fixture(f);
+  open_fixture(f);
+  row.text = model;
+  assert(send(f, &row) == CAI_ERR_PROTOCOL);
+  row.kind = CAI_APP_CATALOG_REASONING;
+  row.text = "high";
+  assert(send(f, &row) == CAI_OK && f->row->kind == CAI_APP_CATALOG_REASONING);
+  close_fixture(f);
   for (scenario = 0; scenario < 3; ++scenario) {
     help_check h;
     memset(&h, 0, sizeof(h));

@@ -1,12 +1,78 @@
 #define _POSIX_C_SOURCE 200809L
 #include "completion.h"
+#include "catalog_wire.h"
+#include "error.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+static void clear_names(cai_cli_completion_names *list) {
+  while (list->count != 0U)
+    free(list->names[--list->count]);
+  free(list->names);
+  memset(list, 0, sizeof(*list));
+}
+
+int cai_cli_setting_completions_update(cai_cli_setting_completions *choices,
+                                       const cai_app_catalog_event *row,
+                                       cai_error *error) {
+  cai_cli_completion_names *list = row->kind == CAI_APP_CATALOG_MODELS
+                                       ? &choices->models
+                                       : &choices->reasoning;
+  if (row->phase == CAI_APP_CATALOG_BEGIN ||
+      row->phase == CAI_APP_CATALOG_ERROR)
+    clear_names(list);
+  else if (row->phase == CAI_APP_CATALOG_END)
+    list->session = row->conversation;
+  else if (cai_cli_completion_printable(row->text)) {
+    if (list->count == list->capacity) {
+      size_t capacity = list->capacity != 0U ? list->capacity * 2U : 16U;
+      char **names = realloc(list->names, capacity * sizeof(*names));
+      if (names == NULL)
+        return cai_cli_error(error, CAI_ERR_NOMEM, "allocate completion names");
+      list->names = names;
+      list->capacity = capacity;
+    }
+    list->names[list->count] = strdup(row->text);
+    if (list->names[list->count] == NULL)
+      return cai_cli_error(error, CAI_ERR_NOMEM, "copy completion name");
+    ++list->count;
+  }
+  return CAI_OK;
+}
+
+int cai_cli_setting_completions_emit(const cai_cli_setting_completions *choices,
+                                     uint64_t session,
+                                     sl_completion_emit_t emit, void *context) {
+  static const char *const commands[] = {"/model", "/m", "/reasoning", "/r"};
+  size_t i, j;
+  int rc = SL_OK;
+  if (session == 0U)
+    return SL_OK;
+  for (i = 0U; rc == SL_OK && i < sizeof(commands) / sizeof(commands[0]); ++i) {
+    const cai_cli_completion_names *list =
+        i < 2U ? &choices->models : &choices->reasoning;
+    if (list->session != session)
+      continue;
+    for (j = 0U; rc == SL_OK && j < list->count; ++j) {
+      char candidate[sizeof("/reasoning ") + CAI_CLI_MODEL_ID_MAX];
+      snprintf(candidate, sizeof(candidate), "%s %s", commands[i],
+               list->names[j]);
+      rc = emit(candidate, context);
+    }
+  }
+  return rc;
+}
+
+void cai_cli_setting_completions_cleanup(cai_cli_setting_completions *choices) {
+  clear_names(&choices->models);
+  clear_names(&choices->reasoning);
+}
 
 int cai_cli_completion_printable(const char *name) {
   const unsigned char *p = (const unsigned char *)name;
