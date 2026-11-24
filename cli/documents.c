@@ -76,7 +76,7 @@ int cai_cli_documents_bind(cai_cli_documents *d, cai_agent_runtime *runtime,
 }
 
 int cai_cli_documents_begin(cai_cli_documents *d, const cai_input_claim *claim,
-                            cai_error *error) {
+                            int echo, cai_error *error) {
   int n;
   if (d->active || d->runtime == NULL || claim == NULL)
     return cai_cli_error(error, CAI_ERR_INVALID, "command context unavailable");
@@ -89,8 +89,9 @@ int cai_cli_documents_begin(cai_cli_documents *d, const cai_input_claim *claim,
     return cai_cli_error(error, CAI_ERR_LIMIT,
                          "command identity exceeds limit");
   d->active = 1;
-  return document_record(d, "command.input", "text", claim->text, CAI_OK, 0,
-                         error);
+  return echo ? document_record(d, "command.input", "text", claim->text, CAI_OK,
+                                0, error)
+              : CAI_OK;
 }
 
 int cai_cli_documents_write(cai_cli_documents *d, const void *bytes,

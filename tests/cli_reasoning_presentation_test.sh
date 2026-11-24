@@ -84,3 +84,27 @@ absent "$term/feed" 'First heading'
 absent "$term/feed" 'Second heading'
 release; expect 'SECTIONS DONE'; expect 'Worked for'
 terminal_close
+
+# An operator document belongs between complete reasoning and answer blocks.
+plan '{"plan":[{"reasoning":["**Holding the summary**\n\nConsider the three"],
+  "reasoning_gate":"summary-release","reasoning_tail":["-hour session."],
+  "pause":true,"pause_text":"The answer covers three","text":"-hour sessions."}]}'
+terminal_start -N
+send 'exercise command ordering\r'; expect 'Consider the'
+send '/model\r'; expect 'Q 1. /model'
+touch "$root/peer/summary-release"
+expect 'Reasoning effort:'; expect 'The answer covers'
+send '/status\r'; expect 'Q 1. /status'
+release; expect 'Session ID'; expect 'Worked for'
+capture_feed "$root/command-boundaries"
+awk '
+  /Consider the three-hour session\./ {summary=NR}
+  /^\$ \/model$/ {model=NR}
+  /Reasoning effort:/ {models=NR}
+  /The answer covers three-hour sessions\./ {answer=NR}
+  /^\$ \/status$/ {status=NR}
+  /Session ID/ {reply=NR}
+  END {exit !(summary && summary<model && model<models && models<answer &&
+              answer<status && status<reply)}
+' "$root/command-boundaries"
+terminal_close

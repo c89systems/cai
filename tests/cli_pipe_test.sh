@@ -29,7 +29,7 @@ first_session=$(current_session_id)
 # must become visible while input remains open and the provider is paused.
 mkfifo "$root/input"
 exec 8<>"$root/input"
-plan '{"plan":[{"pause":true,"pause_text":"LIVE BEFORE EOF ","text":"LIVE TURN FINISHED"},"AFTER PIPE COMMAND"]}'
+plan '{"plan":[{"pause":true,"pause_complete":true,"pause_text":"LIVE BEFORE EOF ","text":"LIVE TURN FINISHED"},"AFTER PIPE COMMAND"]}'
 "${base[@]}" <"$root/input" >"$root/live.out" 2>"$root/live.err" & pipe_pid=$!
 printf 'live pipe prompt\n' >&8
 wait_for has "$root/live.out" 'LIVE BEFORE EOF'
@@ -49,7 +49,7 @@ wait_for no_owner
 # be possible from this same pipe, even before its first response completes.
 before_goal=$(requests)
 exec 8<>"$root/input"
-plan '{"plan":[{"pause":true,"pause_text":"PIPE GOAL IN FLIGHT ","text":"PIPE GOAL RESPONSE"},"PIPE GOAL PAUSED"]}'
+plan '{"plan":[{"pause":true,"pause_complete":true,"pause_text":"PIPE GOAL IN FLIGHT ","text":"PIPE GOAL RESPONSE"},"PIPE GOAL PAUSED"]}'
 "${base[@]}" <"$root/input" >"$root/goal.out" 2>"$root/goal.err" & pipe_pid=$!
 printf '/goal new pipe-controlled goal\n' >&8
 wait_for has "$root/goal.out" 'PIPE GOAL IN FLIGHT'
@@ -92,7 +92,9 @@ wait_for no_owner
 # Explicit selection discovers the existing owner instead of opening a
 # second writer. Quitting this client preserves the persistent owner.
 plan '{"plan":[]}'
-"${base[@]}" -x --workspace-name pipe-server </dev/null >"$root/owner.out" 2>"$root/owner.err" & owner_pid=$!
+printf '#!/bin/sh\nprintf NATIVE_STOP_SHELL_READY\nexec /bin/sh -i\n' >"$work/native-stop-shell"
+chmod 700 "$work/native-stop-shell"
+SHELL="$work/native-stop-shell" "${base[@]}" -x --workspace-name pipe-server </dev/null >"$root/owner.out" 2>"$root/owner.err" & owner_pid=$!
 wait_for owner_published
 plan '{"plan":["EXISTING PIPE OWNER"]}'
 printf 'existing pipe owner\n/quit\n' | "${base[@]}" -s pipe-server >"$root/stdout" 2>"$root/stderr"
@@ -132,12 +134,6 @@ for stop_surface in editor pager shell; do
   export CAI_TEST_ATTACH_STOP_FILE="$root/native-stop"
   saved_cli=${base[0]}
   base[0]=$native_host
-  saved_shell=$SHELL
-  if [[ "$stop_surface" == shell ]]; then
-    printf '#!/bin/sh\nprintf NATIVE_STOP_SHELL_READY\nexec /bin/sh -i\n' >"$work/native-stop-shell"
-    chmod 700 "$work/native-stop-shell"
-    export SHELL="$work/native-stop-shell"
-  fi
   terminal_start -s pipe-server
   if [[ "$stop_surface" == pager ]]; then
     pager_offset=$(wc -c <"$term/raw")
@@ -158,7 +154,6 @@ for stop_surface in editor pager shell; do
   terminal_events=
   unset CAI_TEST_TERMINAL_EVENT_FD CAI_TEST_ATTACH_STOP_FILE
   base[0]=$saved_cli
-  export SHELL=$saved_shell
   exec 9>&-
 done
 printf '/status\n/quit\n' | "${base[@]}" -s pipe-server >"$root/stdout" 2>"$root/stderr"

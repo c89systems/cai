@@ -4,6 +4,7 @@ source "$(dirname "$0")/cli_test_common.sh"
 width=240
 peer_start
 base+=(--mcp)
+initial_base=("${base[@]}")
 protocol=${1:-responses}
 origin=${endpoint%/v1}
 mkdir -p "$root/config/cai"
@@ -28,7 +29,7 @@ endpoint = "$origin/mcp/missing_key"
 api_key_env = MCP_UNSET_FIXTURE_KEY
 INI
 unset MCP_UNSET_FIXTURE_KEY
-plan "$(jq -n --argjson chat "$([[ "$protocol" == chat_completions ]] && printf true || printf false)" '{chat:$chat,plan:[{pause:true,text:"INVENTORY TURN DONE"}]}')"
+plan "$(jq -n --argjson chat "$([[ "$protocol" == chat_completions ]] && printf true || printf false)" '{chat:$chat,plan:[{pause:true,pause_text:"",text:"INVENTORY TURN DONE"}]}')"
 terminal_start -N
 mcp_discovered() {
   logs
@@ -47,7 +48,7 @@ send '/tools\r'; expect_table 1 mcp_5_alpha_echo; expect_table 1 mcp_4_beta_echo
 expect 'Accept raw text'; expect 'Echo | user text'; expect_table 2 'environment variable is unset'
 absent "$term/text" fixture-mcp-secret
 [[ $(wc -l <"$root/peer/mcp_requests.jsonl") == "$before" ]]
-send 'pause a model turn\r'; expect 'STREAM in flight'
+send 'pause a model turn\r'; wait_for test -s "$root/peer/requests.jsonl"
 send '/tools\r'; expect_table 1 mcp_4_beta_raw
 release; expect 'INVENTORY TURN DONE'; expect 'Worked for'
 # The transport invalidates its own catalog on this notification. Installed
@@ -87,14 +88,15 @@ endpoint = "$origin/mcp/denied"
 [mcp.empty]
 endpoint = "$origin/mcp/empty"
 INI
-plan '{"mcp":{"slow":{"delay_ms":40},"broken":{"malformed":true},"denied":{"status":401},"empty":{"empty":true}},"plan":[]}'
+base=("${initial_base[@]}" --namespace-prefix discovery-errors)
+plan '{"mcp":{"slow":{"delay_ms":70},"broken":{"malformed":true},"denied":{"status":401},"empty":{"empty":true}},"plan":[]}'
 terminal_start -N
 send '/tools\r'; expect_table 2 'discovery timed out'; expect broken; expect denied; expect empty
 expect 'read_file'
 terminal_close
 # Malformed server definitions fail clearly before any discovery.
 printf '[mcp.invalid]\ndiscovery_timeout_ms = 0\n' >"$config"
-run -Nni invalid; bad
+run --namespace-prefix invalid-mcp -Nni invalid; bad
 contains "$root/stderr" 'requires an endpoint'
 
 # These valid server/tool pairs previously both became mcp_a_b_c and stopped
@@ -111,6 +113,7 @@ endpoint = "$origin/mcp/a"
 [mcp.alpha]
 endpoint = "$origin/mcp/alpha"
 INI
+base=("${initial_base[@]}" --namespace-prefix duplicate-aliases)
 plan "$(jq -n --argjson chat "$([[ "$protocol" == chat_completions ]] && printf true || printf false)" '
   {chat:$chat,mcp:{
     a_b:{tools:[{name:"c",inputSchema:{type:"object",properties:{text:{type:"string"}}}}]},
@@ -142,6 +145,7 @@ endpoint = "$origin/mcp/edge"
 eager = true
 endpoint = "$origin/mcp/over"
 INI
+base=("${initial_base[@]}" --namespace-prefix alias-length)
 plan "$(jq -n --arg name "$max_name" --argjson chat "$([[ "$protocol" == chat_completions ]] && printf true || printf false)" '
   {chat:$chat,mcp:{
     edge:{tools:[{name:$name,inputSchema:{type:"object"}}]},

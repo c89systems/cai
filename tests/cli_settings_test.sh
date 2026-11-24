@@ -10,6 +10,7 @@ export OPENAI_API_KEY=fixture OPENROUTER_API_KEY=fixture CAI_TEST_API_BASE_URL="
 printf 'settings tool output\n' >"$work/data.txt"
 catalog='{"models":[{"slug":"gpt-6-luna","display_name":"Luna","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"max"}]},{"slug":"gpt-6.1-sol","display_name":"Sol","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}]},{"slug":"no-reasoning","supported_reasoning_levels":[]}]}'
 settings_plan() { jq -n --argjson cat "$catalog" --argjson items "$1" --argjson chat "$chat" '{catalog:$cat,chat:$chat,plan:$items}' >"$root/plan"; plan "$(cat "$root/plan")"; }
+requests_reached() { [[ $(requests) -ge $1 ]]; }
 selection() {
   tail -1 "$root/peer/requests.jsonl" >"$root/request"
   json "$root/request" ".model == \"$1\" and (.reasoning_effort // .reasoning.effort) == \"$2\""
@@ -39,8 +40,9 @@ selection() {
   send '/reasoning high extra\r'; expect 'use /reasoning EFFORT'
   send '/model gpt-6.1-sol high extra\r'; expect 'use /model MODEL'
   send '/model gpt-6.1-sol high\r'; expect 'reasoning effort high'
-  settings_plan '[{"pause":true,"tool":"read_file","arguments":{"path":"data.txt"}},"BOUNDARY settings response"]'
-  offset=$(wc -c <"$term/text"); send 'use a tool while switching settings\r'; expect 'STREAM in flight'; selection gpt-6.1-sol high
+  settings_plan '[{"pause":true,"pause_text":"","tool":"read_file","arguments":{"path":"data.txt"}},"BOUNDARY settings response"]'
+  count=$(requests)
+  offset=$(wc -c <"$term/text"); send 'use a tool while switching settings\r'; wait_for requests_reached "$((count+1))"; selection gpt-6.1-sol high
   count=$(requests)
   send '/m gpt-6-luna low\r'; expect 'Q 1. /m gpt-6-luna low'
   send '/r high\r'; expect 'Q 2. /r high'

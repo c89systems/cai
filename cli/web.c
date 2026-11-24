@@ -492,8 +492,10 @@ static int transcript(void *context, const cai_transcript_event *event,
     else if (strcmp(type, "reasoning_summary") == 0)
       peer->transcript_kind = WEB_FEED_REASONING;
     else if (strcmp(type, "assistant_text_end") == 0) {
-      if (peer->document == WEB_FEED_ASSISTANT)
+      if (peer->document == WEB_FEED_ASSISTANT ||
+          peer->document == WEB_FEED_REASONING)
         rc = feed_end(peer);
+      cai_cli_reasoning_end(&peer->reasoning);
     } else if (strcmp(type, "reasoning_summary_started") == 0) {
       cai_cli_reasoning_reset(&peer->reasoning);
       if (peer->document == WEB_FEED_REASONING)

@@ -22,7 +22,12 @@ new request IDs. Replies reuse the same call identity across a context switch;
 the execution record supplies the actual session receiving each chunk.
 Large documents flow in bounded UTF-8 chunks without a complete document or
 JSON accumulator. The runtime's existing journal serialization owns sequence
-assignment and persistence; there is no second store or writer lease.
+assignment and persistence. When an agent is publishing reasoning, an answer,
+or a tool result, commands that write to the feed wait for that output block
+to finish. The owner reserves the next safe output boundary through the
+command reply so its echo and result stay together. This uses the existing
+journal and allows read-only requests between blocks of the same response.
+An active `/quit` or `/terminate` can detach without inserting a shared echo.
 
 The document producer continues output after the accepted input record, at
 execution-chunk boundaries and at document completion. This lets the frontend

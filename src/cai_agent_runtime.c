@@ -609,6 +609,8 @@ struct cai_agent_runtime {
   /* Serialize durable event acceptance without holding the UI/state mutex
    * across a host store callback. Waiters release lock through condition. */
   int journal_writing;
+  int operator_output_active, operator_output_waiting;
+  int presentation_output, presentation_tool;
   cai_input_queue *input_queue;
   cai_runtime_input_dispatch *input_dispatch;
   cai_runtime_input_dispatch *input_history_pending;
@@ -842,6 +844,7 @@ static int cai_runtime_apply_pending_mcp(cai_agent_runtime *runtime,
                                          cai_error *error);
 static int cai_runtime_collect_owner_input(cai_agent_runtime *runtime,
                                            cai_error *error);
+static int cai_runtime_collect_output(cai_agent_runtime *, cai_error *);
 static int
 cai_runtime_reasoning_receipt_locked(cai_agent_runtime *runtime, int mode,
                                      const char *requested, const char *before,
@@ -1531,7 +1534,8 @@ static int cai_runtime_forward_subagent_event(
   }
   if (rc == CAI_OK) {
     cai_runtime_append_event_node_locked(parent, node);
-    if (event->type == CAI_AGENT_EVENT_INPUT_BOUNDARY) {
+    if (event->type == CAI_AGENT_EVENT_INPUT_BOUNDARY ||
+        event->type == CAI_AGENT_EVENT_OUTPUT_BOUNDARY) {
       parent->input_boundary_result = CAI_OK;
       parent->input_boundary_sequence = node->event.sequence;
       rc = cai_runtime_wait_input_boundary_locked(parent, 0, error);
@@ -2858,7 +2862,9 @@ static int cai_runtime_append_journal_event_locked(
     return cai_set_error(error, CAI_ERR_INVALID,
                          "session store does not support durable agent input");
   }
-  while (runtime->journal_writing)
+  while (runtime->journal_writing ||
+         (runtime->operator_output_active && !runtime->stopping &&
+          !pthread_equal(runtime->owner_thread, pthread_self())))
     pthread_cond_wait(&runtime->condition, &runtime->lock);
   if (runtime->next_event_sequence == ULLONG_MAX)
     return cai_set_error(error, CAI_ERR_LIMIT,
@@ -2900,6 +2906,32 @@ struct cai_agent_execution {
   char *labels[7];
   int failed, finished;
 };
+int cai_agent_runtime_operator_output(cai_agent_runtime *runtime, int reserve,
+                                      int *ready, cai_error *error) {
+  int rc = cai_runtime_owner(runtime, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (ready == NULL)
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "operator output readiness is required");
+  pthread_mutex_lock(&runtime->lock);
+  *ready = !runtime->presentation_output && !runtime->presentation_tool &&
+           !runtime->journal_writing && !runtime->operator_output_active;
+  runtime->operator_output_waiting = !*ready;
+  if (*ready && reserve)
+    runtime->operator_output_active = 1;
+  pthread_mutex_unlock(&runtime->lock);
+  return CAI_OK;
+}
+
+void cai_agent_runtime_end_operator_output(cai_agent_runtime *runtime) {
+  if (cai_runtime_owner(runtime, NULL) != CAI_OK)
+    return;
+  pthread_mutex_lock(&runtime->lock);
+  runtime->operator_output_active = 0;
+  pthread_cond_broadcast(&runtime->condition);
+  pthread_mutex_unlock(&runtime->lock);
+}
 int cai_agent_runtime_execution_open(cai_agent_runtime *runtime,
                                      const cai_execution_record *metadata,
                                      cai_agent_execution **out,
@@ -3664,6 +3696,7 @@ static void cai_runtime_turn_finish_locked(cai_agent_runtime *runtime) {
   struct timespec ended;
   time_t wall_time;
   runtime->history_turn_open = 0;
+  runtime->presentation_output = runtime->presentation_tool = 0;
   if (!runtime->turn_timing_active ||
       clock_gettime(CLOCK_MONOTONIC, &ended) != 0) {
     return;
@@ -4300,6 +4333,43 @@ static int cai_runtime_render_review_markdown(const char *report, char **out,
   return CAI_OK;
 }
 
+enum cai_runtime_presentation {
+  CAI_PRESENTATION_REASONING = 1,
+  CAI_PRESENTATION_ANSWER
+};
+
+/** Close the current document when its producer finishes or switches roles.
+ * An explicit journal seam is shared by live subscribers and replay. */
+static int cai_runtime_presentation_end(cai_agent_runtime *runtime, int kind,
+                                        cai_error *error) {
+  int rc = CAI_OK;
+  /* The worker owns this field. The owner reads it under the runtime lock. */
+  if (runtime->presentation_output != kind)
+    return CAI_OK;
+  pthread_mutex_lock(&runtime->lock);
+  if (runtime->record_transcript)
+    rc = cai_runtime_append_journal_event_locked(runtime, "assistant_text_end",
+                                                 NULL, NULL, error);
+  if (rc == CAI_OK)
+    runtime->presentation_output = 0;
+  pthread_mutex_unlock(&runtime->lock);
+  return rc == CAI_OK ? cai_runtime_collect_output(runtime, error) : rc;
+}
+
+static int cai_runtime_output_item_done(void *context, const char *id,
+                                        int index, const char *type,
+                                        const lonejson_spooled *item,
+                                        cai_error *error) {
+  cai_agent_runtime *runtime = context;
+  if (type != NULL && strcmp(type, "reasoning") == 0)
+    return cai_runtime_presentation_end(runtime, CAI_PRESENTATION_REASONING,
+                                        error);
+  if (type != NULL && strcmp(type, "message") == 0)
+    return cai_runtime_presentation_end(runtime, CAI_PRESENTATION_ANSWER,
+                                        error);
+  return cai_runtime_execution_hosted(context, id, index, type, item, error);
+}
+
 static int cai_runtime_output_text_delta(void *context, const char *item_id,
                                          int output_index,
                                          const lonejson_spooled *delta,
@@ -4315,8 +4385,12 @@ static int cai_runtime_output_text_delta(void *context, const char *item_id,
   data = NULL;
   length = 0U;
   rc = cai_runtime_spooled_copy(delta, &data, &length, error);
+  if (rc == CAI_OK && length > 0U)
+    rc = cai_runtime_presentation_end(runtime, CAI_PRESENTATION_REASONING,
+                                      error);
   if (rc == CAI_OK && length > 0U) {
     pthread_mutex_lock(&runtime->lock);
+    runtime->presentation_output = CAI_PRESENTATION_ANSWER;
     cai_session_history_summary_delta(runtime->session, data, length,
                                       !runtime->history_summary_started);
     runtime->history_summary_started = 1;
@@ -4364,7 +4438,14 @@ static int cai_runtime_reasoning_summary_write(void *context, const void *bytes,
                          "reasoning summary sink has invalid input");
   }
   runtime = (cai_agent_runtime *)context;
+  rc = cai_runtime_presentation_end(runtime, CAI_PRESENTATION_ANSWER, error);
+  if (rc == CAI_OK && runtime->reasoning_summary_start_pending)
+    rc = cai_runtime_presentation_end(runtime, CAI_PRESENTATION_REASONING,
+                                      error);
+  if (rc != CAI_OK)
+    return rc;
   pthread_mutex_lock(&runtime->lock);
+  runtime->presentation_output = CAI_PRESENTATION_REASONING;
   rc = CAI_OK;
   if (runtime->reasoning_summary_start_pending) {
     if (runtime->record_transcript)
@@ -4411,12 +4492,13 @@ static int cai_runtime_response_completed(void *context, cai_error *error) {
                  runtime, "assistant_text_end", NULL, NULL, error)
            : CAI_OK;
   if (rc == CAI_OK) {
+    runtime->presentation_output = 0;
     rc =
         cai_runtime_enqueue_locked(runtime, CAI_AGENT_EVENT_RESPONSE_COMPLETED,
                                    NULL, 0U, NULL, NULL, runtime->state, error);
   }
   pthread_mutex_unlock(&runtime->lock);
-  return rc;
+  return rc == CAI_OK ? cai_runtime_collect_output(runtime, error) : rc;
 }
 
 static int cai_runtime_emit_compaction_event(cai_agent_runtime *runtime,
@@ -4999,6 +5081,9 @@ static int cai_runtime_tool_event(void *context, const cai_tool_event *event,
              ? CAI_AGENT_EVENT_TOOL_CALL_COMPLETED
              : CAI_AGENT_EVENT_TOOL_CALL_FAILED;
   tool_action = cai_runtime_tool_action(runtime, event->name);
+  pthread_mutex_lock(&runtime->lock);
+  runtime->presentation_tool = 1;
+  pthread_mutex_unlock(&runtime->lock);
   rc = cai_runtime_execution_tool(runtime, event, error);
   if (rc != CAI_OK)
     return rc;
@@ -5138,14 +5223,23 @@ static int cai_runtime_terminal_event(void *context,
   return rc;
 }
 
-static int cai_runtime_collect_owner_input(cai_agent_runtime *runtime,
-                                           cai_error *error) {
+static int cai_runtime_collect_boundary(cai_agent_runtime *runtime, int type,
+                                        cai_error *error) {
   int rc;
-  if (!runtime->synchronize_input_boundaries)
+  if (!runtime->synchronize_input_boundaries &&
+      type != CAI_AGENT_EVENT_INPUT_BOUNDARY)
     return CAI_OK;
   pthread_mutex_lock(&runtime->lock);
-  rc = cai_runtime_enqueue_locked(runtime, CAI_AGENT_EVENT_INPUT_BOUNDARY, NULL,
-                                  0U, NULL, NULL, runtime->state, error);
+  if (type == CAI_AGENT_EVENT_INPUT_BOUNDARY)
+    runtime->presentation_tool = 0;
+  if (!runtime->synchronize_input_boundaries ||
+      (type == CAI_AGENT_EVENT_OUTPUT_BOUNDARY &&
+       (!runtime->operator_output_waiting || runtime->presentation_tool))) {
+    pthread_mutex_unlock(&runtime->lock);
+    return CAI_OK;
+  }
+  rc = cai_runtime_enqueue_locked(runtime, type, NULL, 0U, NULL, NULL,
+                                  runtime->state, error);
   if (rc == CAI_OK) {
     runtime->input_boundary_result = CAI_OK;
     runtime->input_boundary_sequence = runtime->next_sequence;
@@ -5153,6 +5247,16 @@ static int cai_runtime_collect_owner_input(cai_agent_runtime *runtime,
   }
   pthread_mutex_unlock(&runtime->lock);
   return rc;
+}
+static int cai_runtime_collect_owner_input(cai_agent_runtime *runtime,
+                                           cai_error *error) {
+  return cai_runtime_collect_boundary(runtime, CAI_AGENT_EVENT_INPUT_BOUNDARY,
+                                      error);
+}
+static int cai_runtime_collect_output(cai_agent_runtime *runtime,
+                                      cai_error *error) {
+  return cai_runtime_collect_boundary(runtime, CAI_AGENT_EVENT_OUTPUT_BOUNDARY,
+                                      error);
 }
 
 static int cai_runtime_deliver_steering(void *context, cai_session *session,
@@ -6028,7 +6132,7 @@ static void *cai_runtime_worker(void *context) {
   sinks.output_text_context = runtime;
   sinks.response_completed = cai_runtime_response_completed;
   sinks.response_completed_context = runtime;
-  sinks.output_item_done = cai_runtime_execution_hosted;
+  sinks.output_item_done = cai_runtime_output_item_done;
   sinks.output_item_context = runtime;
   cai_run_options_init(&options);
   /* Agent turns follow Codex's unbounded continuation loop. A host may cancel
@@ -12937,7 +13041,8 @@ int cai_agent_runtime_pump_bounded(cai_agent_runtime *runtime, long timeout_ms,
   }
   while (max_events != 0U && (node = runtime->event_head) != NULL) {
     max_events--;
-    input_boundary = node->event.type == CAI_AGENT_EVENT_INPUT_BOUNDARY &&
+    input_boundary = (node->event.type == CAI_AGENT_EVENT_INPUT_BOUNDARY ||
+                      node->event.type == CAI_AGENT_EVENT_OUTPUT_BOUNDARY) &&
                      node->event.sequence == runtime->input_boundary_sequence;
     terminal_event = node->event.type == CAI_AGENT_EVENT_RUN_COMPLETED ||
                      node->event.type == CAI_AGENT_EVENT_RUN_FAILED ||
@@ -12951,9 +13056,12 @@ int cai_agent_runtime_pump_bounded(cai_agent_runtime *runtime, long timeout_ms,
     pthread_mutex_unlock(&runtime->lock);
     if (runtime->event_callback != NULL) {
       rc = runtime->event_callback(runtime->event_context, &node->event, error);
-      if (rc == CAI_OK && input_boundary)
+      if (rc == CAI_OK && input_boundary &&
+          node->event.type == CAI_AGENT_EVENT_INPUT_BOUNDARY)
         rc = cai_runtime_queue_deliver(runtime, NULL, error);
-      if (rc == CAI_OK && input_boundary && runtime->parent_runtime != NULL)
+      if (rc == CAI_OK && input_boundary &&
+          node->event.type == CAI_AGENT_EVENT_INPUT_BOUNDARY &&
+          runtime->parent_runtime != NULL)
         rc = cai_runtime_queue_deliver(runtime->parent_runtime, runtime, error);
       if (rc != CAI_OK) {
         cai_runtime_event_node_free(node);

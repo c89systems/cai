@@ -224,7 +224,7 @@ wait_for commands_seen
 send '\024'
 expect 'Commands'
 send '\024'
-plan '{"plan":[{"pause":true,"pause_text":"WEBUI_TURN_IN_FLIGHT\n\n","text":"TURN_FINISHED"}]}'
+plan '{"plan":[{"pause":true,"pause_complete":true,"pause_text":"WEBUI_TURN_IN_FLIGHT\n\n","text":"TURN_FINISHED"}]}'
 send 'Continue while closing the browser gateway\r'
 expect 'WEBUI_TURN_IN_FLIGHT'
 send '/webui off\r'

@@ -117,26 +117,41 @@ class Peer(http.server.BaseHTTPRequestHandler):
             self.wfile.write(('data: ' + json.dumps({'id': 'chat-fixture', 'object': 'chat.completion.chunk',
                 'choices': [{'index': 0, 'delta': value, 'finish_reason': finish}]}) + '\n\n').encode())
             self.wfile.flush()
+        def wait_gate(name):
+            gate = root / name
+            deadline = time.monotonic() + 15
+            while not gate.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            return gate.exists()
+        def reasoning(summary):
+            if chat: delta({'reasoning_content': summary})
+            else: self.event('response.reasoning_summary_text.delta', delta=summary)
         if item.get('preamble'):
             if chat: delta({'role': 'assistant', 'content': item['preamble']})
             else: self.event('response.output_text.delta', delta=item['preamble'])
         for summary in item.get('reasoning', []):
-            if chat: delta({'reasoning_content': summary})
-            else: self.event('response.reasoning_summary_text.delta', delta=summary)
+            reasoning(summary)
+        if item.get('reasoning_gate'):
+            if not wait_gate(item['reasoning_gate']):
+                return
+            for summary in item.get('reasoning_tail', []):
+                reasoning(summary)
         for index, part in enumerate(item.get('reasoning_parts', [])):
             for summary in part:
                 self.event('response.reasoning_summary_text.delta',
                            summary_index=index, delta=summary)
             self.event('response.reasoning_summary_part.done', summary_index=index)
         if item.get('pause'):
-            gate = root / item.get('pause_gate', 'release')
             marker = item.get('pause_text', 'STREAM in flight\n\n')
             if chat: delta({'role': 'assistant', 'content': marker})
-            else: self.event('response.output_text.delta', delta=marker)
-            deadline = time.monotonic() + 15
-            while not gate.exists() and time.monotonic() < deadline:
-                time.sleep(.01)
-            if not gate.exists():
+            else:
+                self.event('response.output_text.delta', delta=marker)
+                if item.get('pause_complete'):
+                    self.event('response.output_item.done', output_index=0,
+                               item={'id': 'msg_fixture_preamble', 'type': 'message',
+                                     'role': 'assistant',
+                                     'content': [{'type': 'output_text', 'text': marker}]})
+            if not wait_gate(item.get('pause_gate', 'release')):
                 return
         if 'tool' in item:
             arguments = item.get('arguments', {})

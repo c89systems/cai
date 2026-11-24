@@ -233,7 +233,10 @@ typedef enum cai_agent_runtime_event_type {
   CAI_AGENT_EVENT_REASONING_TOOL_RESULT = 38,
   /** Worker completed a requested MCP catalog refresh. data is a receipt;
    * observation only, never model context. */
-  CAI_AGENT_EVENT_MCP_UPDATED = 39
+  CAI_AGENT_EVENT_MCP_UPDATED = 39,
+  /** A streamed presentation block ended. The next model request and
+   * steering policies are independent of this output boundary. */
+  CAI_AGENT_EVENT_OUTPUT_BOUNDARY = 40
 } cai_agent_runtime_event_type;
 
 /**
@@ -1361,6 +1364,14 @@ int cai_agent_runtime_get_instruction_status(cai_agent_runtime *runtime,
 /** Return the runtime's stable session identifier, borrowed until close. */
 const char *cai_agent_runtime_session_id(const cai_agent_runtime *runtime);
 typedef struct cai_agent_execution cai_agent_execution;
+/** On the owner thread, check whether an operator document can be published
+ * between agent output blocks. A nonzero reserve pins a ready boundary until
+ * cai_agent_runtime_end_operator_output. Release it before changing or
+ * closing the runtime. */
+int cai_agent_runtime_operator_output(cai_agent_runtime *runtime, int reserve,
+                                      int *ready, cai_error *error);
+/** Release the operator output reservation on the runtime owner thread. */
+void cai_agent_runtime_end_operator_output(cai_agent_runtime *runtime);
 /** Record host-side operator output outside model context using the runtime's
  * existing execution journal. Requires record_transcript. Copies kind,
  * tool_name, call_id and field (each at most 1024 bytes); other identity/model/

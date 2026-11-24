@@ -17,7 +17,7 @@ typedef struct cai_cli_documents {
 int cai_cli_documents_bind(cai_cli_documents *, cai_agent_runtime *,
                            cai_error *);
 int cai_cli_documents_begin(cai_cli_documents *, const cai_input_claim *,
-                            cai_error *);
+                            int echo, cai_error *);
 int cai_cli_documents_write(cai_cli_documents *, const void *, size_t);
 int cai_cli_documents_finish(cai_cli_documents *);
 int cai_cli_documents_delegate(cai_cli_documents *, const char *, cai_error *);

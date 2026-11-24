@@ -232,3 +232,32 @@ wait_for satisfied "$split_rendered"
 evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
 wait_for satisfied "$commands_rendered"
 [[ $(requests) == 9 ]]
+evaluate 'document.getElementById("transcript-close").click();' >/dev/null
+
+# Read-only commands may run inside one response at a complete output boundary.
+# Deliberately offer them between two parts of a word in both document roles.
+plan '{"plan":[{"reasoning":["**Working through the answer**\n\nConsider the three"],
+  "reasoning_gate":"reasoning-end","reasoning_tail":["-hour session."],
+  "pause":true,"pause_gate":"answer-end","pause_text":"The answer covers three",
+  "text":"-hour sessions."}]}'
+send_browser 'Check operator output boundaries'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Consider the");'
+send_browser '/model'
+wait_for satisfied 'return document.getElementById("queue").textContent.includes("/model") &&
+  ![...document.querySelectorAll("#messages article.user")].some(e => e.textContent.trim() === "/model");'
+touch "$root/peer/reasoning-end"
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("The answer covers");'
+send_browser '/status'
+wait_for satisfied 'return document.getElementById("queue").textContent.includes("/status") &&
+  ![...document.querySelectorAll("#messages article.user")].some(e => e.textContent.trim() === "/status");'
+touch "$root/peer/answer-end"
+output_boundaries='const entries = Array.from(document.querySelectorAll("#messages article"), e => e.textContent.trim());
+  const reasoning = entries.findIndex(e => e.includes("Consider the three-hour session."));
+  const answer = entries.findIndex(e => e.includes("The answer covers three-hour sessions."));
+  return reasoning >= 0 && answer > reasoning+2 && entries[reasoning+1] === "/model" &&
+    entries[answer-1].includes("Reasoning effort:") &&
+    entries[answer+1] === "/status" && entries[answer+2].includes("Session ID");'
+wait_for satisfied "$output_boundaries"
+post "session/$session/refresh" '{}' >/dev/null
+wait_for satisfied "$output_boundaries"
+[[ $(requests) == 10 ]]

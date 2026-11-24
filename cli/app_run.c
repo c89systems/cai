@@ -199,8 +199,8 @@ static int cli_document_progress(void *context, cai_error *error) {
   return cai_cli_workspace_host_progress(state->workspace_host, error);
 }
 static int cli_dispatch_command(cli_state *state, const char *line,
-                                const cai_input_claim *claim, cai_error *error,
-                                int *handled);
+                                const cai_input_claim *claim, int echo,
+                                cai_error *error, int *handled);
 static int cli_submit_automation(cli_state *state, const char *instruction,
                                  cai_error *error);
 static int cli_continue_goal(cli_state *state, cai_error *error);
@@ -651,8 +651,14 @@ static int cli_prompt_ready(cli_state *state, const char *text,
     if (strcmp(text, "/tools") == 0 && state->services->mcp_initialized &&
         !cai_cli_mcp_ready(&state->services->mcp))
       return CAI_OK;
-    *ready = 1;
-    return CAI_OK;
+    if (cai_cli_command_quit(text) > 0) {
+      *ready = 1;
+      return CAI_OK;
+    }
+    if (state->review_runtime != NULL || state->foreground_subagent ||
+        state->shell.pid > 0)
+      return CAI_OK;
+    return cai_agent_runtime_operator_output(state->runtime, 0, ready, error);
   }
   if (state->runtime == NULL)
     return CAI_OK;
@@ -854,7 +860,8 @@ static void cli_log_event(cli_state *state,
                                       "request_retry",
                                       "request_retry_started",
                                       "reasoning_tool_result",
-                                      "mcp_updated"};
+                                      "mcp_updated",
+                                      "output_boundary"};
   pslog_field fields[16];
   size_t count;
   const char *name;
@@ -1047,9 +1054,14 @@ static int cli_event_body(void *context, const cai_agent_runtime_event *event,
     if (notified != CAI_OK)
       return notified;
   }
-  if (event->type == CAI_AGENT_EVENT_INPUT_BOUNDARY) {
+  if (event->type == CAI_AGENT_EVENT_INPUT_BOUNDARY ||
+      event->type == CAI_AGENT_EVENT_OUTPUT_BOUNDARY) {
     int rc = cli_host_process(state, error);
-    return rc != CAI_OK ? rc : cli_messages_process(state, 1, error);
+    return rc != CAI_OK
+               ? rc
+               : cli_messages_process(
+                     state, event->type == CAI_AGENT_EVENT_INPUT_BOUNDARY,
+                     error);
   }
   if (event->type == CAI_AGENT_EVENT_MCP_UPDATED) {
     cai_cli_mcp_applied(&state->services->mcp);
@@ -1202,6 +1214,8 @@ static int cli_messages_process(cli_state *state, int at_boundary,
   /* Producer readiness is published by the frontend after its native editor
    * has resolved buffered keys, edits and admission receipts. */
   while (rc == CAI_OK && applied < 32U) {
+    cai_agent_runtime *reserved = NULL;
+    int echo = 1;
     rc = cai_input_queue_get_state(state->input, &pending, error);
     if (rc != CAI_OK || index >= pending.count)
       break;
@@ -1212,8 +1226,28 @@ static int cli_messages_process(cli_state *state, int at_boundary,
       ++index;
       continue;
     }
+    if (entry.action && cli_command_at_feed_boundary(entry.text)) {
+      int ready = 0;
+      if (state->review_runtime == NULL && !state->foreground_subagent &&
+          state->shell.pid <= 0)
+        rc =
+            cai_agent_runtime_operator_output(state->runtime, 1, &ready, error);
+      if (rc != CAI_OK)
+        break;
+      if (ready)
+        reserved = state->runtime;
+      else if (cai_cli_command_quit(entry.text) > 0)
+        echo = 0; /* Detach without inserting a shared feed block. */
+      else {
+        rc = cai_input_queue_set_ready(state->input, entry.id, 0, error);
+        ++index;
+        continue;
+      }
+    }
     rc = cai_input_queue_claim(state->input, entry.id, entry.revision, &claim,
                                error);
+    if (rc != CAI_OK && reserved != NULL)
+      cai_agent_runtime_end_operator_output(reserved);
     if (rc == CAI_ERR_INVALID) {
       cai_error_cleanup(error);
       rc = CAI_OK;
@@ -1226,10 +1260,13 @@ static int cli_messages_process(cli_state *state, int at_boundary,
     rc = cai_cli_messages_consumed(state->messages, claim.entry.id, error);
     if (rc == CAI_OK && claim.entry.action) {
       int handled;
-      rc = cli_dispatch_command(state, claim.text, &claim, error, &handled);
+      rc = cli_dispatch_command(state, claim.text, &claim, echo, error,
+                                &handled);
     } else if (rc == CAI_OK &&
                (!state->was_busy || entry.intent == CAI_INPUT_QUEUED))
       state->awaiting_turn = 1;
+    if (reserved != NULL)
+      cai_agent_runtime_end_operator_output(reserved);
     cai_input_claim_cleanup(&claim);
     if (rc != CAI_OK) {
       cli_print_error(state, "input", error);
@@ -4380,8 +4417,8 @@ static int cli_handle_command(cli_state *state, const char *line,
 }
 
 static int cli_dispatch_command(cli_state *state, const char *line,
-                                const cai_input_claim *claim, cai_error *error,
-                                int *handled) {
+                                const cai_input_claim *claim, int echo,
+                                cai_error *error, int *handled) {
   int rc;
   char *normalized = NULL;
   const char *command = line;
@@ -4409,7 +4446,7 @@ static int cli_dispatch_command(cli_state *state, const char *line,
   *handled = 1;
   state->documents.progress = cli_document_progress;
   state->documents.progress_context = state;
-  rc = cai_cli_documents_begin(&state->documents, claim, error);
+  rc = cai_cli_documents_begin(&state->documents, claim, echo, error);
   if (rc == CAI_OK)
     rc = cli_command_input(state, line);
   if (rc == CAI_OK)

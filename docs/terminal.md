@@ -259,7 +259,7 @@ For example, `cai -Nni 'write a snake game in Lua' -i 'rewrite it in Go'` starts
 
 With redirected input and no supplied instruction, goal or review, CAI accepts newline-separated prompts and slash commands through the workspace server.
 Responses and tool activity render as they arrive, without an editor, status rows or interactive margins.
-Commands retain their normal scheduling: `/status` can run while inference is in flight, and `/goal pause` applies at a request boundary.
+Commands such as `/status` can run between complete output blocks while inference is in flight. `/goal pause` applies at a request boundary.
 EOF or `/quit` stops further admission and drains accepted work.
 The final line need not end with a newline.
 `-s NAME` selects an existing owner for either terminal or redirected input.

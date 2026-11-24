@@ -22,7 +22,7 @@ for mode in ${1:-$all_modes}; do
   if [[ $mode == server_commands ]]; then
     printf 'boundary fixture\n' >"$work/boundary.txt"
     report=$(jq -c . "$support/fixtures/review.json")
-    plan "$(jq -nc --arg report "$report" '{plan:[{pause:true,tool:"read_file",arguments:{path:"boundary.txt"}},"Background work finished",$report]}')"
+    plan "$(jq -nc --arg report "$report" '{plan:[{pause:true,pause_complete:true,tool:"read_file",arguments:{path:"boundary.txt"}},"Background work finished",$report]}')"
   fi
   if [[ $mode == server_config_persist || $mode == server_override ]]; then
     run -N --persist; ok
