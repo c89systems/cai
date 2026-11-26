@@ -6,7 +6,7 @@ printf 'timestamp fixture\n' >"$work/source.txt"
 check_default_prompt() {
   grep -Fx '> timestamp task' "$term/feed" >/dev/null
   grep -aF $'\033[38;5;141m>\033[0m ' "$term/raw" >/dev/null
-  grep -aF $'\033[97m' "$term/raw" >/dev/null
+  grep -aEq $'\033\\[(0;)?1;97mtimestamp' "$term/raw"
   absent "$term/raw" $'\033[38;5;189m'
 }
 plan '{"plan":[{"reasoning":["**Checking**\n\nReasoning body."],"tool":"read_file","arguments":{"path":"source.txt"}},"TIMESTAMP ANSWER"]}'
@@ -38,7 +38,7 @@ terminal_start --theme plain
 expect 'TIMESTAMP ANSWER'
 grep -Fx '> timestamp task' "$term/feed" >/dev/null
 absent "$term/raw" $'\033[38;5;141m'
-absent "$term/raw" $'\033[38;5;189m'
+absent "$term/raw" $'\033[0;1;97mtimestamp'
 terminal_close
 terminal_start --theme monochrome
 expect 'TIMESTAMP ANSWER'

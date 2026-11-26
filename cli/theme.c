@@ -159,7 +159,7 @@ cai_cli_theme_prompt_palette(const cai_cli_theme *theme) {
   if (theme->prompt == SL_PROMPT_THEME_MONOCHROME)
     return monochrome;
   if (theme->prompt == SL_PROMPT_THEME_DEFAULT)
-    palette.text = "\033[97m";
+    palette.text = "\033[1;97m";
   return palette;
 }
 

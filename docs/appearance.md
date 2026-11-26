@@ -108,8 +108,8 @@ Time is never rounded.
 Batch stdout stays unchanged.
 Replay uses original event times; entries without recorded times stay unstamped.
 Submitted prompts start with `>` in the same column as `$` and `*`.
-The default theme uses a violet marker and the terminal's bright white for
-the text. The marker repeats on wrapped and blank lines within the prompt.
+The default theme uses a violet marker and standard ANSI bold bright white
+for the text. The marker repeats on wrapped and blank lines within the prompt.
 CAI adds the marker and colors as libmdf streams the literal text. Softline
 receives the rendered bytes and owns the editor and queue.
 The bounded adapter filters terminal controls and repairs UTF-8 without escaping Markdown; thinking blockquotes keep normal Markdown interpretation.
