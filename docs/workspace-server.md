@@ -29,11 +29,14 @@ and closes the listener while the workspace and any active turn continue.
 Browsers and the controlling TUI can start or stop it. Other TUIs can query
 its status.
 
-Use `--browser-shell` or `[agent] browser_shell = true` to allow browser
-shells. The default is off. Each browser shell runs its own PTY on the owner
-and closes when its terminal panel disconnects. The independent
-`--disable-tui-shell` setting governs Alt-S. Both types of shell can run while
-the agent works.
+Use `/browser_shell` to show the current setting, or `/browser_shell on` and
+`/browser_shell off` to change it from the Web UI or controlling TUI. The
+change applies to connected tabs for the life of the workspace owner. Turning
+it off closes any open browser shells. Startup uses `--browser-shell` or
+`[agent] browser_shell = true`, and defaults to off. Each browser shell runs
+its own PTY on the owner and closes when its terminal panel disconnects.
+The independent `--disable-tui-shell` setting governs Alt-S. Both types of
+shell can run while the agent works.
 
 The **Commands** view shows a read-only tail of subprocess output from agent
 command tools and `!COMMAND`. Open it with Ctrl-T in the TUI or the transcript

@@ -192,8 +192,8 @@ In the TUI, `/review` starts an isolated reviewer between turns and preserves th
 `/review uncommitted`, `/review base REF`, `/review commit SHA`, and `/review TEXT` select an explicit scope.
 Findings are rendered as Markdown and become context for subsequent prompts.
 Escape/Ctrl-C cancels the review; prompts sent while it runs queue for the parent session.
-`/review-and-fix` starts the same review/fix/verify goal in the active session, replacing its current goal without opening a new session.
-It compares against the Git default branch; `/review-and-fix uncommitted` or `/review-and-fix base REF` selects another scope.
+`/review_and_fix` starts the same review/fix/verify goal in the active session, replacing its current goal without opening a new session.
+It compares against the Git default branch; `/review_and_fix uncommitted` or `/review_and_fix base REF` selects another scope.
 It has no default iteration limit and leaves the TUI open when pursuit completes or stops.
 Goal and review tools must be enabled; `/goal pause` and `/goal clear` control pursuit.
 The C API's zero-initialized review request and Lua's `submit_review()` or `start_review()` use the same default.
@@ -247,8 +247,8 @@ This is a text transcript, not a full screen or alternate-screen emulator.
 JSONL contains only the retained tail.
 Markdown export uses the existing libcai exporter of retained model context.
 
-`--no-shell-context`, the stored `[ui] shell_context=false` setting, or `/shell-context off` keeps future `!COMMAND` results out of model context while still executing, displaying and saving them.
-`/shell-context on` enables sharing; `/shell-context` shows the setting.
+`--no-shell-context`, the stored `[ui] shell_context=false` setting, or `/shell_context off` keeps future `!COMMAND` results out of model context while still executing, displaying and saving them.
+`/shell_context on` enables sharing; `/shell_context` shows the setting.
 These controls never enable recording or sharing for `/shell` or `!sh`; `/shellshare` and `!sh+` explicitly opt in for one invocation.
 The setting is captured when each command starts.
 Earlier shared results stay in context.

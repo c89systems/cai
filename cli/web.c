@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "web.h"
 #include "commands.h"
 #include "completion.h"
@@ -33,6 +33,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -52,13 +54,16 @@ typedef struct web_owner {
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
   sl_www_t *receiver;
   pslog_logger *logger;
-  unsigned int peers;
+  web_peer *peers[WEB_MAX_PEERS];
   long replay_turns;
   const char *prompt_advertise;
-  int browser_shell;
+  /* The Knurl parent receives the owner policy. Its HTTP worker, including a
+   * replacement after a restart, reads the same policy and owns the peers. */
+  int *browser_shell;
+  int browser_shell_event;
   cai_net *prompt_listener;
   cai_cli_prompt_receipt prompt_receipt;
-  knurl_watch *listener_watch, *prompt_watch;
+  knurl_watch *listener_watch, *prompt_watch, *browser_shell_watch;
   web_peer *prompt_peer;
   uint64_t receipt_session;
 } web_owner;
@@ -93,6 +98,7 @@ struct web_peer {
   cai_app_client *client;
   knurl_watch *watch;
   knurl_timer *timer;
+  size_t slot;
   unsigned int references;
   /* The client can close its socket inside pump. The watch owns a duplicate
    * of that descriptor until cancelled, so it cannot outlive the watched fd. */
@@ -172,6 +178,16 @@ static int emit_values(web_peer *peer, const char *type, const char *key,
   fields[1].value = value2;
   fields[1].length = 0U;
   return emit(peer, type, fields, key2 != NULL ? 2U : 1U);
+}
+
+static int browser_shell_enabled(const web_owner *owner) {
+  return __atomic_load_n(owner->browser_shell, __ATOMIC_ACQUIRE);
+}
+
+static int send_capabilities(web_peer *peer, int shell_enabled) {
+  return emit_values(peer, "capabilities", "edit", "1",
+                     shell_enabled ? "terminal" : NULL,
+                     shell_enabled ? "/terminal" : NULL);
 }
 
 /** The WebSocket writer borrows a single bounded JSON frame. Encoding bytes
@@ -1447,9 +1463,7 @@ static int synchronize(web_peer *peer, cai_error *error) {
       return rc;
     if (emit_values(peer, "prompt_state", "disabled", "0", NULL, NULL) != SL_OK)
       return output_failure(error);
-    if (emit_values(peer, "capabilities", "edit", "1",
-                    peer->owner->browser_shell ? "terminal" : NULL,
-                    peer->owner->browser_shell ? "/terminal" : NULL) != SL_OK)
+    if (send_capabilities(peer, browser_shell_enabled(peer->owner)) != SL_OK)
       return output_failure(error);
     if (completion_provider(peer, "/", 0, 0, 0) != SL_OK ||
         completion_provider(peer, "@", 1, 1, 1) != SL_OK)
@@ -1574,6 +1588,32 @@ static void close_peer(web_peer *peer, unsigned short code) {
   cai_app_client_close(peer->client);
   peer->client = NULL;
   (void)knurl_websocket_close(peer->ws, code, empty, NULL);
+}
+
+static void browser_shell_changed(knurl_watch *watch, unsigned int events,
+                                  void *context) {
+  web_owner *owner = context;
+  eventfd_t pending;
+  size_t i;
+  int rc, enabled;
+  (void)watch;
+  (void)events;
+  do {
+    rc = eventfd_read(owner->browser_shell_event, &pending);
+  } while (rc != 0 && errno == EINTR);
+  if (rc != 0)
+    return;
+  enabled = browser_shell_enabled(owner);
+  for (i = 0U; i < WEB_MAX_PEERS; ++i) {
+    web_peer *peer = owner->peers[i];
+    if (peer == NULL || peer->closing)
+      continue;
+    if (peer->terminal) {
+      if (!enabled)
+        close_peer(peer, 1008);
+    } else if (peer->ready && send_capabilities(peer, enabled) != SL_OK)
+      close_peer(peer, 1011);
+  }
 }
 
 static void step(web_peer *peer, int pump);
@@ -1762,8 +1802,13 @@ static knurl_status open_peer(knurl_websocket *ws, void *context,
   web_owner *owner = context;
   web_peer *peer;
   cai_app_client_config config;
+  size_t slot;
   (void)knurl_websocket_set_userdata(ws, NULL, NULL);
-  if (owner->peers == WEB_MAX_PEERS)
+  if (terminal && !browser_shell_enabled(owner))
+    return KNURL_INVALID;
+  for (slot = 0U; slot < WEB_MAX_PEERS && owner->peers[slot] != NULL; ++slot) {
+  }
+  if (slot == WEB_MAX_PEERS)
     return KNURL_LIMIT;
   peer = calloc(1U, sizeof(*peer));
   if (peer == NULL)
@@ -1772,7 +1817,8 @@ static knurl_status open_peer(knurl_websocket *ws, void *context,
     free(peer);
     return KNURL_STATE;
   }
-  ++owner->peers;
+  owner->peers[slot] = peer;
+  peer->slot = slot;
   peer->owner = owner;
   peer->terminal = terminal;
   peer->ws = ws;
@@ -1822,7 +1868,7 @@ static void closed(knurl_websocket *ws, const knurl_websocket_outcome *outcome,
   (void)ws;
   if (!outcome->opened || peer == NULL)
     return;
-  --peer->owner->peers;
+  peer->owner->peers[peer->slot] = NULL;
   release_prompt_peer(peer);
   unwatch(peer);
   cai_app_client_close(peer->client);
@@ -1971,10 +2017,44 @@ static knurl_status handshake(knurl_request *request,
                               "text/plain", body, error);
 }
 
-static knurl_status owner_closed(knurl_server *server, unsigned int events,
-                                 void *context, knurl_error *error) {
-  (void)events;
-  (void)context;
+static knurl_status terminal_handshake(knurl_request *request,
+                                       knurl_websocket_config *config,
+                                       knurl_request_plan *plan, void *context,
+                                       knurl_error *error) {
+  static const char disabled[] = "Browser shell access is off";
+  knurl_bytes body = {disabled, sizeof(disabled) - 1U};
+  knurl_status rc = handshake(request, config, plan, context, error);
+  if (rc != KNURL_OK || plan->disposition != KNURL_REQUEST_MANAGED ||
+      browser_shell_enabled(context))
+    return rc;
+  plan->disposition = KNURL_REQUEST_REPLY;
+  return knurl_response_bytes(knurl_request_response(request), 404,
+                              "text/plain", body, error);
+}
+
+static knurl_status owner_control(knurl_server *server, unsigned int events,
+                                  void *context, knurl_error *error) {
+  web_owner *owner = context;
+  if (events & KNURL_CONTROL_READ) {
+    char policy;
+    ssize_t count;
+    int rc;
+    do {
+      count = recv(owner->control, &policy, sizeof(policy),
+                   MSG_DONTWAIT | MSG_TRUNC);
+    } while (count < 0 && errno == EINTR);
+    if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+      return KNURL_OK;
+    if (count == (ssize_t)sizeof(policy) && (policy == '0' || policy == '1')) {
+      __atomic_store_n(owner->browser_shell, policy == '1', __ATOMIC_RELEASE);
+      do {
+        rc = eventfd_write(owner->browser_shell_event, 1U);
+      } while (rc != 0 && errno == EINTR);
+      return rc == 0 || errno == EAGAIN ? KNURL_OK : KNURL_IO;
+    }
+    if (count != 0)
+      return KNURL_IO;
+  }
   return knurl_server_request_stop(server, error);
 }
 
@@ -1994,17 +2074,21 @@ static void report_web(const web_owner *owner, unsigned short port,
   } while (count < 0 && errno == EINTR);
 }
 
-static knurl_status start_prompt_listener(knurl_server *server,
-                                          const knurl_process_context *process,
-                                          void *context, knurl_error *error) {
+static knurl_status start_worker(knurl_server *server,
+                                 const knurl_process_context *process,
+                                 void *context, knurl_error *error) {
   web_owner *owner = context;
+  knurl_loop *loop = knurl_server_loop(server);
+  knurl_status rc;
   (void)process;
-  if (owner->prompt_listener == NULL)
-    return KNURL_OK;
-  return knurl_loop_watch(knurl_server_loop(server),
-                          cai_net_fd(owner->prompt_listener), KNURL_READABLE,
-                          listener_ready, NULL, owner, &owner->listener_watch,
-                          error);
+  rc = knurl_loop_watch(loop, owner->browser_shell_event, KNURL_READABLE,
+                        browser_shell_changed, NULL, owner,
+                        &owner->browser_shell_watch, error);
+  if (rc != KNURL_OK || owner->prompt_listener == NULL)
+    return rc;
+  return knurl_loop_watch(loop, cai_net_fd(owner->prompt_listener),
+                          KNURL_READABLE, listener_ready, NULL, owner,
+                          &owner->listener_watch, error);
 }
 
 static knurl_status listening(knurl_server *server,
@@ -2050,6 +2134,7 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   int supervisor_fd = -1;
   memset(&owner, 0, sizeof(owner));
   owner.control = control;
+  owner.browser_shell_event = -1;
   do {
     count = recv(control, owner.instance, sizeof(owner.instance), MSG_WAITALL);
   } while (count < 0 && errno == EINTR);
@@ -2061,9 +2146,21 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   owner.workspace = workspace;
   owner.replay_turns = replay_turns;
   owner.prompt_advertise = prompt_advertise;
-  owner.browser_shell = browser_shell;
   if (cai_cli_log_new(&log, PSLOG_LEVEL_INFO, 0, NULL, NULL) == CAI_OK)
     owner.logger = log->logger;
+  knurl_error_clear(&error);
+  owner.browser_shell =
+      mmap(NULL, sizeof(*owner.browser_shell), PROT_READ | PROT_WRITE,
+           MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (owner.browser_shell != MAP_FAILED)
+    owner.browser_shell_event = eventfd(0U, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (owner.browser_shell_event < 0) {
+    snprintf(error.message, sizeof(error.message),
+             "Initialize browser shell policy: %s", strerror(errno));
+    rc = KNURL_IO;
+    goto done;
+  }
+  *owner.browser_shell = browser_shell;
   sl_www_config_init(&ui);
   ui.enabled = 1;
   ui.title = "CAI";
@@ -2072,7 +2169,6 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   ui.binary = image_binary;
   ui.image_max_bytes = image_limit ? image_limit : CAI_CLI_IMAGE_DEFAULT;
   owner.receiver = sl_www_create(&ui);
-  knurl_error_clear(&error);
   if (owner.receiver == NULL || owner.logger == NULL)
     goto done;
   if (prompt_listener[0] != '\0') {
@@ -2109,7 +2205,7 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   config.limits.websocket_max_frame_bytes = SL_WWW_REQUEST_MAX;
   config.timeouts.websocket_idle.disabled = 1;
   config.callbacks.on_parent_ready = listening;
-  config.callbacks.on_worker_start = start_prompt_listener;
+  config.callbacks.on_worker_start = start_worker;
   config.callbacks.userdata = &owner;
   rc = knurl_server_new(&config, &server, &error);
   if (rc != KNURL_OK)
@@ -2130,7 +2226,8 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   supervision.enabled = 1;
   supervision.control_fd = supervisor_fd;
   supervision.interest = KNURL_CONTROL_READ;
-  supervision.on_event = owner_closed;
+  supervision.on_event = owner_control;
+  supervision.userdata = &owner;
   rc = knurl_server_supervision_take(server, &supervision, &error);
   if (rc != KNURL_OK)
     goto done;
@@ -2149,8 +2246,10 @@ int cai_cli_web_run(int control, const char *runtime, const char *workspace,
   websocket.websocket.userdata = &owner;
   rc = knurl_router_websocket(knurl_server_router(server), &websocket, NULL,
                               &error);
-  if (rc == KNURL_OK && owner.browser_shell) {
+  if (rc == KNURL_OK) {
     websocket.path = "/terminal/events";
+    websocket.on_headers = terminal_handshake;
+    websocket.userdata = &owner;
     websocket.websocket.on_open = opened_terminal;
     websocket.websocket.max_frame_bytes = CAI_CLI_PTY_CHUNK;
     websocket.websocket.max_message_bytes = CAI_CLI_PTY_CHUNK;
@@ -2183,6 +2282,10 @@ done:
   sl_www_destroy(owner.receiver);
   if (log != NULL)
     (void)cai_cli_log_release(log);
+  if (owner.browser_shell_event >= 0)
+    close(owner.browser_shell_event);
+  if (owner.browser_shell != MAP_FAILED)
+    (void)munmap(owner.browser_shell, sizeof(*owner.browser_shell));
   if (supervisor_fd >= 0)
     close(supervisor_fd);
   close(control);

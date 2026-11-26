@@ -17,6 +17,7 @@ static const struct cli_command_definition {
     {"/status", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/log", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/webui", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
+    {"/browser_shell", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/remotetypesettings", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/type", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 0},
     {"/tools", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
@@ -30,10 +31,10 @@ static const struct cli_command_definition {
     {"/use", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/builder", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/review", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
-    {"/review-and-fix", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
+    {"/review_and_fix", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/model", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/reasoning", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
-    {"/reasoning-summary", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
+    {"/reasoning_summary", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/tier", CLI_COMMAND_REQUEST, CLI_COMMAND_REQUEST, 0},
     {"/fast", CLI_COMMAND_REQUEST, CLI_COMMAND_REQUEST, 0},
     {"/foreground", CLI_COMMAND_REQUEST, CLI_COMMAND_REQUEST, 0},
@@ -43,11 +44,11 @@ static const struct cli_command_definition {
     {"/yield_time_ms", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/goal", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
     {"/theme", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
-    {"/theme-offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
-    {"/subagent-theme-offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
-    {"/review-theme-offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
+    {"/theme_offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
+    {"/subagent_theme_offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
+    {"/review_theme_offset", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 2},
     {"/yolo", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
-    {"/reasoning-tool", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
+    {"/reasoning_tool", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/queue", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/todo", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/trim", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
@@ -59,7 +60,7 @@ static const struct cli_command_definition {
     {"/output", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 2},
     {"/history", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1},
     {"/retention", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
-    {"/shell-context", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1}};
+    {"/shell_context", CLI_COMMAND_FEED, CLI_COMMAND_FEED, 1}};
 
 static int cli_word_is(const char *text, size_t length, const char *word) {
   return strlen(word) == length && strncmp(text, word, length) == 0;
@@ -98,9 +99,9 @@ int cai_cli_command_is_theme(const char *line) {
   size_t length = strcspn(line, " \t");
   const char *name = cai_cli_command_name(line, &length);
   return cli_word_is(name, length, "/theme") ||
-         cli_word_is(name, length, "/theme-offset") ||
-         cli_word_is(name, length, "/subagent-theme-offset") ||
-         cli_word_is(name, length, "/review-theme-offset");
+         cli_word_is(name, length, "/theme_offset") ||
+         cli_word_is(name, length, "/subagent_theme_offset") ||
+         cli_word_is(name, length, "/review_theme_offset");
 }
 int cai_cli_command_quit(const char *line) {
   cai_cli_command_tokens tokens;

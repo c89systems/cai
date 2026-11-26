@@ -39,9 +39,9 @@ These offsets affect Markdown and tool headings; Softline's theme stays unchange
 
 | Context | INI setting | Flag and TUI command | Default |
 | --- | --- | --- | --- |
-| Parent | `[ui] theme_offset` | `--theme-offset N`, `/theme-offset [N]` | 0 |
-| Ordinary child | `[subagent] theme_offset` | `--subagent-theme-offset N`, `/subagent-theme-offset [N]` | 0 |
-| Reviewer | `[review] theme_offset` | `--review-theme-offset N`, `/review-theme-offset [N]` | 1 |
+| Parent | `[ui] theme_offset` | `--theme-offset N`, `/theme_offset [N]` | 0 |
+| Ordinary child | `[subagent] theme_offset` | `--subagent-theme-offset N`, `/subagent_theme_offset [N]` | 0 |
+| Reviewer | `[review] theme_offset` | `--review-theme-offset N`, `/review_theme_offset [N]` | 1 |
 
 Child offsets are relative to the effective parent theme.
 Signed offsets wrap through libmdf's listed themes, excluding `boring`; `-300` and `1234` are valid.

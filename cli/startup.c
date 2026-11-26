@@ -47,7 +47,7 @@ int cai_cli_startup_next(cai_cli_startup *cursor, const cai_cli_options *o,
       break;
     case CAI_CLI_STARTUP_SUMMARY:
       if (o->reasoning_summary_explicit) {
-        prefix = "/reasoning-summary ";
+        prefix = "/reasoning_summary ";
         value = o->reasoning_summary;
       }
       break;
@@ -73,25 +73,25 @@ int cai_cli_startup_next(cai_cli_startup *cursor, const cai_cli_options *o,
       break;
     case CAI_CLI_STARTUP_REASONING_TOOL:
       if (o->control_explicit & CAI_CLI_CONTROL_REASONING_TOOL) {
-        prefix = "/reasoning-tool ";
+        prefix = "/reasoning_tool ";
         value = o->reasoning_tool ? "on" : "off";
       }
       break;
     case CAI_CLI_STARTUP_SHELL_CONTEXT:
       if (o->control_explicit & CAI_CLI_CONTROL_SHELL_CONTEXT) {
-        prefix = "/shell-context ";
+        prefix = "/shell_context ";
         value = o->shell_context ? "on" : "off";
       }
       break;
     case CAI_CLI_STARTUP_NORMAL_EFFORT:
       if (o->control_explicit & CAI_CLI_CONTROL_NORMAL_EFFORT) {
-        prefix = "/reasoning-tool normal ";
+        prefix = "/reasoning_tool normal ";
         value = o->normal_reasoning_effort;
       }
       break;
     case CAI_CLI_STARTUP_HIGH_EFFORT:
       if (o->control_explicit & CAI_CLI_CONTROL_HIGH_EFFORT) {
-        prefix = "/reasoning-tool high ";
+        prefix = "/reasoning_tool high ";
         value = o->high_reasoning_effort;
       }
       break;
@@ -130,9 +130,9 @@ int cai_cli_startup_next(cai_cli_startup *cursor, const cai_cli_options *o,
       break;
     case CAI_CLI_STARTUP_REVIEW_AND_FIX:
       if (o->review_and_fix) {
-        prefix = o->review_uncommitted ? "/review-and-fix uncommitted"
-                 : o->base != NULL     ? "/review-and-fix base "
-                                       : "/review-and-fix";
+        prefix = o->review_uncommitted ? "/review_and_fix uncommitted"
+                 : o->base != NULL     ? "/review_and_fix base "
+                                       : "/review_and_fix";
         value = !o->review_uncommitted && o->base != NULL ? o->base : "";
       }
       break;

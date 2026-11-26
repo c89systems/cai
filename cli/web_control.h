@@ -41,6 +41,7 @@ typedef struct cai_cli_web_control {
   void *context;
   int (*update)(void *, cai_cli_web_action, const cai_cli_web_target *,
                 cai_cli_web_status *, cai_error *);
+  int (*browser_shell)(void *, int enabled, cai_error *);
   void (*prepare)(void *, struct pollfd *, long *);
 } cai_cli_web_control;
 

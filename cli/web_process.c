@@ -206,6 +206,24 @@ static int update(void *context, cai_cli_web_action action,
   return rc;
 }
 
+static int browser_shell(void *context, int enabled, cai_error *error) {
+  cai_cli_web_child *child = context;
+  char policy = enabled ? '1' : '0';
+  ssize_t sent;
+  refresh(child);
+  if (child->status.phase == CAI_CLI_WEB_STOPPED ||
+      child->status.phase == CAI_CLI_WEB_STOPPING)
+    return CAI_OK;
+  do {
+    sent =
+        send(child->fd, &policy, sizeof(policy), MSG_DONTWAIT | MSG_NOSIGNAL);
+  } while (sent < 0 && errno == EINTR);
+  return sent == sizeof(policy)
+             ? CAI_OK
+             : cai_cli_error(error, CAI_ERR_TRANSPORT,
+                             "Send browser shell policy to the Web UI");
+}
+
 static void prepare(void *context, struct pollfd *fd, long *timeout) {
   cai_cli_web_child *child = context;
   long wake = -1L;
@@ -226,6 +244,7 @@ void cai_cli_web_child_init(cai_cli_web_child *child) {
   child->fd = -1;
   child->control.context = child;
   child->control.update = update;
+  child->control.browser_shell = browser_shell;
   child->control.prepare = prepare;
 }
 

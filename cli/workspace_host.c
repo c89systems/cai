@@ -1819,6 +1819,22 @@ void cai_cli_workspace_host_pty(cai_cli_workspace_host *host,
     host->browser_pty_enabled = browser_enabled;
   }
 }
+void cai_cli_workspace_host_browser_shell(cai_cli_workspace_host *host,
+                                          int enabled) {
+  size_t i;
+  host->browser_pty_enabled = enabled;
+  if (enabled)
+    return;
+  for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
+    host_peer *peer = &host->peers[i];
+    if (!peer->pty_browser || peer->pty == NULL || peer->pty_closing)
+      continue;
+    close_pty(peer);
+    (void)finish_pty_capture(peer, 129, NULL, NULL);
+    if (!peer->detached)
+      (void)reject_pty(peer, peer->pty_id, "Browser shell access is off", NULL);
+  }
+}
 void cai_cli_workspace_host_images(cai_cli_workspace_host *host,
                                    const char *directory, size_t limit) {
   if (host != NULL) {

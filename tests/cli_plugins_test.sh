@@ -55,12 +55,12 @@ terminal_start -N
 send '/tools\r'; expect_table 1 plugin_lua
 send '/tools unload plugin_lua\r'; expect 'Tool catalog updated'
 send '/tools reload\r'; expect 'Tool catalog updated'
-send '/reasoning-tool on\r'; expect 'Changes apply to this app'
+send '/reasoning_tool on\r'; expect 'Changes apply to this app'
 send '/tools reload\r'; expect 'Tool catalog updated'
 plan "$(jq -n --argjson chat "$chat" '{chat:$chat,plan:[{tool:"plugin_lua",arguments:{value:41}},"TOGGLED"]}')"
 send 'test the plugin after toggling native tools\r'; expect_assistant TOGGLED; expect 'Worked for'
 jq -se '.[-1] | any(.tools[]; (.name // .function.name) == "set_reasoning")' "$root/peer/requests.jsonl" >/dev/null
-send '/reasoning-tool off\r'; expect 'Changes apply to this app'
+send '/reasoning_tool off\r'; expect 'Changes apply to this app'
 send '/tools reload\r'; expect 'Tool catalog updated'
 plan "$(jq -n --argjson chat "$chat" '{chat:$chat,plan:[{tool:"plugin_lua",arguments:{value:1}},"DISABLEDTOOL"]}')"
 send 'test the plugin again\r'; expect_assistant DISABLEDTOOL; expect 'Worked for'

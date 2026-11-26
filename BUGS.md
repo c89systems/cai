@@ -1477,7 +1477,7 @@ commit and verification evidence.
   `config.ini`, with the usual precedence and documented defaults.
 - **Shared controls:** use the existing shell-context controls for both ordinary
   `!COMMAND` and PTY shells: `--no-shell-context`, `[ui] shell_context`, and
-  `/shell-context [on|off]`. After shell exit, share retained output through the
+  `/shell_context [on|off]`. After shell exit, share retained output through the
   existing shell-result context mechanism, without treating it as a user prompt
   or automatically starting an inference turn. Persist and replay that context
   without executing the shell again.

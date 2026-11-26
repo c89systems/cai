@@ -94,7 +94,7 @@ into the same public commands used interactively, before submitting `-i`
 inputs. Explicit false,
 zero and provider-default selections are retained. Inherited defaults leave
 live settings unchanged. A rejected control stops the remaining invocation
-inputs; generated controls do not enter prompt recall. `/reasoning-summary`
+inputs; generated controls do not enter prompt recall. `/reasoning_summary`
 queries or updates the runtime at the same request boundary as model/effort.
 The compiler does not choose a second execution policy or bypass admission.
 If simultaneous launches both observed absence, a losing child is reaped and

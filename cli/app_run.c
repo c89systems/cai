@@ -2254,6 +2254,36 @@ static int cli_webui_command(cli_state *state, const char *argument,
   return cli_webui_document(state, &status);
 }
 
+static int cli_browser_shell_command(cli_state *state, const char *argument,
+                                     cai_error *error) {
+  const cai_cli_web_control *web = state->bridge->web;
+  int enabled = state->options.browser_shell;
+  int rc;
+  if (strcmp(argument, "on") == 0)
+    enabled = 1;
+  else if (strcmp(argument, "off") == 0)
+    enabled = 0;
+  else if (*argument != '\0')
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "Usage: /browser_shell [on|off]");
+  if (web == NULL || web->browser_shell == NULL ||
+      state->workspace_host == NULL)
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "Browser shell control requires a standalone cai workspace server");
+  if (enabled != state->options.browser_shell) {
+    rc = web->browser_shell(web->context, enabled, error);
+    if (rc != CAI_OK)
+      return rc;
+    state->options.browser_shell = enabled;
+    cai_cli_workspace_host_browser_shell(state->workspace_host, enabled);
+  }
+  return cli_markdown(state, enabled ? "Browser shell access is on.\n"
+                                     : "Browser shell access is off.\n") == 0
+             ? CAI_OK
+             : CAI_ERR_TRANSPORT;
+}
+
 static int cli_webui_pump(cli_state *state, cai_error *error) {
   cai_cli_web_status status;
   cai_error result;
@@ -2662,7 +2692,7 @@ static int cli_reasoning_tool_command(cli_state *state, const char *arg,
              : CAI_ERR_TRANSPORT;
 usage:
   return cai_cli_error(error, CAI_ERR_INVALID,
-                       "Use /reasoning-tool [on|off|normal LEVEL|high LEVEL]. "
+                       "Use /reasoning_tool [on|off|normal LEVEL|high LEVEL]. "
                        "Configure between turns.");
 }
 
@@ -3516,7 +3546,7 @@ static int cli_summary_command(cli_state *state, const char *argument,
       return rc;
     snprintf(message, sizeof(message),
              "Reasoning summary: `%s`. Pending: `%s`. "
-             "Use `/reasoning-summary none|auto|concise|detailed`.",
+             "Use `/reasoning_summary none|auto|concise|detailed`.",
              effective.reasoning_summary != NULL ? effective.reasoning_summary
                                                  : "unset",
              pending.reasoning_summary != NULL ? pending.reasoning_summary
@@ -3525,13 +3555,13 @@ static int cli_summary_command(cli_state *state, const char *argument,
   }
   if (length >= sizeof(value))
     return cai_cli_error(error, CAI_ERR_INVALID,
-                         "use /reasoning-summary none|auto|concise|detailed");
+                         "use /reasoning_summary none|auto|concise|detailed");
   memcpy(value, argument, length);
   value[length] = '\0';
   if (strcmp(value, "none") != 0 && strcmp(value, "auto") != 0 &&
       strcmp(value, "concise") != 0 && strcmp(value, "detailed") != 0)
     return cai_cli_error(error, CAI_ERR_INVALID,
-                         "use /reasoning-summary none|auto|concise|detailed");
+                         "use /reasoning_summary none|auto|concise|detailed");
   memset(&requested, 0, sizeof(requested));
   requested.present = CAI_AGENT_RUNTIME_SETTING_REASONING_SUMMARY;
   requested.reasoning_summary = value;
@@ -3717,7 +3747,7 @@ static int cli_review_fix_command(cli_state *state, const char *arguments,
   return rc == CAI_OK ? cli_goal_command(state, command, error) : rc;
 usage:
   return cai_cli_error(error, CAI_ERR_INVALID,
-                       "Use /review-and-fix [uncommitted|base REF].");
+                       "Use /review_and_fix [uncommitted|base REF].");
 }
 
 static int cli_review_command(cli_state *state, const char *arguments,
@@ -3975,9 +4005,9 @@ static int cli_handle_command(cli_state *state, const char *line,
     }
     return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
   }
-  if (strcmp(line, "/review-and-fix") == 0 ||
-      strncmp(line, "/review-and-fix ", 16U) == 0 ||
-      strncmp(line, "/review-and-fix\t", 16U) == 0)
+  if (strcmp(line, "/review_and_fix") == 0 ||
+      strncmp(line, "/review_and_fix ", 16U) == 0 ||
+      strncmp(line, "/review_and_fix\t", 16U) == 0)
     return cli_review_fix_command(state, line + 15U, error);
   if (strcmp(line, "/review") == 0 || strncmp(line, "/review ", 8U) == 0 ||
       strncmp(line, "/review\t", 8U) == 0)
@@ -4120,8 +4150,8 @@ static int cli_handle_command(cli_state *state, const char *line,
     return cli_tier_command(state, line + 5U, 1, error);
   if (line[0] == '!')
     return cli_shell_start(state, line + 1U, error);
-  if (strcmp(line, "/shell-context") == 0 ||
-      strncmp(line, "/shell-context ", 15U) == 0) {
+  if (strcmp(line, "/shell_context") == 0 ||
+      strncmp(line, "/shell_context ", 15U) == 0) {
     arg = line + 14U;
     while (*arg == ' ')
       arg++;
@@ -4130,7 +4160,7 @@ static int cli_handle_command(cli_state *state, const char *line,
     else if (strcmp(arg, "off") == 0)
       state->options.shell_context = 0;
     else if (*arg != '\0')
-      return cli_markdown(state, "Usage: `/shell-context [on|off]`") == 0
+      return cli_markdown(state, "Usage: `/shell_context [on|off]`") == 0
                  ? CAI_OK
                  : CAI_ERR_TRANSPORT;
     return cli_markdown(state,
@@ -4148,6 +4178,10 @@ static int cli_handle_command(cli_state *state, const char *line,
   if (strcmp(line, "/webui") == 0 || strncmp(line, "/webui ", 7U) == 0)
     return cli_webui_command(state, line[6] == '\0' ? line + 6U : line + 7U,
                              error);
+  if (strcmp(line, "/browser_shell") == 0 ||
+      strncmp(line, "/browser_shell ", 15U) == 0)
+    return cli_browser_shell_command(state, line + 14U + (line[14] == ' '),
+                                     error);
   if (strncmp(line, "/remotetypesettings", 19U) == 0 &&
       strchr(" \t", line[19]) != NULL) {
     const char *argument = line + 19U + strspn(line + 19U, " \t");
@@ -4178,9 +4212,9 @@ static int cli_handle_command(cli_state *state, const char *line,
                : CAI_ERR_TRANSPORT;
     return rc;
   }
-  if (strcmp(line, "/reasoning-tool") == 0 ||
-      strncmp(line, "/reasoning-tool ", 16U) == 0 ||
-      strncmp(line, "/reasoning-tool\t", 16U) == 0)
+  if (strcmp(line, "/reasoning_tool") == 0 ||
+      strncmp(line, "/reasoning_tool ", 16U) == 0 ||
+      strncmp(line, "/reasoning_tool\t", 16U) == 0)
     return cli_reasoning_tool_command(state, line + 15U, error);
   if (strcmp(line, "/model") == 0 || strncmp(line, "/model ", 7U) == 0 ||
       strncmp(line, "/model\t", 7U) == 0)
@@ -4189,9 +4223,9 @@ static int cli_handle_command(cli_state *state, const char *line,
       strncmp(line, "/reasoning ", 11U) == 0 ||
       strncmp(line, "/reasoning\t", 11U) == 0)
     return cli_settings_command(state, line + 10U, 1, error);
-  if (strcmp(line, "/reasoning-summary") == 0 ||
-      strncmp(line, "/reasoning-summary ", 19U) == 0 ||
-      strncmp(line, "/reasoning-summary\t", 19U) == 0)
+  if (strcmp(line, "/reasoning_summary") == 0 ||
+      strncmp(line, "/reasoning_summary ", 19U) == 0 ||
+      strncmp(line, "/reasoning_summary\t", 19U) == 0)
     return cli_summary_command(state, line + 18U, error);
   if (strcmp(line, "/help") == 0) {
     if (cli_finish_response(state) != 0)

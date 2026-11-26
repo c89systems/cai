@@ -1019,7 +1019,7 @@ Unchanged settings include a reason. These receipts also appear in replay and
 exports as `reasoning.receipt` execution records; they never enter model context.
 Mappings and tool enablement come from configuration, not session storage;
 manual `-r` and `/reasoning` remain independent of the normal mapping.
-`/reasoning-tool [on|off|normal LEVEL|high LEVEL]` configures the current app
+`/reasoning_tool [on|off|normal LEVEL|high LEVEL]` configures the current app
 between turns, including subsequent `/new` or `/resume`, without editing INI.
 Review children retain their own reasoning settings and do not inherit the tool.
 

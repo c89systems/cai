@@ -44,6 +44,7 @@ Attachment operations such as workspace selection and takeover have their own co
 | `/help` | Feed | Local help. |
 | `/status` | Feed | Runtime/status snapshots and tool inventory. |
 | `/log` | Feed | Active session's log file path, when configured. |
+| `/browser_shell [on\|off]` | Feed | Show or set workspace browser shell access. Off closes open browser shells. |
 | `/tools` | Feed | Tool/MCP inventory. |
 | `/mcp`, `/mcp list`, `/mcp NAME`, `/mcp help` | Feed | Inspect configured connections without network work. |
 | `/mcp enable [NAME\|all]`, `/mcp disable [NAME\|all]`, `/mcp refresh [NAME\|all]` | Request | Update connection tools on the worker before subsequent inference; never change config.ini. |
@@ -57,22 +58,22 @@ Attachment operations such as workspace selection and takeover have their own co
 | `/foreground`, `/fg`, `/background`, `/bg` | Request | Change policy for subsequent command waits. |
 | `/yield_time_ms` | Feed | Inspect the host command-wait interval. |
 | `/yield_time_ms MS` | Request | Change subsequent waits; zero selects foreground mode. |
-| `/reasoning-summary` | Feed | Inspect the current reasoning-summary setting. |
-| `/reasoning-summary MODE` | Request | Select summary policy for subsequent requests. |
+| `/reasoning_summary` | Feed | Inspect the current reasoning-summary setting. |
+| `/reasoning_summary MODE` | Request | Select summary policy for subsequent requests. |
 | `/goal`, `/goal status`, `/goal help` | Feed | Inspect the goal or its controls. |
 | `/goal new TEXT`, `/goal pause`, `/goal resume`, `/goal clear` | Request | Explicit parent goal controls, never model steering text. |
 | `/theme` | Feed | Inspect themes. |
 | `/theme NAME[:NAME]` | Request | Replace the renderer after its current response, retaining tool display state. |
-| `/theme-offset`, `/subagent-theme-offset`, `/review-theme-offset` | Feed | Inspect the corresponding rendering offset. |
-| `/theme-offset N`, `/subagent-theme-offset N`, `/review-theme-offset N` | Request | Change the offset at a renderer boundary. |
+| `/theme_offset`, `/subagent_theme_offset`, `/review_theme_offset` | Feed | Inspect the corresponding rendering offset. |
+| `/theme_offset N`, `/subagent_theme_offset N`, `/review_theme_offset N` | Request | Change the offset at a renderer boundary. |
 | `/output [compact\|full]` | Feed | Set the display preference for future tool calls. |
 | `/history [COUNT]` | Feed | Inspect/configure prompt recall. |
-| `/shell-context [on\|off]` | Feed | Set sharing for future shell calls. |
+| `/shell_context [on\|off]` | Feed | Set sharing for future shell calls. |
 | `/autoqueue [on\|off]` | Feed | Change native incoming-message approval policy; bare form toggles it. |
 | `/yolo` | Feed | Inspect effective/pending confinement. |
 | `/yolo on`, `/yolo off` | Turn | Reconfigure built-in tool contexts only when runtime/tools are stable. |
-| `/reasoning-tool` | Feed | Inspect optional tool configuration. |
-| `/reasoning-tool on\|off\|normal LEVEL\|high LEVEL` | Turn | Reconfigure tool registration/mappings. |
+| `/reasoning_tool` | Feed | Inspect optional tool configuration. |
+| `/reasoning_tool on\|off\|normal LEVEL\|high LEVEL` | Turn | Reconfigure tool registration/mappings. |
 | `/queue` | Feed | Inspect the mailbox or show how to enable messaging. |
 | `/queue on\|off\|NAME` | Turn | Reopen integration or change consumer ownership. |
 | `/todo`, `/todo list`, `/todo help`, `/todo see ID` | Feed | Read boards or a card. |
@@ -86,7 +87,7 @@ Attachment operations such as workspace selection and takeover have their own co
 | `/resume NUMBER` | Turn | Switch the active runtime. |
 | `/new` | Turn | Create and switch sessions. |
 | `/review [SCOPE]` | Turn | Start an isolated foreground review. |
-| `/review-and-fix [SCOPE]` | Turn | Start goal-driven review/fix work. |
+| `/review_and_fix [SCOPE]` | Turn | Start goal-driven review/fix work. |
 | `/compact` | Turn | Start only when `can_compact` permits it. |
 | `/shell`, `/shellshare`, `!sh`, `!sh+` | Turn | Transfer terminal ownership; only shared forms record output. |
 | `!COMMAND` | Turn | Execute a user shell command. |

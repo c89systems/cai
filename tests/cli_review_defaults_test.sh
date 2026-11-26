@@ -102,11 +102,11 @@ plan "$(jq -n --arg report "$report" '{plan:[{pause:true,pause_text:"",reasoning
 before=$(requests)
 send '/review\r'; expect 'REVIEW QUEUE BARRIER'
 send '/review uncommitted\033\r'; expect 'Q 1. /review uncommitted'
-send '/review-and-fix\033\r'; expect 'Q 2. /review-and-fix'
+send '/review_and_fix\033\r'; expect 'Q 2. /review_and_fix'
 send '/shell\r'; expect 'Q 3. /shell'
 # These cannot run during a reviewer. Edit them before delivery rather than
 # expecting the old behavior which popped and rejected every command.
-for pending in '/shell' '/review-and-fix' '/review uncommitted'; do
+for pending in '/shell' '/review_and_fix' '/review uncommitted'; do
   send '\033e'; expect_prompt "$pending"
   send '\025/output compact\r'; expect 'applies from the next tool call'
 done

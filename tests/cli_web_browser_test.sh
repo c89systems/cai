@@ -319,4 +319,20 @@ wait_for satisfied 'const settings = [...document.querySelectorAll("#messages ar
   });'
 complete_browser '/r hi'
 wait_for satisfied 'return document.getElementById("prompt").value === "/r high";'
+
+send_browser '/browser_shell'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser shell access is off.");'
+terminal_disabled='document.getElementById("plus").click();
+  return [...document.querySelectorAll("#completions button")].some(button =>
+    button.textContent.includes("Open terminal") && button.disabled);'
+wait_for satisfied "$terminal_disabled"
+send_browser '/browser_shell on'
+wait_for satisfied 'const panel = document.getElementById("terminal-panel");
+  if (!panel.querySelector("iframe")) document.getElementById("prompt").dispatchEvent(
+    new KeyboardEvent("keydown", {code: "Backquote", ctrlKey: true, bubbles: true}));
+  return panel.querySelector("iframe")?.contentDocument?.getElementById("terminal-status")?.textContent === "Connected";'
+send_browser '/browser_shell off'
+wait_for satisfied 'return !document.querySelector("#terminal-panel iframe") &&
+  document.getElementById("connection").textContent === "Connected";'
+wait_for satisfied "$terminal_disabled"
 [[ $(requests) == 10 ]]

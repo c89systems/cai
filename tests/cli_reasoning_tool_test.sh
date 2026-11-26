@@ -93,29 +93,29 @@ acknowledged
 receipt 'requested high (xhigh): medium -> xhigh'
 unset CAI_NORMAL_REASONING_EFFORT CAI_HIGH_REASONING_EFFORT
 terminal_start -N --no-reasoning-tool
-send '/reasoning-tool\r'; expect 'off'
-send '/reasoning-tool high high\r'; expect 'High effort'
-send '/reasoning-tool on\r'; expect 'on'
+send '/reasoning_tool\r'; expect 'off'
+send '/reasoning_tool high high\r'; expect 'High effort'
+send '/reasoning_tool on\r'; expect 'on'
 plan "{\"chat\":$chat,\"plan\":[{\"pause\":true,\"tool\":\"set_reasoning\",\"arguments\":{\"mode\":\"high\"}},\"HOST WINS\"]}"
 send 'respect manual control\r'; expect 'STREAM in flight'
 # A whole-turn-only command submitted as a steer is visibly reclassified Q.
 # It must not block the next real steer at the upcoming tool boundary.
-send '/reasoning-tool off\033\r'; expect 'Q 1. /reasoning-tool off'
+send '/reasoning_tool off\033\r'; expect 'Q 1. /reasoning_tool off'
 send '/reasoning low\033\r'; expect 'S 2. /reasoning low'
 release; expect_assistant 'HOST WINS'; expect 'Worked for'
 contains "$term/text" '* Reasoning requested high (high):'
 absent "$term/feed" 'Configure the reasoning tool between turns'
-send '/reasoning-tool\r'; expect 'off'
+send '/reasoning_tool\r'; expect 'off'
 efforts '["medium","low"]'
 acknowledged
-send '/reasoning-tool on\r'; expect 'on'
+send '/reasoning_tool on\r'; expect 'on'
 plan "{\"chat\":$chat,\"plan\":[{\"tool\":\"set_reasoning\",\"arguments\":{\"mode\":\"high\"}},\"TUI HIGH\"]}"
 prompt complex 'TUI HIGH'; efforts '["low","high"]'
 contains "$term/text" '* Reasoning requested high (high): low -> high'
 absent "$term/text" '* Accepted reasoning request'
 absent "$term/text" '* Completed set_reasoning'
 acknowledged
-send '/reasoning-tool off\r'; expect 'off'
+send '/reasoning_tool off\r'; expect 'off'
 plan "{\"chat\":$chat,\"plan\":[\"TOOL OFF\"]}"
 prompt next 'TOOL OFF'
 tail -1 "$root/peer/requests.jsonl" | jq -e 'all(.tools[]?; (.name // .function.name) != "set_reasoning")' >/dev/null

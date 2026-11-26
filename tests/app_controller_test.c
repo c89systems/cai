@@ -1465,7 +1465,7 @@ static void server_commands(int argc, char **argv) {
       {"/tools", "read_file"},     {"/skills", "Skills"},
       {"/goal", "goal"},           {"/history 17", "17 entries"},
       {"/retention 0", "forever"}, {"/foreground", "Foreground commands"},
-      {"/background", "10000 ms"}, {"/shell-context off", "stay out of model"}};
+      {"/background", "10000 ms"}, {"/shell_context off", "stay out of model"}};
   assert(a != NULL && b != NULL);
   open_host(&h, "server_commands");
   assert(cai_app_start_server(h.app, NULL, argc - 1,
@@ -1564,7 +1564,7 @@ static void server_commands(int argc, char **argv) {
               queries[i].reply, a->command_text);
     assert(strstr(a->command_text, queries[i].reply) != NULL);
   }
-  typed_command(a, 20U, "/unknown-command", 0);
+  typed_command(a, 20U, "/unknown_command", 0);
   typed_command(a, 21U, "/history -2", 0);
   typed_command(a, 22U, "/status",
                 1); /* Ordinary failures do not stop owner. */
@@ -1679,7 +1679,7 @@ static void server_observer(int argc, char **argv) {
   int code;
   static const char *const queries[] = {
       "/status",    "/help",      "/goal status",       "/history",
-      "/retention", "/reasoning", "/reasoning-summary", "/yield_time_ms",
+      "/retention", "/reasoning", "/reasoning_summary", "/yield_time_ms",
       "/queue",     "/yolo"};
   static const char *const denied[] = {"/new",
                                        "/resume missing",

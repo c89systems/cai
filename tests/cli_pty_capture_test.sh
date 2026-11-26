@@ -109,7 +109,7 @@ done
 printf PIPE_NEWEST_SUFFIX
 OUTPUT
 chmod 700 "$work/tail-output.sh"
-send '/shell-context on\r'; expect 'shared with the model'
+send '/shell_context on\r'; expect 'shared with the model'
 send '!./tail-output.sh\r'; expect 'Shell command exited 0'
 plan '{"plan":["SharedPipeTailDone"]}'
 prompt 'inspect the shared pipe tail' SharedPipeTailDone

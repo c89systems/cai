@@ -103,6 +103,11 @@ when ready. The first workspace attachment controls it; an observer can
 enter /takeover to take control. In a running workspace, /webui shows its
 status, /webui on starts it, and /webui off stops it.
 .TP
+.BR \-\-browser-shell
+Allow browser shells on the workspace owner at startup. Use /browser_shell
+to check the current setting and /browser_shell on or /browser_shell off to
+change it for the running workspace. Turning it off closes open browser shells.
+.TP
 .BI \-\-web-port " PORT"
 Enable the headless Web UI on the given IPv4 loopback port. Port 0, the
 default, selects a free port automatically.
@@ -758,7 +763,7 @@ setting. Requires reviewer and goal tools. Call only when the user explicitly
 requests or permits a review/fix loop. An ordinary review request, even
 followed by a request to fix findings, does not authorize a loop. The tool
 replaces the current session's goal and queues the same repeated
-review/fix/verification as /review-and-fix; it does not launch a fixing subagent.
+review/fix/verification as /review_and_fix; it does not launch a fixing subagent.
 .TP
 .B \-\-no-subagent-steering
 Queue input for the parent instead of steering the foreground reviewer or
@@ -829,7 +834,7 @@ commit, or custom text selects that scope. Findings become context in the
 current session. Escape or Ctrl-C cancels; normal prompts entered during
 the review queue for the parent session.
 .TP
-.BR "/review-and-fix" " [uncommitted|base REF]"
+.BR "/review_and_fix" " [uncommitted|base REF]"
 Replace the current goal with the review, fix, and verification loop in this
 session. With no argument, compare against the Git default branch.
 There is no default iteration limit. Requires goal tools and the review subagent;
@@ -897,7 +902,7 @@ boundary during a turn. Changes affect future output in
 this app invocation, including after /new and /resume. Configuration and
 session history are not rewritten. NO_COLOR continues to override styling.
 .TP
-.BR /theme-offset " [N], " /subagent-theme-offset " [N], " /review-theme-offset " [N]"
+.BR /theme_offset " [N], " /subagent_theme_offset " [N], " /review_theme_offset " [N]"
 Show the offset without an argument, or set a signed theme rotation. Changes
 remain editable in Softline until the next safe response/tool boundary.
 The /theme command also shows offsets and the currently active libmdf theme.
@@ -977,7 +982,7 @@ not delay these routing preferences.
 Toggle Fast/priority and explicit normal routing. Requires a known Fast choice
 to enable it. This is a convenience over /tier; it does not change the model.
 .TP
-.BI /reasoning-tool " [on|off|normal LEVEL|high LEVEL]"
+.BI /reasoning_tool " [on|off|normal LEVEL|high LEVEL]"
 Inspect or configure the optional reasoning tool between turns. Applies to
 this app, including new/resumed sessions; does not modify config.ini.
 .TP
@@ -989,7 +994,7 @@ show the accepted vocabulary with a notice that provider support is unknown.
 Reject choices outside a known provider list. Uses the same durable safe
 boundaries as /model.
 .TP
-.BI /shell-context " [on|off]"
+.BI /shell_context " [on|off]"
 Show or change model sharing for future explicit shell commands. Each command
 captures the setting at start. Disabling sharing does not disable execution,
 erase history or remove earlier model context.

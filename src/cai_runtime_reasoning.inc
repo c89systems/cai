@@ -150,7 +150,7 @@ static void cai_runtime_reasoning_warn(cai_agent_runtime *runtime,
              "Reasoning tool: model %s does not advertise %s effort %s. "
              "That mode will do nothing. Set --%s-reasoning-effort, "
              "CAI_%s_REASONING_EFFORT, [agent] %s_reasoning_effort, or "
-             "/reasoning-tool %s LEVEL to a supported effort; supply model "
+             "/reasoning_tool %s LEVEL to a supported effort; supply model "
              "metadata if its choices are unavailable.",
              model, high ? "high" : "normal", effort, high ? "high" : "normal",
              high ? "HIGH" : "NORMAL", high ? "high" : "normal",

@@ -66,7 +66,7 @@ goal)
   # Review-and-fix is an explicitly requested goal, not a plain review.
   plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:["__complete_goal__","FIX GOAL FINISHED"]}')"
   before=$(requests)
-  run -Nni $'/review-and-fix\tuncommitted\t '; ok
+  run -Nni $'/review_and_fix\tuncommitted\t '; ok
   [[ $(cat "$root/stdout") == 'FIX GOAL FINISHED' && $(requests) == $((before+2)) ]]
   plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:[{error:"GOAL PROVIDER FAILED"}]}')"
   before=$(requests)
@@ -79,7 +79,7 @@ goal)
 esac
 # Token prefixes and incomplete goals are rejected promptly, never pursued.
 before=$(requests)
-for command in '/reviewer custom inspect fixture' '/review-and-fix-extra uncommitted' $'/goal\tnewspaper finish fixture' $'/goal\tnew\t ' $'/goal\tstart\t{}'; do
+for command in '/reviewer custom inspect fixture' '/review_and_fix-extra uncommitted' $'/goal\tnewspaper finish fixture' $'/goal\tnew\t ' $'/goal\tstart\t{}'; do
   run -Nni "$command"; bad
   [[ $(requests) == "$before" ]]
 done

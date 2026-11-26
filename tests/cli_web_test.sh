@@ -2,12 +2,16 @@
 cli_fixture_parent=$(realpath "$(dirname "$0")/../build")
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
-server_pid= browser_pid= shell_pid=
+server_pid= browser_pid= second_browser_pid= shell_pid=
 finish() {
   local result=$?
   if [[ -n "$browser_pid" ]]; then
     kill "$browser_pid" 2>/dev/null || true
     wait "$browser_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$second_browser_pid" ]]; then
+    kill "$second_browser_pid" 2>/dev/null || true
+    wait "$second_browser_pid" 2>/dev/null || true
   fi
   if [[ -n "$shell_pid" ]]; then
     kill "$shell_pid" 2>/dev/null || true
@@ -107,6 +111,7 @@ wait_for browser_sees 'any(.[]; .type == "completion_provider" and .trigger == "
 printf '%s\n' 'action=complete&request=slash&text=%2F&cursor=1&start=0&end=1&resolve=%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "slash" and .status == "ok")'
 browser_sees 'any(.[]; .type == "complete" and .request == "slash" and .candidate == "/status")'
+browser_sees 'any(.[]; .type == "complete" and .request == "slash" and .candidate == "/browser_shell")'
 browser_sees 'all(.[]; .type != "complete" or .candidate != "/takeover")'
 printf '%s\n' 'action=complete&request=files&text=%40browser-files%2F&cursor=15&start=0&end=15&resolve=%40browser-files%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "files" and .status == "ok")'
@@ -276,6 +281,7 @@ jq -se 'any(.[]; .operation == "controller event" and (.msg | test("Address (alr
 
 # Plain interactive cai launches the same service from its quiet owner.
 terminal_start --browser-shell --disable-tui-shell
+send '/browser_shell\r'; expect 'Browser shell access is on.'
 send '/webui\r'
 expect 'Web UI is off.'
 send '/webui on\r'
@@ -283,13 +289,33 @@ expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 curl -fsS "$url" >/dev/null
 browser_start
-wait_for browser_sees 'any(.[]; .type == "capabilities" and .terminal == "/terminal")'
+wait_for browser_sees '[.[] | select(.type == "capabilities")][-1].terminal == "/terminal"'
+send '/browser_shell off\r'; expect 'Browser shell access is off.'
+wait_for browser_sees '[.[] | select(.type == "capabilities")][-1] | .edit == "1" and .terminal == null'
+"$python" "$support/fixtures/websocket_peer.py" "${url}terminal/events" </dev/null >"$root/shell-disabled"
+json "$root/shell-disabled" '.http_status == 404'
+send '/browser_shell toggle\r'; expect 'Usage: /browser_shell [on|off]'
+send '/browser_shell\r'; expect 'Browser shell access is off.'
+mkfifo "$root/second-browser-input"
+exec 5<>"$root/second-browser-input"
+"$python" "$support/fixtures/websocket_peer.py" "$url" <&5 >"$root/second-browser.jsonl" &
+second_browser_pid=$!
+second_browser_sees() { jq -se "$1" "$root/second-browser.jsonl" >/dev/null 2>&1; }
+wait_for second_browser_sees '[.[] | select(.type == "capabilities")][-1] | .edit == "1" and .terminal == null'
+printf '%s\n' 'action=send&text=%2Fbrowser_shell+on&request=enable-shell&request_seq=1' >&8
+wait_for browser_sees '[.[] | select(.type == "capabilities")][-1].terminal == "/terminal"'
+wait_for second_browser_sees '[.[] | select(.type == "capabilities")][-1].terminal == "/terminal"'
+wait_for browser_feed_has 'Browser shell access is on.'
+send '/browser_shell on\r'; expect 'Browser shell access is on.'
 mkfifo "$root/shell-input"
 exec 6<>"$root/shell-input"
-"$python" "$support/fixtures/websocket_peer.py" "${url}terminal/events" <&6 >"$root/shell.jsonl" &
-shell_pid=$!
-printf '%s\n' 'action=open&rows=18&columns=60' >&6
-wait_for has "$root/shell.jsonl" '"input_credit"'
+browser_shell_start() {
+  "$python" "$support/fixtures/websocket_peer.py" "${url}terminal/events" <&6 >"$root/shell.jsonl" &
+  shell_pid=$!
+  printf '%s\n' 'action=open&rows=18&columns=60' >&6
+  wait_for has "$root/shell.jsonl" '"input_credit"'
+}
+browser_shell_start
 printf '%s\n' 'action=resize&rows=29&columns=85' >&6
 printf 'binary:%s\n' "$(printf 'stty -echo; pwd; stty size; exit 17\n' | base64 -w0)" >&6
 shell_exited() { jq -se 'any(.[]; .type == "exit" and .status == "17")' "$root/shell.jsonl" >/dev/null 2>&1; }
@@ -300,12 +326,27 @@ contains "$root/shell-output" '29 85'
 printf '\n' >&6
 wait "$shell_pid"
 shell_pid=
+browser_shell_start
+printf 'binary:%s\n' "$(printf 'echo $$ > browser-shell.pid; exec /bin/sleep 60\n' | base64 -w0)" >&6
+wait_for test -s "$work/browser-shell.pid"
+browser_child=$(cat "$work/browser-shell.pid")
+printf '%s\n' 'action=send&text=%2Fbrowser_shell+off&request=disable-shell&request_seq=2' >&8
+wait_for browser_sees '[.[] | select(.type == "capabilities")][-1] | .edit == "1" and .terminal == null'
+wait_for second_browser_sees '[.[] | select(.type == "capabilities")][-1] | .edit == "1" and .terminal == null'
+wait "$shell_pid"
+shell_pid=
+browser_shell_stopped() { ! kill -0 "$browser_child" 2>/dev/null; }
+wait_for browser_shell_stopped
 exec 6>&-
+printf '\n' >&5
+wait "$second_browser_pid"
+second_browser_pid=
+exec 5>&-
 send '\033s'
 expect 'TUI shells are disabled'
-printf '%s\n' 'action=send&text=%2Ftype+Without+TCP&request=direct&request_seq=2' >&8
+printf '%s\n' 'action=send&text=%2Ftype+Without+TCP&request=direct&request_seq=3' >&8
 wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Without TCP")'
-printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=3' >&8
+printf '%s\n' 'action=send&text=%2Fwebui+off&request=stop&request_seq=4' >&8
 expect 'Web UI is off.'
 wait "$browser_pid"
 browser_pid=
@@ -313,11 +354,13 @@ exec 8>&-
 web_closed "$url"
 send '/webui\r'
 expect 'Web UI is off.'
+send '/browser_shell on\r'; expect 'Browser shell access is on.'
 send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 browser_start
 wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
+wait_for browser_sees '[.[] | select(.type == "capabilities")][-1].terminal == "/terminal"'
 review=$(jq -c . "$support/fixtures/review.json")
 plan "$(jq -nc --arg review "$review" '{plan:[$review]}')"
 send '/review custom Inspect browser feed parity\r'

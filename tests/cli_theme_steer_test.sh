@@ -14,9 +14,9 @@ for selection in gruvbox:rose-pine-dawn :ayu-mirage default: no-such-theme plain
   if [[ "$selection" == queued ]]; then theme=dracula; intent=Q; key='\r'; fi
   if [[ "$selection" == queued || "$selection" == gruvbox:rose-pine-dawn || "$selection" == default: ]]; then command=/t; fi
   case "$selection" in
-    parent-offset) command=/theme-offset; theme=-300 ;;
-    child-offset) command=/subagent-theme-offset; theme=1234 ;;
-    review-offset) command=/review-theme-offset; theme=-1 ;;
+    parent-offset) command=/theme_offset; theme=-300 ;;
+    child-offset) command=/subagent_theme_offset; theme=1234 ;;
+    review-offset) command=/review_theme_offset; theme=-1 ;;
   esac
   steer="THEME_FOLLOWING_STEER_$selection"
   before=$(requests)

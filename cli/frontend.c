@@ -1359,8 +1359,8 @@ static int actions(frontend *f) {
     const char *argument = line + strcspn(line, " \t");
     char *end;
     int valid = 1;
-    int scope = strncmp(line, "/subagent-", 10U) == 0 ? 1
-                : strncmp(line, "/review-", 8U) == 0  ? 2
+    int scope = strncmp(line, "/subagent_", 10U) == 0 ? 1
+                : strncmp(line, "/review_", 8U) == 0  ? 2
                                                       : 0;
     char message[160];
     argument += strspn(argument, " \t");

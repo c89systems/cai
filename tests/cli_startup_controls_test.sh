@@ -41,14 +41,14 @@ send '/yield_time_ms\r'; expect '17 ms'
 send '/yolo\r'; expect 'on (unrestricted)'
 send '/history\r'; expect '3 entries'
 send '/retention\r'; expect 'forever'
-send '/shell-context\r'; expect 'will be shared'
-send '/reasoning-tool\r'; expect 'low'; expect 'xhigh'
+send '/shell_context\r'; expect 'will be shared'
+send '/reasoning_tool\r'; expect 'low'; expect 'xhigh'
 send '/todo\r'; expect 'startup board'
 send '/todo layout\r'; expect 'list'
 # A new public summary command is discoverable and validates rather than
 # killing the frontend. Queries never cause inference or reset selection.
-send '/reasoning-summary invalid\r'; expect 'use /reasoning-summary'
-send '/reasoning-summary\r'; expect 'Reasoning summary: concise.'
+send '/reasoning_summary invalid\r'; expect 'use /reasoning_summary'
+send '/reasoning_summary\r'; expect 'Reasoning summary: concise.'
 terminal_close
 kill -0 "$owner_pid"
 
@@ -65,7 +65,7 @@ send '/yield_time_ms\r'; expect 'Foreground commands'
 send '/yolo\r'; expect 'off (restricted)'
 send '/history\r'; expect '0 entries'
 send '/retention\r'; expect '30 days'
-send '/shell-context\r'; expect 'stay out of model'
+send '/shell_context\r'; expect 'stay out of model'
 send '/todo\r'; expect 'second board'
 send '/todo layout\r'; expect 'board'
 terminal_close
@@ -84,16 +84,16 @@ terminal_start
 send '/todo\r'; expect 'second board'
 send '/todo layout\r'; expect 'board'
 send '/yield_time_ms\r'; expect 'Foreground commands'
-send '/reasoning-summary\r'; expect 'Reasoning summary: detailed.'
+send '/reasoning_summary\r'; expect 'Reasoning summary: detailed.'
 [[ $(requests) == 2 ]]
 send '/background\r'; expect '10000 ms'
-send '/reasoning-summary none\r'; expect 'Reasoning summary changed to none.'
+send '/reasoning_summary none\r'; expect 'Reasoning summary changed to none.'
 # A summary change during an in-flight response waits for its request boundary.
 # Its accepted command cannot change the request that is already on the wire.
 printf 'SUMMARY BOUNDARY TOOL\n' >"$work/summary.txt"
 plan '{"plan":[{"pause":true,"tool":"read_file","arguments":{"path":"summary.txt"}},"SUMMARY BOUNDARY DONE"]}'
 send 'change summaries during this turn\r'; expect 'STREAM in flight'
-send '/reasoning-summary concise\033\r'; expect '/reasoning-summary concise'
+send '/reasoning_summary concise\033\r'; expect '/reasoning_summary concise'
 release
 expect 'SUMMARY BOUNDARY DONE'
 jq -se 'length == 4 and (.[2].reasoning | has("summary") | not) and

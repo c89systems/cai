@@ -168,9 +168,9 @@ if [[ "$scope" != full ]]; then
   export CAI_TEST_APP_THEME_OFFSET=3 CAI_TEST_APP_SUBAGENT_THEME_OFFSET=-300 CAI_TEST_APP_REVIEW_THEME_OFFSET=1234
   count=$(requests)
   terminal_start -N
-  send '/theme-offset\r'; expect 'Parent theme offset: 3.'
-  send '/subagent-theme-offset\r'; expect 'Subagent theme offset: -300.'
-  send '/review-theme-offset\r'; expect 'Review theme offset: 1234.'
+  send '/theme_offset\r'; expect 'Parent theme offset: 3.'
+  send '/subagent_theme_offset\r'; expect 'Subagent theme offset: -300.'
+  send '/review_theme_offset\r'; expect 'Review theme offset: 1234.'
   terminal_close
   [[ $(requests) == "$count" ]]
   unset CAI_TEST_APP_THEME_OFFSET CAI_TEST_APP_SUBAGENT_THEME_OFFSET CAI_TEST_APP_REVIEW_THEME_OFFSET

@@ -15,8 +15,8 @@ static int test_command_tokens(void) {
        "\n\tnew\tfinish  fixture"},
       {"/goal\tstart {\"prompt\":\"a  b\"} ", "/goal",
        "start {\"prompt\":\"a  b\"}"},
-      {"/review-and-fix\t uncommitted\t", "/review-and-fix", "uncommitted"},
-      {"/review-and-fix-extra", "/review-and-fix-extra", ""},
+      {"/review_and_fix\t uncommitted\t", "/review_and_fix", "uncommitted"},
+      {"/review_and_fix_extra", "/review_and_fix_extra", ""},
       {"/reviewer\tcustom inspect fixture", "/reviewer",
        "custom inspect fixture"},
       {"/review\ncustom", "/review\ncustom", ""},
@@ -36,6 +36,13 @@ static int test_command_tokens(void) {
             0)
       return 1;
   }
+  for (i = 0U; i < cai_cli_command_count(); ++i) {
+    const char *command = cai_cli_command_at(i);
+    if (command[0] != '/' ||
+        command[1U + strspn(command + 1U,
+                            "abcdefghijklmnopqrstuvwxyz0123456789_")] != '\0')
+      return 1;
+  }
   return 0;
 }
 
@@ -43,14 +50,14 @@ static int test_command_queue_modes(void) {
   static const char *const turns[] = {"/new",
                                       "/resume 1",
                                       "/review",
-                                      "/review-and-fix",
+                                      "/review_and_fix",
                                       "/shell",
                                       "/shellshare",
                                       "/compact",
                                       "/trim 1",
                                       "/queue on",
                                       "/todo new board",
-                                      "/reasoning-tool off",
+                                      "/reasoning_tool off",
                                       "/export output.md",
                                       "/retention 30",
                                       "/yolo on",
@@ -67,9 +74,9 @@ static int test_command_queue_modes(void) {
                                          "/mcp disable all",
                                          "/mcp refresh",
                                          "/mcp\trefresh chatgpt  ",
-                                         "/theme-offset -300",
-                                         "/subagent-theme-offset 1234",
-                                         "/review-theme-offset 0",
+                                         "/theme_offset -300",
+                                         "/subagent_theme_offset 1234",
+                                         "/review_theme_offset 0",
                                          "/foreground",
                                          "/fg",
                                          "/background",
@@ -93,11 +100,14 @@ static int test_command_queue_modes(void) {
                                          "/r high",
                                          "/t plain"};
   static const char *const feed[] = {"/help",
-                                     "/theme-offset",
-                                     "/subagent-theme-offset",
-                                     "/review-theme-offset",
+                                     "/theme_offset",
+                                     "/subagent_theme_offset",
+                                     "/review_theme_offset",
                                      "/yield_time_ms",
                                      "/status",
+                                     "/browser_shell",
+                                     "/browser_shell on",
+                                     "/browser_shell off",
                                      "/tools",
                                      "/mcp",
                                      "/mcp list",
@@ -111,7 +121,7 @@ static int test_command_queue_modes(void) {
                                      "/reasoning",
                                      "/theme",
                                      "/yolo",
-                                     "/reasoning-tool",
+                                     "/reasoning_tool",
                                      "/queue",
                                      "/todo",
                                      "/goal",
@@ -133,9 +143,9 @@ static int test_command_queue_modes(void) {
                                      "/history",
                                      "/history 20",
                                      "/retention",
-                                     "/shell-context",
-                                     "/shell-context off",
-                                     "/unknown-command",
+                                     "/shell_context",
+                                     "/shell_context off",
+                                     "/unknown_command",
                                      "/fastest",
                                      "/tiers",
                                      "/m",
@@ -195,9 +205,9 @@ static int test_command_queue_modes(void) {
       cli_command_at_request_boundary("ordinary prompt") ||
       !cai_cli_command_is_theme("/t plain") ||
       cai_cli_command_is_theme("/tier") ||
-      !cai_cli_command_is_theme("/theme-offset -300") ||
-      !cai_cli_command_is_theme("/subagent-theme-offset 1234") ||
-      !cai_cli_command_is_theme("/review-theme-offset -1"))
+      !cai_cli_command_is_theme("/theme_offset -300") ||
+      !cai_cli_command_is_theme("/subagent_theme_offset 1234") ||
+      !cai_cli_command_is_theme("/review_theme_offset -1"))
     return 1;
   state.was_busy = 0;
   for (i = 0U; i < sizeof(turns) / sizeof(turns[0]); i++) {
@@ -481,11 +491,13 @@ static int test_shared_auth(void) {
 
 static int test_observer_commands(void) {
   static const char *const allowed[] = {
-      "/status",      "/help -p",   "/log less",    "/m",
-      "/r",           "/t plain",   "/goal",        "/goal status",
-      "/goal help",   "/tier list", "/mcp list",    "/mcp team",
-      "/mcp help",    "/todo list", "/todo see ID", "/todo layout",
-      "/output full", "/retention", "/history",     "/quit"};
+      "/status",      "/help -p",     "/log less",
+      "/m",           "/r",           "/t plain",
+      "/goal",        "/goal status", "/goal help",
+      "/tier list",   "/mcp list",    "/mcp team",
+      "/mcp help",    "/todo list",   "/todo see ID",
+      "/todo layout", "/output full", "/retention",
+      "/history",     "/quit",        "/browser_shell"};
   static const char *const denied[] = {"/tier",
                                        "/fast",
                                        "/fg",
@@ -503,6 +515,8 @@ static int test_observer_commands(void) {
                                        "/mcp \vdisable team",
                                        "/todo layout list",
                                        "/queue off",
+                                       "/browser_shell on",
+                                       "/browser_shell off",
                                        "/history 0",
                                        "/retention off",
                                        "/new",

@@ -14,7 +14,7 @@ ready() { [[ $(requests) == "$expected_requests" ]]; }
 palette() {
   local label=$1 expected_offset=${2:-0} offset
   offset=$(wc -c <"$term/raw")
-  send '/theme-offset\r'; expect "Parent theme offset: $expected_offset."
+  send '/theme_offset\r'; expect "Parent theme offset: $expected_offset."
   { tail -c +$((offset+1)) "$term/raw" | LC_ALL=C grep -oE '38;5;[0-9]+' || :; } |
     LC_ALL=C sort -u >"$root/$label.palette"
 }
@@ -46,8 +46,8 @@ fi
 export CAI_TEST_STEER_WORKER=1
 printf 'REVIEW PALETTE FILE\n' >"$work/review.txt"
 terminal_start -N -t dracula
-send '/review-theme-offset\r'; expect 'Review theme offset: 1.'
-send '/subagent-theme-offset\r'; expect 'Subagent theme offset: 0.'
+send '/review_theme_offset\r'; expect 'Review theme offset: 1.'
+send '/subagent_theme_offset\r'; expect 'Subagent theme offset: 0.'
 palette parent
 [[ -s "$root/parent.palette" ]]
 plan "$(jq -nc --argjson chat "$chat" --arg report "$report" '{chat:$chat,plan:[
@@ -99,7 +99,7 @@ for outcome in complete cancel; do
 done
 # Ordinary children inherit the parent; an explicit offset changes only MDF.
 for offset in 0 1234; do
-  send "/subagent-theme-offset $offset\r"; expect "Subagent theme offset: $offset."
+  send "/subagent_theme_offset $offset\r"; expect "Subagent theme offset: $offset."
   plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:[
     {tool:"run_worker",arguments:{instructions:"Inspect the fixture"}},
     {pause:true,pause_text:"",text:"WORKER BODY"},"WORKER DONE"]}')"
@@ -110,9 +110,9 @@ for offset in 0 1234; do
   elif cmp -s "$root/parent.palette" "$root/worker.palette"; then fail 'child offset had no effect'; fi
   release; expect 'WORKER DONE'; expect 'Worked for'
 done
-send '/theme-offset 2\r'; expect 'Parent theme offset: 2.'
+send '/theme_offset 2\r'; expect 'Parent theme offset: 2.'
 palette parent_two 2
-send '/theme-offset 1\r'; expect 'Parent theme offset: 1.'
+send '/theme_offset 1\r'; expect 'Parent theme offset: 1.'
 palette parent_one 1
 cmp "$root/reviewer.palette" "$root/parent_one.palette"
 review_plan
@@ -123,7 +123,7 @@ cmp "$root/parent_two.palette" "$root/nested.palette"
 release; expect 'Review finished'
 palette after_nested 1
 cmp "$root/parent_one.palette" "$root/after_nested.palette"
-send '/theme-offset 0\r'; expect 'Parent theme offset: 0.'
+send '/theme_offset 0\r'; expect 'Parent theme offset: 0.'
 for setting in theme-offset subagent-theme-offset review-theme-offset; do
   send "/$setting -300\r"; expect 'theme offset: -300.'
   send "/$setting 9223372036854775808\r"; expect 'signed 64-bit integer'

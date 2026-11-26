@@ -16,12 +16,12 @@ command_plan '[{pause:true,pause_text:"AdmissionBegin\n\n",text:"AdmissionDone"}
 terminal_start -N
 before=$(requests)
 send 'Wait while commands are edited\r'; expect AdmissionBegin
-for command in '/review custom review scope' '/review-and-fix uncommitted' \
+for command in '/review custom review scope' '/review_and_fix uncommitted' \
   '/model some-model high' '/reasoning low' '/goal new original objective' \
   '/goal pause' '/goal resume' '/goal clear' '/tier priority' '/fast' \
   '/theme dracula' '/queue on' '/queue cai.other' '/todo use other' \
   '/m some-model high' '/r low' '/t dracula' \
-  '/todo new other' '/todo layout list' '/reasoning-tool on' '/trim 1' \
+  '/todo new other' '/todo layout list' '/reasoning_tool on' '/trim 1' \
   '/new' '/resume 1' '/export' '/shell' '/shellshare' '!sh' '!sh+' \
   '/mcp' '/mcp list' '/mcp help' '/mcp chatgpt' \
   '/mcp enable chatgpt' '/mcp disable all' '/mcp refresh' \

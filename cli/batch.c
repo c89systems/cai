@@ -729,7 +729,7 @@ static int advance(batch *b, const cai_cli_options *o, cai_error *error) {
           ((goal_word == 3U && memcmp(goal_argument, "new", 3U) == 0) ||
            (goal_word == 6U && memcmp(goal_argument, "resume", 6U) == 0))) ||
          (tokens.name_length == 15U &&
-          memcmp(tokens.name, "/review-and-fix", 15U) == 0));
+          memcmp(tokens.name, "/review_and_fix", 15U) == 0));
     b->goal_start =
         is_goal && cai_cli_goal_input_argument(tokens.arguments) != NULL;
     b->review_command = b->command && tokens.name_length == 7U &&

@@ -358,12 +358,12 @@ int main(void) {
                                &options) == 1);
   expect(&cursor, &options, "/model selected", 1);
   expect(&cursor, &options, "/reasoning low", 1);
-  expect(&cursor, &options, "/reasoning-summary concise", 1);
+  expect(&cursor, &options, "/reasoning_summary concise", 1);
   expect(&cursor, &options, "/tier flex", 1);
   expect(&cursor, &options, "/yield_time_ms 17", 1);
   expect(&cursor, &options, "/yolo on", 1);
-  expect(&cursor, &options, "/reasoning-tool on", 1);
-  expect(&cursor, &options, "/shell-context on", 1);
+  expect(&cursor, &options, "/reasoning_tool on", 1);
+  expect(&cursor, &options, "/shell_context on", 1);
   expect(&cursor, &options, "/history 3", 1);
   expect(&cursor, &options, "/retention 0", 1);
   expect(&cursor, &options, "/autoqueue on", 1);
@@ -375,12 +375,12 @@ int main(void) {
   assert(cai_cli_parse_options((int)(sizeof(disabled) / sizeof(disabled[0])),
                                disabled, &options) == 1);
   memset(&cursor, 0, sizeof(cursor));
-  expect(&cursor, &options, "/reasoning-summary none", 1);
+  expect(&cursor, &options, "/reasoning_summary none", 1);
   expect(&cursor, &options, "/tier default", 1);
   expect(&cursor, &options, "/yield_time_ms 0", 1);
   expect(&cursor, &options, "/yolo off", 1);
-  expect(&cursor, &options, "/reasoning-tool off", 1);
-  expect(&cursor, &options, "/shell-context off", 1);
+  expect(&cursor, &options, "/reasoning_tool off", 1);
+  expect(&cursor, &options, "/shell_context off", 1);
   expect(&cursor, &options, "/history 0", 1);
   expect(&cursor, &options, "/retention 30", 1);
   expect(&cursor, &options, "/autoqueue off", 1);
@@ -403,8 +403,8 @@ int main(void) {
 
   assert(cai_cli_parse_options(5, mappings, &options) == 1);
   memset(&cursor, 0, sizeof(cursor));
-  expect(&cursor, &options, "/reasoning-tool normal low", 1);
-  expect(&cursor, &options, "/reasoning-tool high xhigh", 1);
+  expect(&cursor, &options, "/reasoning_tool normal low", 1);
+  expect(&cursor, &options, "/reasoning_tool high xhigh", 1);
   expect(&cursor, &options, NULL, 0);
   {
     const char *board_input[] = {"cai",     "--todo",        "--board",
@@ -489,15 +489,15 @@ int main(void) {
   cai_cli_options_init(&options);
   options.review_and_fix = 1;
   memset(&cursor, 0, sizeof(cursor));
-  expect(&cursor, &options, "/review-and-fix", 1);
+  expect(&cursor, &options, "/review_and_fix", 1);
   expect(&cursor, &options, NULL, 0);
   options.review_uncommitted = 1;
   memset(&cursor, 0, sizeof(cursor));
-  expect(&cursor, &options, "/review-and-fix uncommitted", 1);
+  expect(&cursor, &options, "/review_and_fix uncommitted", 1);
   options.review_uncommitted = 0;
   options.base = "HEAD";
   memset(&cursor, 0, sizeof(cursor));
-  expect(&cursor, &options, "/review-and-fix base HEAD", 1);
+  expect(&cursor, &options, "/review_and_fix base HEAD", 1);
   options.review_and_fix = 0;
   options.base = NULL;
   options.review = 1;

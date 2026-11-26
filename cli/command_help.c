@@ -28,15 +28,15 @@ static const char *const help[] = {
     "themes, or change themes at the next safe response/tool boundary. "
     "Empty colon sides keep their theme: `:ayu-mirage` or `default:`. "
     "|\n",
-    "| `/theme-offset [N]` | Show/set the parent libmdf rotation (default "
+    "| `/theme_offset [N]` | Show/set the parent libmdf rotation (default "
     "0). |\n"
-    "| `/subagent-theme-offset [N]` | Show/set ordinary child rotation "
+    "| `/subagent_theme_offset [N]` | Show/set ordinary child rotation "
     "from the parent (default 0). |\n"
-    "| `/review-theme-offset [N]` | Show/set reviewer rotation from the "
+    "| `/review_theme_offset [N]` | Show/set reviewer rotation from the "
     "parent (default 1). Signed offsets wrap, excluding boring. |\n",
     "| `/review [uncommitted\\|base REF\\|custom TEXT]` | Run an isolated "
     "reviewer; no argument compares against the Git default branch. |\n",
-    "| `/review-and-fix [uncommitted\\|base REF]` | Replace the current "
+    "| `/review_and_fix [uncommitted\\|base REF]` | Replace the current "
     "goal with review, fix, and verification until clean; stay in this "
     "session. No argument uses the Git default branch. |\n",
     "| `/todo [COMMAND]` | Show the selected board; list, use NAME, "
@@ -58,7 +58,7 @@ static const char *const help[] = {
     "asking the agent to manage goals. |\n",
     "| `!COMMAND` | Run a user command without a PTY; retain its newest "
     "literal output. |\n"
-    "| `/shell-context [on\\|off]` | Share future command results with the "
+    "| `/shell_context [on\\|off]` | Share future command results with the "
     "model, or keep them local. |\n"
     "| `/shell`, `!sh` | Open your interactive shell between turns; return "
     "to the agent when it exits. Terminal output stays local. |\n",
@@ -73,9 +73,9 @@ static const char *const help[] = {
     "| `/reasoning [EFFORT]`, `/r` | Show model-specific reasoning choices "
     "or "
     "change effort at the next safe model/tool boundary. |\n",
-    "| `/reasoning-summary [none\\|auto\\|concise\\|detailed]` | Show or "
+    "| `/reasoning_summary [none\\|auto\\|concise\\|detailed]` | Show or "
     "change reasoning summaries at the next safe model/tool boundary. |\n",
-    "| `/reasoning-tool [on\\|off\\|normal LEVEL\\|high LEVEL]` | "
+    "| `/reasoning_tool [on\\|off\\|normal LEVEL\\|high LEVEL]` | "
     "Configure "
     "the optional model-controlled effort tool between turns. |\n",
     "| `/tier [list\\|NAME]` | Cycle service tiers, list choices, or "
@@ -100,6 +100,8 @@ static const char *const help[] = {
     "configured. Also shown in `/status`. |\n"
     "| `/webui [on\\|off]` | Show, start or stop the workspace's loopback Web "
     "UI. |\n",
+    "| `/browser_shell [on\\|off]` | Show or set browser shell access for "
+    "this workspace. Off closes open browser shells. |\n",
     "| `/typesettings [PROFILE]` | Show or set this TUI's typing profile. |\n"
     "| `/remotetypesettings [PROFILE]` | Show or set the owner's browser "
     "typing profile. |\n"

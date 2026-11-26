@@ -14,19 +14,19 @@ prompt 'use the shell result' 'SHELL RESULT USED'
 contains "$root/peer/requests.jsonl" '<user_shell_command>'
 contains "$root/peer/requests.jsonl" 'Exit code: 0'
 absent "$root/peer/requests.jsonl" '/goal status'; absent "$root/peer/requests.jsonl" '/help'
-send '/shell-context off\r'; expect 'stay out of model context'
+send '/shell_context off\r'; expect 'stay out of model context'
 send '!printf secret-local-result\r'; expect secret-local-result
 plan '{"plan":["LOCAL ONLY DONE"]}'
 prompt 'verify local-only command' 'LOCAL ONLY DONE'
 absent "$root/peer/requests.jsonl" secret-local-result
-send '/shell-context on\r'; expect 'shared with the model'
+send '/shell_context on\r'; expect 'shared with the model'
 send '!printf nonzero-error >&2; exit 7\r'; expect 'Shell command exited 7'
 plan '{"plan":["FAILURE EXPLAINED"]}'
 prompt 'explain the command failure' 'FAILURE EXPLAINED'
 contains "$root/peer/requests.jsonl" 'Exit code: 7'; contains "$root/peer/requests.jsonl" nonzero-error
 send '!printf EARLY-shell; while [ ! -f gate ]; do sleep .01; done; printf LATE-shell\r'; expect EARLY-shell
 count=$(requests)
-send '/shell-context off\r'; expect 'stay out of model context'
+send '/shell_context off\r'; expect 'stay out of model context'
 queued_offset=$(wc -c <"$term/text")
 send 'queued behind the shell\r'; expect 'queued behind the shell'; [[ $(requests) == "$count" ]]
 send '!touch never-started\r'; expect 'Q 2. !touch never-started'
@@ -36,7 +36,7 @@ send '\025/output compact\r'; expect 'applies from the next tool call'
 plan '{"plan":["QUEUED DONE"]}'
 touch "$work/gate"; expect_turn "$queued_offset" 'QUEUED DONE'
 contains "$root/peer/requests.jsonl" EARLY-shellLATE-shell
-send '/shell-context on\r'; expect 'shared with the model'
+send '/shell_context on\r'; expect 'shared with the model'
 send '!printf CANCELLABLE; sleep 60\r'; expect CANCELLABLE
 send '\003'; expect 'Shell command exited 137'
 send '!kill -TERM $$\r'; expect 'Shell command exited 143'

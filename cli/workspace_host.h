@@ -32,6 +32,8 @@ int cai_cli_workspace_host_type(cai_cli_workspace_host *, const char *,
                                 int *offered, cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
                                 int tui_disabled, int browser_enabled);
+void cai_cli_workspace_host_browser_shell(cai_cli_workspace_host *,
+                                          int enabled);
 /** Append to the bounded workspace Commands view on the owner loop.
  * Text is a display heading. Raw subprocess bytes retain terminal controls. */
 void cai_cli_workspace_host_commands(cai_cli_workspace_host *, int text,
