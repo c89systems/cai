@@ -53,7 +53,7 @@ if [[ $mode == embed ]]; then
 fi
 plan '{"plan":["PREHANDOFF"]}'
 prompt 'one turn before handing off' PREHANDOFF
-send '/help -p\r'; expect 'Your coding agent'
+send '/help -p\r'; expect 'Enter a prompt to start a turn.'
 send q; expect 'Pager closed.'
 send 'DRAFT survives handoff\033s'
 expect NATIVE_SHELL_READY
@@ -72,11 +72,9 @@ expect 'Shell exited 7.'
 expect HANDOFFANSWER
 expect_prompt 'DRAFT survives handoff'
 [[ $(grep -o PREHANDOFF "$term/feed" | wc -l) == 1 ]]
-wait_for has "$term/message" 'Observing workspace.'
-send '\025/takeover\r'
-not_observing() { [[ -s "$term/message" ]] && ! grep -F 'Observing workspace.' "$term/message" >/dev/null; }
-wait_for not_observing
-send '/status\r'; expect 'Session ID'
+# The temporary controller has detached. The owner promotes the sole TUI.
+wait_for has "$term/message" 'Worked for'
+send '\025/status\r'; expect 'Session ID'
 plan '{"plan":["POSTHANDOFF"]}'
 prompt 'continue after the handoff' POSTHANDOFF
 absent "$root/peer/requests.jsonl" SHELL_CWD_
@@ -112,8 +110,6 @@ send 'quit\r'; expect 'Pager exited 0.'
 send '/shell\r'; expect NATIVE_SHELL_READY
 "$controller" "$runtime_root" "$work" new >"$root/new.out" 2>"$root/new.err"
 send 'exit\r'; expect 'Shell exited 0.'
-wait_for has "$term/message" 'Observing workspace.'
-send '/takeover\r'; wait_for not_observing
 send '/status\r'; expect 'Session ID'
 plan '{"plan":["NEWSESSIONHANDOFF"]}'
 prompt 'continue in the new session' NEWSESSIONHANDOFF
@@ -131,8 +127,6 @@ plan '{"plan":["FALLBACKANSWER"]}'
 absent "$term/feed" FALLBACKANSWER
 send q; expect 'Pager closed.'
 expect FALLBACKANSWER
-wait_for has "$term/message" 'Observing workspace.'
-send '/takeover\r'; wait_for not_observing
 send '/status\r'; expect 'Session ID'
 [[ $(requests) == 6 ]]
 
@@ -147,8 +141,7 @@ absent "$term/feed" HELPPAGERANSWER
 send q; expect 'Pager closed.'
 expect HELPPAGERANSWER
 [[ $(grep -o HELPPAGERANSWER "$term/feed" | wc -l) == 1 ]]
-wait_for has "$term/message" 'Observing workspace.'
-send '/takeover\r'; wait_for not_observing
+wait_for has "$term/message" 'Worked for'
 [[ $(requests) == 7 ]]
 
 # The fallback viewer redraws after a second terminal resize, then restores
@@ -204,7 +197,6 @@ expect_prompt 'REMOTE DRAFT'
 absent "$term/feed" MISSED_ONE
 absent "$term/feed" MISSED_TWO
 [[ $(grep -o MISSED_LATEST "$term/feed" | wc -l) == 1 ]]
-send '\025/takeover\r'; wait_for not_observing
 terminal_close /shutdown
 wait "$owner_pid"; owner_pid=
 wait_for no_publication

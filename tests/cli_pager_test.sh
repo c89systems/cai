@@ -59,7 +59,7 @@ send '/help\r'; expect 'Queue and approval keys'
 for command in '/help -p' '/help less' '/help   less  '; do
   pager_offset=$(wc -c <"$term/raw")
   send "$command\r"; wait_for native_opened
-  expect 'Your coding agent'
+  expect 'Enter a prompt to start a turn.'
   tail -c +$((pager_offset+1)) "$term/raw" >"$root/help-view"
   absent "$root/help-view" EXTERNAL_LESS_SELECTED
   absent "$root/help-view" '# Help'
@@ -72,7 +72,7 @@ send '\003'; expect 'Pager closed.'
 send '/status\r'; expect 'Session ID'
 # The owner must finish while libmdf owns the alternate screen. Returning from
 # the pager replays the unseen suffix once, without waiting for another prompt.
-plan '{"plan":[{"pause":true,"pause_text":"PAGER IN FLIGHT ","text":"PAGER BACKGROUND FINISHED"}]}'
+plan '{"plan":[{"pause":true,"pause_complete":true,"pause_text":"PAGER IN FLIGHT\n\n","text":"PAGER BACKGROUND FINISHED"}]}'
 send 'Work while I read help\r'; expect 'PAGER IN FLIGHT'
 pager_offset=$(wc -c <"$term/raw")
 send '/help -p\r'; wait_for native_opened

@@ -81,11 +81,17 @@ send_browser() {
     p.dispatchEvent(new Event('input', {bubbles:true}));
     document.getElementById('composer').requestSubmit();" >/dev/null
 }
-wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
-send_browser '/remotetypesettings'
+wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
+  !document.getElementById("prompt").disabled && document.getElementById("chat").classList.contains("welcome-state")'
+send_browser $'\u2003\u00a0'
+wait_for satisfied 'return document.getElementById("send").disabled &&
+  document.getElementById("prompt").value === "\u2003\u00a0" && !document.querySelector("#messages article")'
+send_browser $'\u2003 /remotetypesettings \u00a0'
 wait_for satisfied 'return [...document.querySelectorAll("#messages article")].some(e =>
   e.textContent.includes("Browser typing settings 0:0:0:q") &&
   !e.querySelector(".feed-timestamp, .copy"));'
+wait_for satisfied 'return [...document.querySelectorAll("#messages article.user .body")].some(e =>
+  e.textContent === "/remotetypesettings") && !document.getElementById("chat").classList.contains("welcome-state");'
 printf 'Typed from TCP\nsecond line €' | "$cli" --feed-tcp "$listener" >"$root/feeder.log" 2>&1
 wait_for satisfied 'const feed = document.getElementById("messages");
   const labels = [...feed.querySelectorAll(".feed-label")];
@@ -93,10 +99,10 @@ wait_for satisfied 'const feed = document.getElementById("messages");
   return !labels.some(e => e.textContent.startsWith("Ran ")) &&
     running?.closest(".feed-card").querySelector(".feed-text")?.textContent === "command started\n";'
 evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
-wait_for satisfied 'return document.querySelector("#transcripts .xterm-rows")?.textContent.includes("command started") === true;'
+wait_for satisfied 'return document.getElementById("transcript-screen").textContent.includes("command started");'
 touch "$work/command-release"
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Browser Markdown rendered.")'
-wait_for satisfied 'const commands = document.querySelector("#transcripts .xterm-rows")?.textContent || "";
+wait_for satisfied 'const commands = document.getElementById("transcript-screen").textContent;
   return commands.includes("command-release") && commands.includes("command finished");'
 evaluate 'document.getElementById("transcript-close").click();' >/dev/null
 jq -es 'length == 4 and (.[0].input | tostring | contains("Typed from TCP\\nsecond line €"))' "$root/peer/requests.jsonl" >/dev/null
@@ -147,7 +153,8 @@ command_contrast='const entries = [...document.querySelectorAll("#messages artic
   const cell = help?.querySelector("td");
   if (!cell || !settings || !reply || !warning) return false;
   const foreground = getComputedStyle(reply.querySelector(".body")).color;
-  return getComputedStyle(cell).color === foreground &&
+  return !document.getElementById("chat").classList.contains("welcome-state") &&
+    getComputedStyle(cell).color === foreground &&
     getComputedStyle(settings.querySelector(".body")).color === foreground &&
     getComputedStyle(warning.querySelector(".body")).color !== foreground &&
     !!reply.querySelector(".copy") && !help.querySelector(".copy") && !settings.querySelector(".copy");'
@@ -227,9 +234,13 @@ evaluate 'document.getElementById("transcript-close").click();' >/dev/null
 # The TUI receives the same workspace Commands buffer on a new attachment.
 terminal_start --runtime-dir "$root/run" --terminal --foreground
 send '\024'
-expect 'Commands'
+expect '/ search'
 expect 'split continued'
-send '\024'
+send '/split continued\r'
+expect 'nN match'
+send n
+expect 'No further match'
+send q
 send_browser '/model gpt-6.1-sol'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Model changed to gpt-6.1-sol");'
 expect 'Model changed to gpt-6.1-sol'

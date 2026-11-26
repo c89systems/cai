@@ -162,6 +162,8 @@ Without `less`, libmdf reads the log on demand with a bounded rendered-content c
 Seekable input lets it recover evicted pages without retaining the entire log.
 Its cooperative cancellation hook keeps owner connections progressing and exits if the active owner fails.
 No terminal callback reenters Softline queue/history/status APIs.
+Foreground handoffs clear the displayed Softline frame before the pager or
+shell takes over. The editor restores its draft, queue, and status on return.
 After return, the original producer synchronizes receipts and resumes from its displayed journal position. Shell catch-up uses the configured replay limit and reports omitted unseen turns. Status comes from the current owner view, with the previously displayed thinking title retained for the same active turn.
 Takeover or session changes during handoff retain their normal authority and context rules.
 A focused real-terminal fixture holds the native help pager open until a paused provider finishes, then verifies that the unseen response appears exactly once after the pager closes.

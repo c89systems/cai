@@ -65,10 +65,15 @@ static void admit(cai_cli_prompt_listener *p,
   sl_queue_request_t request;
   sl_queue_request_id_t id;
   sl_prompt_simulation_options_t simulation;
-  const char *text = p->receipt.text;
+  char *text = sl_prepare_prompt(scope->editor, p->receipt.text);
   int rc;
 
-  if (!text[strspn(text, " \t\r\n")]) {
+  if (text == NULL) {
+    finish(p, "TCP prompt rejected: cannot prepare prompt.");
+    return;
+  }
+  if (*text == '\0') {
+    sl_free_string(scope->editor, text);
     finish(p, NULL);
     return;
   }
@@ -91,6 +96,7 @@ static void admit(cai_cli_prompt_listener *p,
     if (rc == SL_OK)
       p->simulation_scope = *scope;
   }
+  sl_free_string(scope->editor, text);
   finish(p, rc == SL_OK
                 ? NULL
                 : "TCP prompt handoff failed; no queue entry was submitted.");

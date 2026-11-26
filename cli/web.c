@@ -457,8 +457,11 @@ static int transcript(void *context, const cai_transcript_event *event,
                          "browser replay invalidated");
   if (event->kind == CAI_TRANSCRIPT_REPLAY_BEGIN)
     peer->replaying = 1;
-  else if (event->kind == CAI_TRANSCRIPT_REPLAY_END)
+  else if (event->kind == CAI_TRANSCRIPT_REPLAY_END) {
     peer->replaying = 0;
+    return emit(peer, "replay_end", NULL, 0U) == SL_OK ? CAI_OK
+                                                       : output_failure(error);
+  }
   if (event->kind == CAI_TRANSCRIPT_REPLAY_BEGIN && event->omitted != 0U &&
       peer->owner->replay_turns != 0L) {
     char message[160];
@@ -1332,6 +1335,7 @@ static int action(void *context, const sl_www_request_t *message) {
              strcmp(operation, "steer") == 0 ||
              strcmp(operation, "edit") == 0) {
     int edit = strcmp(operation, "edit") == 0;
+    char *prepared = NULL;
     if (id == NULL ||
         !positive(sl_www_field(message, "request_seq"), &sequence) ||
         text == NULL || text[0] == '\0' ||
@@ -1340,9 +1344,6 @@ static int action(void *context, const sl_www_request_t *message) {
     if (sequence <= peer->browser_high)
       return SL_OK;
     peer->browser_high = sequence;
-    if (strncmp(text, "/takeover", 9U) == 0 &&
-        (text[9] == '\0' || isspace((unsigned char)text[9])))
-      return reply(peer, id, "Command unavailable in this view.");
     if (edit) {
       if (!positive(sl_www_field(message, "id"), &value))
         return reply(peer, id, "Invalid queue item.");
@@ -1350,12 +1351,27 @@ static int action(void *context, const sl_www_request_t *message) {
       if (!positive(sl_www_field(message, "revision"), &value))
         return reply(peer, id, "Invalid queue item revision.");
       request.item_revision = value;
+    } else {
+      prepared = sl_prepare_prompt(NULL, text);
+      if (prepared == NULL)
+        return reply(peer, id, "Could not prepare the prompt.");
+      text = prepared;
+      if (*text == '\0') {
+        sl_free_string(NULL, prepared);
+        return reply(peer, id, "Invalid or oversized prompt.");
+      }
+    }
+    if (strncmp(text, "/takeover", 9U) == 0 &&
+        (text[9] == '\0' || isspace((unsigned char)text[9]))) {
+      sl_free_string(NULL, prepared);
+      return reply(peer, id, "Command unavailable in this view.");
     }
     request.operation = edit ? CAI_INPUT_REPLACE : CAI_INPUT_OFFER;
     request.intent =
         strcmp(operation, "steer") == 0 ? CAI_INPUT_STEERING : CAI_INPUT_QUEUED;
     request.text = text;
     rc = track_request(peer, &scope, id, &request, &error);
+    sl_free_string(NULL, prepared);
   } else
     return reply(peer, id, "Action unavailable in this view.");
   result = rc == CAI_OK
@@ -1396,9 +1412,13 @@ static int synchronize(web_peer *peer, cai_error *error) {
                (unsigned int)state.transport.instance[i]);
     snprintf(epoch + i * 2U, sizeof(epoch) - i * 2U, ":%" PRIu64,
              view->conversation);
-    if (emit_values(peer, "session", "id", epoch, "disable_auto_resend", "1") !=
+    if (emit(peer, "replay_begin", NULL, 0U) != SL_OK ||
+        emit_values(peer, "session", "id", epoch, "disable_auto_resend", "1") !=
             SL_OK ||
         emit(peer, "reset", NULL, 0U) != SL_OK ||
+        emit_values(peer, "prompt_trim", "enabled",
+                    sl_get_prompt_trim(NULL) ? "1" : "0", NULL,
+                    NULL) != SL_OK ||
         emit(peer, "transcript_open", commands,
              sizeof(commands) / sizeof(commands[0])) != SL_OK ||
         emit_values(peer, "prompt_state", "disabled", "1", "text",

@@ -6,9 +6,9 @@ terminal_start -N
 first=$(current_session_id)
 plan '{"plan":[{"text":"HistoryFirstDone","pause":true},"HistorySteerDone"]}'
 offset=$(wc -c <"$term/text")
-send '\033[200~history unicode λ\nsecond \\ tab\t\033[201~\r'; expect 'STREAM in flight'
+send '\033[200~history unicode λ\nsecond \\ tab\tkept\t\033[201~\r'; expect 'STREAM in flight'
 prompt_history_dump "$first" >"$root/prompts"
-json "$root/prompts" '.prompt == "history unicode λ\nsecond \\ tab\t"'
+json "$root/prompts" '.prompt == "history unicode λ\nsecond \\ tab\tkept"'
 [[ ! -e "$root/state/cai/history" && ! -e "$root/state/softline" ]]
 has_steer() { prompt_history_dump "$first" >"$root/prompts"; grep -Fq history-steering "$root/prompts"; }
 send 'history-steering\033\r'; wait_for has_steer

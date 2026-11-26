@@ -1909,89 +1909,76 @@ static int cancel_key(sl_t *sl, sl_key_t key, void *context,
   *action = SL_KEY_ACTION_CANCEL;
   return SL_OK;
 }
-static int enter_key(sl_t *sl, sl_key_t key, void *context,
-                     sl_key_action_t *action) {
-  frontend *f = context;
-  (void)key;
-  if (f->shutdown_endpoint != NULL) {
-    *action = SL_KEY_ACTION_HANDLED;
-    return SL_OK;
-  }
-  if (!sl->history_search_active(sl) &&
-      strncmp(sl_buffer(sl), "/typesettings", 13U) == 0 &&
-      strchr(" \t", sl_buffer(sl)[13]) != NULL) {
-    const char *line = sl_buffer(sl);
+static int enter_command(frontend *f, sl_t *sl, const char *line,
+                         sl_key_action_t *action) {
+  int mode;
+  if (strncmp(line, "/typesettings", 13U) == 0 &&
+      strchr(" \t", line[13]) != NULL) {
     const char *argument = line + 13U + strspn(line + 13U, " \t");
-    sl_prompt_queue_entry_info_t draft;
-    if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
+    cai_cli_typing *typing = &f->group->typing;
+    char message[120];
+    if (*argument != '\0' && !cai_cli_typing_parse(argument, typing))
+      strcpy(message, "Usage: /typesettings [" CAI_CLI_TYPING_FORMAT "]");
+    else
+      snprintf(message, sizeof(message), "TUI typing settings %lu:%lu:%lu:%c",
+               typing->start_ms / 1000UL, typing->pace_ms,
+               typing->enter_ms / 1000UL, typing->steer ? 's' : 'q');
+    if (cai_cli_transcript_presenter_command(f->transcript, line) != 0 ||
+        sl_set_buffer(sl, "") != SL_OK || notice(f, message) != 0)
       return SL_ERROR_IO;
-    if (!draft.id) {
-      cai_cli_typing *typing = &f->group->typing;
-      char message[120];
-      if (*argument != '\0' && !cai_cli_typing_parse(argument, typing))
-        strcpy(message, "Usage: /typesettings [" CAI_CLI_TYPING_FORMAT "]");
-      else
-        snprintf(message, sizeof(message), "TUI typing settings %lu:%lu:%lu:%c",
-                 typing->start_ms / 1000UL, typing->pace_ms,
-                 typing->enter_ms / 1000UL, typing->steer ? 's' : 'q');
-      if (cai_cli_transcript_presenter_command(f->transcript, line) != 0 ||
-          sl_set_buffer(sl, "") != SL_OK || notice(f, message) != 0)
-        return SL_ERROR_IO;
-      *action = SL_KEY_ACTION_HANDLED;
-      return SL_OK;
-    }
-  }
-  if (!sl->history_search_active(sl) &&
-      strncmp(sl_buffer(sl), "/workspace", 10U) == 0 &&
-      (sl_buffer(sl)[10] == '\0' || sl_buffer(sl)[10] == ' ' ||
-       sl_buffer(sl)[10] == '\t')) {
-    sl_prompt_queue_entry_info_t draft;
-    if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
+  } else if (strncmp(line, "/workspace", 10U) == 0 &&
+             strchr(" \t", line[10]) != NULL) {
+    int rc = workspace_begin(f, line);
+    if (rc < 0 || (rc == 0 && sl_set_buffer(sl, "") != SL_OK))
       return SL_ERROR_IO;
-    if (!draft.id) {
-      int rc = workspace_begin(f, sl_buffer(sl));
-      if (rc < 0)
-        return SL_ERROR_IO;
-      if (rc > 0) {
-        *action = SL_KEY_ACTION_HANDLED;
-        return SL_OK;
-      }
-      if (sl_set_buffer(sl, "") != SL_OK)
-        return SL_ERROR_IO;
-      *action = SL_KEY_ACTION_HANDLED;
-      return SL_OK;
-    }
-  }
-  if (!sl->history_search_active(sl) &&
-      cai_cli_command_quit(sl_buffer(sl)) > 0) {
-    sl_prompt_queue_entry_info_t draft;
-    if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
+  } else if ((mode = cai_cli_command_quit(line)) > 0) {
+    if (cai_cli_transcript_presenter_command(f->transcript, line) != 0 ||
+        sl_set_buffer(sl, "") != SL_OK)
       return SL_ERROR_IO;
-    if (!draft.id) {
-      int mode = cai_cli_command_quit(sl_buffer(sl));
-      if (cai_cli_transcript_presenter_command(f->transcript, sl_buffer(sl)) !=
-          0)
+    if (mode == 3) {
+      if (request_shutdown(f) != 0 || interests(f) != 0)
         return SL_ERROR_IO;
-      if (sl_set_buffer(sl, "") != SL_OK)
-        return SL_ERROR_IO;
-      if (mode == 3) {
-        if (request_shutdown(f) != 0 || interests(f) != 0)
-          return SL_ERROR_IO;
-      } else {
-        f->group->force_quit = mode == 2;
-        request_quit(f);
-      }
-      *action = SL_KEY_ACTION_HANDLED;
-      return SL_OK;
+    } else {
+      f->group->force_quit = mode == 2;
+      request_quit(f);
     }
-  }
-  if (f->ready && (strcmp(sl_buffer(sl), "/takeover") == 0 ||
-                   strcmp(sl_buffer(sl), "/shutdown") == 0)) {
-    f->control = strcmp(sl_buffer(sl), "/takeover") == 0 ? 1 : 2;
+  } else if (f->ready && (strcmp(line, "/takeover") == 0 ||
+                          strcmp(line, "/shutdown") == 0)) {
+    f->control = strcmp(line, "/takeover") == 0 ? 1 : 2;
     if (sl_set_buffer(sl, "") != SL_OK)
       return SL_ERROR_IO;
     *action = SL_KEY_ACTION_SUSPEND;
     return SL_OK;
+  } else
+    return SL_OK;
+  *action = SL_KEY_ACTION_HANDLED;
+  return SL_OK;
+}
+
+static int enter_key(sl_t *sl, sl_key_t key, void *context,
+                     sl_key_action_t *action) {
+  frontend *f = context;
+  const char *buffer = sl_buffer(sl);
+  (void)key;
+  *action = SL_KEY_ACTION_PASS;
+  if (f->shutdown_endpoint != NULL) {
+    *action = SL_KEY_ACTION_HANDLED;
+    return SL_OK;
+  }
+  if (strchr(buffer, '/') != NULL && !sl->history_search_active(sl)) {
+    sl_prompt_queue_entry_info_t draft;
+    if (sl_prompt_queue_draft_info(sl, &draft) != SL_OK)
+      return SL_ERROR_IO;
+    if (!draft.id) {
+      char *line = sl_prepare_prompt(sl, buffer);
+      int rc;
+      if (line == NULL)
+        return SL_ERROR_NOMEM;
+      rc = line[0] == '/' ? enter_command(f, sl, line, action) : SL_OK;
+      sl_free_string(sl, line);
+      if (rc != SL_OK || *action != SL_KEY_ACTION_PASS)
+        return rc;
+    }
   }
   *action = f->ready ? SL_KEY_ACTION_PASS : SL_KEY_ACTION_HANDLED;
   if (!f->ready)
@@ -2088,7 +2075,7 @@ static int select_view(frontend *f, const char *session) {
   f->boot_fd = v->boot_fd;
   if (fresh) {
     f->ui->interactive = 1;
-    /* A new output surface starts on the terminal's current line boundary.
+    /* A new output surface supplies a line boundary before replay.
      * Banner bytes below replace this baseline, including an unfinished line.
      * Requiring two newlines from zero added two blank rows before replay. */
     f->ui->feed_breaks = 1;
@@ -2892,7 +2879,7 @@ static int native_pager(frontend *f, const char *log, int help) {
       return rc;
     }
   }
-  if (sl_output_stream_end(f->ui->sl) != SL_OK) {
+  if (sl_output_stream_end_for_handoff(f->ui->sl) != SL_OK) {
     cai_cli_help_reader_close(reader);
     close(service.epoll);
     return cai_cli_error(&f->error, CAI_ERR_TRANSPORT,
@@ -3007,7 +2994,7 @@ static int terminal_action(frontend *f, int kind) {
   {
     if (kind == 3 || (kind == 2 && pager == NULL))
       rc = native_pager(f, log, kind == 3);
-    else if (sl_output_stream_end(f->ui->sl) != SL_OK)
+    else if (sl_output_stream_end_for_handoff(f->ui->sl) != SL_OK)
       rc = cai_cli_error(&f->error, CAI_ERR_TRANSPORT,
                          "release output before terminal relay");
     else {

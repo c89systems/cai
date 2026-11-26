@@ -40,6 +40,8 @@ command tools and `!COMMAND`. Open it with Ctrl-T in the TUI or the transcript
 toggle in the browser. It retains the most recent 64 KiB for the workspace
 across session changes and lives as long as the owner. Private interactive
 shells have their own terminal surfaces.
+Press `/` to search in the TUI viewer and `n` or `N` to move between matches.
+In the browser viewer, scroll back to inspect retained command output.
 
 Clipboard paste accepts PNG and JPEG. Softline captures the image and CAI
 sends bounded chunks over the owner protocol. The owner stores the bytes
@@ -48,6 +50,9 @@ the draft. Set `--image-max-bytes BYTES` or `[agent] image_max_bytes` on the
 owner. Zero selects the 10 MiB default. A browser or the controlling TUI may
 upload. Temporary files belong to the owner and are removed on
 cancellation, disconnect or validation failure.
+
+The browser and TUI trim Unicode whitespace from the ends of new prompts
+on submission. The browser selects its initial layout after session replay.
 
 When Chromium and its matching ChromeDriver are available at configure time,
 `cai_cli_web_browser` runs a loopback smoke test against the actual browser

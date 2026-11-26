@@ -137,7 +137,7 @@ for stop_surface in editor pager shell; do
   terminal_start -s pipe-server
   if [[ "$stop_surface" == pager ]]; then
     pager_offset=$(wc -c <"$term/raw")
-    send '/help -p\r'; expect 'Your coding agent'
+    send '/help -p\r'; expect 'Enter a prompt to start a turn.'
     tail -c +$((pager_offset+1)) "$term/raw" >"$root/pager-opened"
     contains "$root/pager-opened" '[?1049h'
   elif [[ "$stop_surface" == shell ]]; then

@@ -10,10 +10,8 @@ wait_for test -s "$root/clipboard/display"
 export DISPLAY="$(cat "$root/clipboard/display")" XAUTHORITY="$root/no-authority"
 terminal_start -N
 absent "$term/text" 'Cai Smith. Enter sends'
-probes=$(grep -ao $'\033\[6n' "$term/raw" | wc -l || true)
-# A responsive terminal permits startup observation and native-surface
-# acquisition. The previous fixture timed out once and disabled all probes.
-[[ "$probes" -ge 1 && "$probes" -le 2 ]]
+# Softline anchors a fresh stream without querying the hardware cursor.
+absent "$term/raw" $'\033[6n'
 began=$SECONDS
 send '/help\r'; expect 'startup options'
 [[ $((SECONDS-began)) -lt 2 ]]

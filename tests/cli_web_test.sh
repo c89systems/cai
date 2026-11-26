@@ -124,7 +124,7 @@ wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "model")'
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and ((.data | @base64d) | contains("Model changed to") and contains("gpt-6.1-sol")))'
 wait_for has "$term/feed" 'Model changed to gpt-6.1-sol'
 [[ $(requests) == 0 ]]
-printf '%s\n' 'action=send&text=%2Ftakeover&request=unavailable&request_seq=3' >&8
+printf '%s\n' 'action=send&text=%E2%80%83%2Ftakeover%C2%A0&request=unavailable&request_seq=3' >&8
 wait_for browser_sees 'any(.[]; .type == "error" and .request == "unavailable" and .text == "Command unavailable in this view.")'
 base64 -d >"$root/browser-image.png" <<'EOF'
 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAn8AAAAASUVORK5CYII=
@@ -154,8 +154,9 @@ wait_for has "$term/feed" 'BROWSER_IN_FLIGHT'
 printf '%s\n' 'action=send&text=Original+queue+text&request=queued&request_seq=5' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "queued") and any(.[]; .type == "queue_text" and (.data | @base64d) == "Original queue text")'
 read -r item revision < <(jq -r 'select(.type == "queue_item") | "\(.id) \(.revision)"' "$root/browser.jsonl" | tail -1)
-printf 'action=edit&text=Revised+queue+text&request=edit&id=%s&revision=%s&request_seq=6\n' "$item" "$revision" >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "edit")'
+printf 'action=edit&text=+Revised+queue+text+&request=edit&id=%s&revision=%s&request_seq=6\n' "$item" "$revision" >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "edit") and
+  any(.[]; .type == "queue_text" and (.data | @base64d) == " Revised queue text ")'
 printf 'action=edit&text=Stale+queue+edit&request=stale&id=%s&revision=%s&request_seq=7\n' "$item" "$revision" >&8
 wait_for browser_sees 'any(.[]; .type == "error" and .request == "stale")'
 release
@@ -169,6 +170,8 @@ printf '%s\n' "$send" >&8
 printf '%s\n' 'action=send&text=%2Fhelp&request=help&request_seq=8' >&8
 wait_for browser_feed_has 'Workspace connections'
 if browser_feed_has '/takeover'; then fail 'Browser help exposed a terminal ownership command'; fi
+printf '%s\n' 'action=steer&text=%E2%80%83%C2%A0&request=blank&request_seq=9' >&8
+wait_for browser_sees 'any(.[]; .type == "error" and .request == "blank")'
 browser_close
 browser_start
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and (.data | @base64d) == "BROWSER_ANSWER")'
@@ -218,7 +221,7 @@ commands_seen() {
 }
 wait_for commands_seen
 send '\024'
-expect 'Commands'
+expect '/ search'
 send '\024'
 plan '{"plan":[{"pause":true,"pause_complete":true,"pause_text":"WEBUI_TURN_IN_FLIGHT\n\n","text":"TURN_FINISHED"}]}'
 send 'Continue while closing the browser gateway\r'
@@ -333,8 +336,10 @@ send 'Private terminal draft'; expect_prompt 'Private terminal draft'
 printf '%s\n' 'action=send&text=Queued+browser+prompt&request=shared-q&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-q")'
 expect 'Queued browser prompt'
-printf '%s\n' 'action=steer&text=Browser+steer+at+boundary&request=shared-s&request_seq=2' >&8
-wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-s") and any(.[]; .type == "queue_item" and .mode == "steer")'
+printf '%s\n' 'action=steer&text=%E2%80%83Browser+steer+at+boundary%C2%A0&request=shared-s&request_seq=2' >&8
+wait_for browser_sees 'any(.[]; .type == "accepted" and .request == "shared-s") and
+  any(.[]; .type == "queue_item" and .mode == "steer") and
+  any(.[]; .type == "queue_text" and (.data | @base64d) == "Browser steer at boundary")'
 expect_prompt 'Private terminal draft'
 browser_sees 'all(.[]; .type != "queue_text" or (.data | @base64d) != "Private terminal draft")'
 send '\r'

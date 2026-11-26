@@ -8,12 +8,12 @@ plan '{"plan":["TCP FIRST ANSWER"]}'
 terminal_start -N --prompt-listener "$port"
 expect "TCP prompt listener: 127.0.0.1:$port"
 # The executable utility must not read configuration, auth or state.
-printf 'first line\nsecond line: € 😀\n' |
+printf '\342\200\203first line\nsecond line: € 😀\n' |
   CAI_CONFIG_FILE=/no/such/config CAI_HOME=/no/such/home "$feeder" --feed-tcp "$port" >"$root/feeder.jsonl" 2>&1
 expect 'TCP FIRST ANSWER'
 expect 'Worked for'
 [[ $(requests) == 1 ]]
-jq -se 'any(.[] | .. | objects; .text? == "first line\nsecond line: € 😀\n")' "$root/peer/requests.jsonl" >/dev/null
+jq -se 'any(.[] | .. | objects; .text? == "first line\nsecond line: € 😀")' "$root/peer/requests.jsonl" >/dev/null
 json "$root/feeder.jsonl" '.msg | contains("TCP")'
 # A partial receipt never reaches the editor or the owner queue.
 plan '{"plan":["TCP SECOND ANSWER"]}'
@@ -41,8 +41,10 @@ send ''
 printf 'bad\033suffix' | "$feeder" --feed-tcp "$port" >"$root/control.jsonl" || :
 expect 'unsupported control character'
 [[ $(requests) == 2 ]]
-# Empty receipts are inert; NUL and oversized receipts never admit a prefix.
+# Empty and whitespace-only receipts are inert. Invalid receipts admit no prefix.
 "$feeder" --feed-tcp "$port" </dev/null >"$root/empty.jsonl"
+send '/status\r'; expect 'Session ID'
+printf '\342\200\203\302\240' | "$feeder" --feed-tcp "$port" >"$root/blank.jsonl"
 send '/status\r'; expect 'Session ID'
 send ''
 printf 'bad\0suffix' | "$feeder" --feed-tcp "$port" >"$root/nul.jsonl" || :
@@ -73,9 +75,10 @@ expect 'TCP prompt receive failed'
 send 'LOCAL DRAFT'
 expect_prompt 'LOCAL DRAFT'
 plan '{"plan":["TCP QUEUED ANSWER"]}'
-printf 'REMOTE QUEUED' | "$feeder" --feed-tcp "$port" >"$root/queued.jsonl"
+printf '\342\200\203REMOTE QUEUED\302\240' | "$feeder" --feed-tcp "$port" >"$root/queued.jsonl"
 expect 'TCP QUEUED ANSWER'
 expect_prompt 'LOCAL DRAFT'
+jq -se 'any(.[] | .. | objects; .text? == "REMOTE QUEUED")' "$root/peer/requests.jsonl" >/dev/null
 # Validation failure in the separate queue path also preserves local input.
 send ''
 printf 'bad\0suffix' | "$feeder" --feed-tcp "$port" >"$root/queued-invalid.jsonl" || :

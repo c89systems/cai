@@ -15,8 +15,9 @@ Reusable bounded socket, address, UTF-8 and event-writing code belongs in libcai
 `--prompt-listener ADDRESS` enables one listener for the frontend. An empty address disables it. Accept `PORT`, `:PORT`, `HOST:PORT`, and bracketed IPv6 addresses. `--proto tcpv4|tcpv6` selects the family; the default is `tcpv4`. Omitted hosts mean `127.0.0.1` or `::1`, never a wildcard. Resolve hostnames once when opening the listener. IPv6 listeners are IPv6-only.
 
 One accepted TCP connection carries one bounded UTF-8 prompt. Ordinary EOF,
-including a write-half close, hands over a complete valid prompt. Newlines
-and tabs remain text. Reject read errors, reset, invalid or incomplete UTF-8,
+including a write-half close, hands over a complete valid prompt. Submission
+trims Unicode whitespace at the ends and preserves interior newlines and tabs.
+Reject read errors, reset, invalid or incomplete UTF-8,
 other control characters and oversized input. Reject concurrent connections
 until the current connection is handed over or discarded.
 

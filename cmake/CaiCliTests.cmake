@@ -238,6 +238,10 @@
     set_tests_properties(cai_cli_pager PROPERTIES TIMEOUT 40
       LABELS "cli;local;offline"
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
+    add_test(NAME cai_cli_pager_frame COMMAND bash
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_pager_frame_test.sh"
+      "$<TARGET_FILE:cai_cli>")
+    set_tests_properties(cai_cli_pager_frame PROPERTIES TIMEOUT 20)
     foreach(_cai_compat_mode native embed)
       add_test(NAME cai_cli_attached_handoff_${_cai_compat_mode} COMMAND bash
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_attached_handoff_test.sh"
@@ -1096,6 +1100,7 @@
     add_dependencies(cai_cli_tests cai_stored_agents_test)
     add_dependencies(cai_cli_tests cai_instruction_writer_test)
     add_dependencies(cai_cli_tests cai_handover_test)
+    add_dependencies(cai_cli_tests cai_network_test)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       add_dependencies(cai_cli_tests cai_handover_capture_test)
     endif()
