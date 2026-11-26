@@ -336,3 +336,45 @@ wait_for satisfied 'return !document.querySelector("#terminal-panel iframe") &&
   document.getElementById("connection").textContent === "Connected";'
 wait_for satisfied "$terminal_disabled"
 [[ $(requests) == 10 ]]
+
+printf -v error_padding 'browser diagnostic %048d\n' {1..80}
+plan "$(jq -nc --arg detail "Insufficient credits"$'\n'"$error_padding"'END OF BROWSER DETAIL' \
+  '{plan:[{http_status:402,error_code:"402",error:$detail,error_request_id:"req_browser_credits"}]}')"
+send_browser 'Exercise the provider HTTP failure'
+provider_failure='const feed = document.getElementById("messages");
+  const cards = [...feed.querySelectorAll(".feed-card")].filter(card =>
+    card.querySelector(".feed-label")?.textContent === "Turn failed (HTTP 402)");
+  const body = cards[0]?.querySelector(".body")?.textContent || "";
+  return cards.length === 1 && cards[0].dataset.tone === "error" &&
+    /^\d{6}/.test(cards[0].closest("article").querySelector(".feed-timestamp")?.textContent || "") &&
+    body.includes("Insufficient credits") && body.includes("END OF BROWSER DETAIL") &&
+    body.split("browser diagnostic").length === 81 &&
+    body.split("req_browser_credits").length === 2 &&
+    feed.textContent.split("Turn failed").length === 2 &&
+    !feed.textContent.includes("Request failed");'
+wait_for satisfied "$provider_failure"
+[[ $(requests) == 11 ]]
+
+plan '{"plan":[{"error":"Provider security incident","error_code":"cyber_notice","error_event":"response.failed","error_request_id":"req_browser_policy"},"Security diagnostic fixture completed"]}'
+send_browser 'Exercise a provider security notice'
+security_notice='const feed = document.getElementById("messages");
+  const cards = [...feed.querySelectorAll(".feed-card")].filter(card =>
+    card.querySelector(".feed-label")?.textContent === "Security notice");
+  const body = cards[0]?.querySelector(".body")?.textContent || "";
+  return cards.length === 1 && cards[0].dataset.tone === "warning" &&
+    body.split("Provider security incident").length === 2 &&
+    body.includes("req_browser_policy") &&
+    !feed.textContent.includes("CAI automatic policy diagnostic") &&
+    feed.textContent.includes("Security diagnostic fixture completed");'
+wait_for satisfied "$security_notice"
+wait_for satisfied "$provider_failure"
+post "session/$session/refresh" '{}' >/dev/null
+wait_for satisfied "$provider_failure"
+wait_for satisfied "$security_notice"
+[[ $(requests) == 13 ]]
+
+plan '{"plan":[{"output_items":[{"type":"compaction","id":"cmp_browser","encrypted_content":"BROWSER_CONTEXT"}]}]}'
+send_browser '/compact'
+wait_for satisfied 'const cards = [...document.querySelectorAll("#messages .feed-card[data-tone=info]")];
+  return ["Compacting context", "Context compacted"].every(label =>
+    cards.some(card => card.querySelector(".feed-label")?.textContent === label));'

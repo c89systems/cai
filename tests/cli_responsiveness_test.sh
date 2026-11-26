@@ -43,7 +43,7 @@ for outcome in "${outcomes[@]}"; do
   if [[ "$outcome" == *failure ]]; then printf f >&8; else printf y >&8; fi
   if [[ "$outcome" == *failure ]]; then
     if [[ "$outcome" == failure ]]; then
-      expect 'Request failed'; absent "$term/feed" 'DURABLE TEXT'
+      absent "$term/feed" 'DURABLE TEXT'
     fi
     expect 'Turn failed'; expect 'Worked for'
     if [[ "$outcome" == final_failure ]]; then expect 'gated append failed'; fi

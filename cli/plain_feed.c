@@ -12,7 +12,6 @@ struct cai_cli_plain_feed {
   cai_cli_transcript_presenter *transcript;
   cai_cli_replay_tools *tools;
   cai_cli_tool_text diagnostic;
-  cai_sink *sink;
   int mode;
 };
 static int markdown(void *context, const char *bytes, size_t length) {
@@ -22,12 +21,6 @@ static int markdown(void *context, const char *bytes, size_t length) {
 static void busy_details(void *context) {
   cai_cli_plain_feed *f = context;
   f->ui.block_spacing_pending = 0;
-}
-static int sink_write(void *context, const void *bytes, size_t length,
-                      cai_error *error) {
-  return markdown(context, bytes, length) == 0
-             ? CAI_OK
-             : cai_cli_error(error, CAI_ERR_TRANSPORT, "render plain output");
 }
 int cai_cli_plain_feed_finish(cai_cli_plain_feed *f, cai_error *error) {
   return cai_cli_presenter_finish_response(&f->ui) == 0 &&
@@ -39,7 +32,6 @@ int cai_cli_plain_feed_finish(cai_cli_plain_feed *f, cai_error *error) {
 int cai_cli_plain_feed_open(const cai_cli_options *o, cai_cli_plain_feed **out,
                             cai_error *error) {
   cai_cli_plain_feed *f = calloc(1U, sizeof(*f));
-  cai_sink_callbacks callbacks = {0};
   int rc;
   *out = NULL;
   if (f == NULL)
@@ -61,10 +53,6 @@ int cai_cli_plain_feed_open(const cai_cli_options *o, cai_cli_plain_feed **out,
     rc = cai_cli_presenter_tool_display_init(&f->ui, error);
   if (rc == CAI_OK)
     rc = cai_cli_transcript_presenter_open(&f->ui, &f->transcript, error);
-  callbacks.context = f;
-  callbacks.write = sink_write;
-  if (rc == CAI_OK)
-    rc = cai_sink_from_callbacks(&callbacks, &f->sink, error);
   if (rc == CAI_OK)
     *out = f;
   else
@@ -100,6 +88,7 @@ int cai_cli_plain_feed_execution(cai_cli_plain_feed *f,
                                  const cai_app_execution_event *event,
                                  cai_error *error) {
   const cai_execution_record *r = event->record;
+  cai_cli_diagnostic diagnostic;
   size_t n;
   int rc = CAI_OK;
   if (r == NULL)
@@ -119,14 +108,8 @@ int cai_cli_plain_feed_execution(cai_cli_plain_feed *f,
              strcmp(r->kind, "application.markdown") == 0 ||
              (event->subagent &&
               strcmp(r->kind, "review_markdown_delta") == 0)) {
-    rc = sink_write(f, r->data, n, error);
-    if (rc == CAI_OK && r->final)
-      rc = cai_cli_plain_feed_finish(f, error);
-  } else if (strcmp(r->kind, "command.failed") == 0 && r->field != NULL) {
-    if (r->offset == 0U)
-      cai_cli_tool_text_init(&f->diagnostic, 1, 72U);
-    rc = cai_cli_tool_text_write(&f->diagnostic, r->data, n, r->final, 1,
-                                 markdown, f, error);
+    if (markdown(f, r->data, n) != 0)
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "render plain output");
     if (rc == CAI_OK && r->final)
       rc = cai_cli_plain_feed_finish(f, error);
   } else if (event->subagent && strcmp(r->kind, "assistant_text_delta") == 0 &&
@@ -141,14 +124,13 @@ int cai_cli_plain_feed_execution(cai_cli_plain_feed *f,
            (strcmp(r->kind, "assistant_text_end") == 0 ||
             strcmp(r->kind, "reasoning_summary_started") == 0))
     rc = cai_cli_plain_feed_finish(f, error);
-  else if (strcmp(r->kind, "request.failed") == 0 ||
-           strcmp(r->kind, "turn.failed") == 0 ||
-           strcmp(r->kind, "compaction.failed") == 0 ||
-           strcmp(r->kind, "request.retry") == 0 ||
-           strcmp(r->kind, "compaction.started") == 0 ||
-           strcmp(r->kind, "compaction.completed") == 0 ||
-           strcmp(r->kind, "turn.cancelled") == 0) {
-    rc = cai_execution_record_write_markdown(r, 0, f->sink, error);
+  else if (cai_cli_execution_diagnostic(r, 0, &diagnostic)) {
+    if (diagnostic.heading[0] != '\0' &&
+        cai_cli_presenter_diagnostic(&f->ui, diagnostic.severity,
+                                     diagnostic.heading) != 0)
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "render diagnostic heading");
+    if (rc == CAI_OK)
+      rc = cai_cli_diagnostic_body(&f->diagnostic, r, markdown, f, error);
     if (rc == CAI_OK && r->final)
       rc = cai_cli_plain_feed_finish(f, error);
   }
@@ -162,6 +144,5 @@ void cai_cli_plain_feed_close(cai_cli_plain_feed *f) {
   cai_cli_replay_tools_close(f->tools);
   cai_cli_transcript_presenter_close(f->transcript);
   cai_cli_presenter_close(&f->ui);
-  cai_sink_close(f->sink);
   free(f);
 }

@@ -990,7 +990,7 @@ if(CAI_BUILD_APP)
   find_package(lockdc CONFIG REQUIRED COMPONENTS static)
   # The product and fixture entrypoints share these exact sources/options.
   # Compile them once per configuration; keep fixture substitutions in main.
-  add_library(cai_cli_support OBJECT cli/completion.c cli/input_adapter.c cli/input_local.c
+  add_library(cai_cli_support OBJECT cli/completion.c cli/diagnostic.c cli/input_adapter.c cli/input_local.c
     cli/reasoning.c cli/literal.c cli/login.c cli/line_input.c cli/plain_feed.c
     cli/statusline.c cli/softline_presenter.c cli/transcript_presenter.c cli/theme.c)
   target_link_libraries(cai_cli_support PUBLIC cai_app_server_static cai_static

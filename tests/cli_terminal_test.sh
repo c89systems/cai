@@ -77,7 +77,7 @@ expect 'FINAL paragraph.'; [[ $(requests) == "$count" ]]
 send '/new\r'; expect 'New session'; expect 'ID:'; expect 'Workspace:'; expect '$ /new'
 absent "$term/feed" '--- session ---'
 plan '{"plan":["__transport_failure__"]}'
-send 'trigger a transport failure\r'; expect 'Request failed'
+send 'trigger a transport failure\r'; expect 'Turn failed'
 expect 'streaming HTTP request failed'; expect 'Server returned nothing'
 absent "$term/text" cai.http.transport_error
 logs

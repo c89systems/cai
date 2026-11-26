@@ -164,8 +164,12 @@ int cai_cli_presenter_notice_sink(void *context, const char *bytes,
                    !state->notice_first_row ? "  " : "\033[0;92m$\033[0m ",
                    state->command_foreground);
           prefix = styled_prefix;
-        } else if (state->notice_first_row)
-          prefix = "\033[91m*\033[0m ";
+        } else if (state->notice_first_row) {
+          prefix = state->notice_severity == CAI_CLI_ERROR ? "\033[91m*\033[0m "
+                   : state->notice_severity == CAI_CLI_WARNING
+                       ? "\033[93m*\033[0m "
+                       : "\033[90m*\033[0m ";
+        }
       }
       if (cai_cli_presenter_sink(state, bytes + start, i - start) != 0 ||
           cai_cli_presenter_sink(state, prefix, strlen(prefix)) != 0)
@@ -475,32 +479,6 @@ static void cai_cli_presenter_notice_rows_begin(cai_cli_presenter *state) {
   state->row_ansi = 0;
 }
 
-int cai_cli_presenter_failure_heading(cai_cli_presenter *state,
-                                      const cai_execution_record *record,
-                                      cai_sink *sink, cai_error *error) {
-  int rc, finish;
-  mdf_status geometry;
-  mdf *renderer = state->renderer;
-  if (state->input_open || cai_cli_presenter_finish_response(state) != 0 ||
-      cai_cli_presenter_finish_reasoning(state) != 0 ||
-      cai_cli_presenter_geometry(state) != 0 ||
-      renderer->set_geometry(renderer, cai_cli_presenter_notice_width(state), 0,
-                             0) != MDF_OK)
-    return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "prepare terminal failure heading");
-  cai_cli_presenter_notice_rows_begin(state);
-  rc = cai_execution_record_write_markdown(record, 0, sink, error);
-  finish = cai_cli_presenter_finish_response(state);
-  state->notice_open = 0;
-  geometry = renderer->set_geometry(
-      renderer, state->width, state->interactive && state->width >= 5 ? 2 : 0,
-      0);
-  if (rc == CAI_OK && (geometry != MDF_OK || finish != 0))
-    rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
-                       "finish terminal failure heading");
-  return rc;
-}
-
 /* Manual text tokens have their own renderer, separate from model Markdown. */
 static int cai_cli_presenter_literal_prepare(cai_cli_presenter *state) {
   mdf_options options;
@@ -699,7 +677,11 @@ int cai_cli_presenter_prompt(cai_cli_presenter *state, const char *text) {
 }
 
 int cai_cli_presenter_notice(void *context, const char *text) {
-  cai_cli_presenter *state = (cai_cli_presenter *)context;
+  return cai_cli_presenter_diagnostic(context, CAI_CLI_NOTICE, text);
+}
+
+int cai_cli_presenter_diagnostic(cai_cli_presenter *state,
+                                 cai_cli_severity severity, const char *text) {
   int rc;
   if (state->input_open)
     return -1;
@@ -714,6 +696,7 @@ int cai_cli_presenter_notice(void *context, const char *text) {
       return -1;
   if (cai_cli_presenter_literal_prepare(state) != 0)
     return -1;
+  state->notice_severity = severity;
   cai_cli_presenter_notice_rows_begin(state);
   if (strncmp(text, "* ", 2U) == 0)
     text += 2;

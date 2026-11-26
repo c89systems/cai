@@ -54,6 +54,7 @@ typedef struct cai_execution_record {
   int line_start;
   long long code;
   long long http_status;
+  /** A turn.failed header may carry its provider security code here. */
   char data[CAI_EXECUTION_CHUNK_BYTES + 1U];
 } cai_execution_record;
 

@@ -406,7 +406,8 @@ jq -es 'length == 4 and
 plan '{"plan":[{"pause":true,"pause_text":"BROWSER CAN CANCEL\n\n","text":"MUST NOT FINISH"}]}'
 send 'Cancel this turn from the browser\r'; expect 'BROWSER CAN CANCEL'
 printf '%s\n' 'action=cancel' >&8
-expect 'agent turn was cancelled'
+expect 'WARN: Turn stopped.'
+wait_for browser_sees '[.[] | select(.type == "begin" and .tone == "warning" and .label == "WARN: Turn stopped.")] | length == 1'
 wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
 plan '{"plan":[{"pause":true,"pause_text":"LAST TUI TURN IN FLIGHT\n\n","text":"LAST TUI FINAL"}]}'
 send 'Finish this turn after I leave\r'

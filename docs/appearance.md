@@ -80,6 +80,17 @@ Quota retrieval does not block prompt readiness, and idle sessions make no perio
 Quota requests have a 10-second default deadline.
 An explicitly configured `[client] timeout_ms` overrides it, independently of the five-minute debounce.
 
+## Notices, warnings, and errors
+
+CAI uses a neutral marker for notices, yellow for warnings, and red for errors.
+The TUI uses a timestamped `*` heading. The Web UI uses a card with the same
+severity. Retry and cancellation warnings retain their own headings. Provider
+security interruptions appear as **Security notice** warnings.
+
+A failed turn shows one heading, with the HTTP status when available. Details
+and provider identifiers stream under it. Request-attempt diagnostics and
+other execution records remain available in the JSONL export.
+
 ## Timestamps
 
 Interactive activity headings, command receipts, diagnostics and Markdown blocks use gray DTGs without additional dimming.

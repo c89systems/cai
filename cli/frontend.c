@@ -116,11 +116,11 @@ typedef struct frontend {
   frontend_view *exit_view;
   size_t history_length;
   char history_warning[192];
+  cai_cli_severity history_severity;
   char history_command[256];
   char next_session[129];
   int pending_context, switching;
   cai_error error;
-  cai_sink *execution_sink;
   int wake[2], timer;
   sl_watch_id_t socket_watch, boot_watch, timer_watch, wake_watch;
   int socket_fd, boot_fd, failed, quit, ready, bound, subscribed, replaying;
@@ -194,6 +194,7 @@ static int interests(frontend *);
 static int actions(frontend *);
 static int select_view(frontend *, const char *);
 static int notice(frontend *, const char *);
+static int diagnostic_notice(frontend *, cai_cli_severity, const char *);
 static int workspace_begin(frontend *, const char *);
 static int workspace_progress(frontend *);
 static int workspace_interests(frontend *, uint64_t *);
@@ -261,7 +262,8 @@ static int catalog(void *context, const cai_app_catalog_event *e,
     f->skill_conversation = e->conversation;
     if (e->phase == CAI_APP_CATALOG_ERROR) {
       f->skills_ready = 1; /* Known unavailable: never hold normal input. */
-      if (e->code != CAI_ERR_CANCELLED && notice(f, e->text) != 0)
+      if (e->code != CAI_ERR_CANCELLED &&
+          diagnostic_notice(f, CAI_CLI_ERROR, e->text) != 0)
         return cai_cli_error(error, CAI_ERR_TRANSPORT, "show catalog failure");
     }
   } else if (e->phase == CAI_APP_CATALOG_ITEM) {
@@ -310,24 +312,20 @@ static void busy_details(void *context) {
   frontend *f = context;
   f->ui->block_spacing_pending = 0;
 }
-/** Reuse the core's structured execution renderer for harness failures and
- * progress records. One borrowed chunk flows directly into this UI's MDF
- * document; no JSON, complete diagnostic or replay copy is accumulated. */
-static int execution_markdown(void *context, const void *bytes, size_t length,
-                              cai_error *error) {
-  return markdown(context, bytes, length) == 0
-             ? CAI_OK
-             : cai_cli_error(error, CAI_ERR_TRANSPORT,
-                             "render execution diagnostic");
-}
 static int notice(frontend *f, const char *message) {
+  return diagnostic_notice(f, CAI_CLI_NOTICE, message);
+}
+
+static int diagnostic_notice(frontend *f, cai_cli_severity severity,
+                             const char *message) {
   if (f->group->terminal_active) {
     snprintf(f->history_warning, sizeof(f->history_warning), "%s", message);
+    f->history_severity = severity;
     return 0;
   }
   if (f->group->active != f)
     return 0;
-  return cai_cli_presenter_notice(f->ui, message);
+  return cai_cli_presenter_diagnostic(f->ui, severity, message);
 }
 /** Project operation transitions once per editor. Both Softline setters reset
  * its animation clock, so feed/status refreshes must leave them untouched.
@@ -452,6 +450,7 @@ static void save_submission(void *context, const cai_input_request *request) {
       free(pending);
       snprintf(f->history_warning, sizeof(f->history_warning),
                "Could not retain new prompt recall while loading.");
+      f->history_severity = CAI_CLI_WARNING;
       return;
     }
     if (v->recall_last != NULL)
@@ -476,11 +475,13 @@ static void save_submission(void *context, const cai_input_request *request) {
   if (f->history_request == UINT64_MAX ||
       cai_app_client_save_prompt(f->client, ++f->history_request,
                                  f->state.transport.generation, request->text,
-                                 &local) != CAI_OK)
+                                 &local) != CAI_OK) {
     snprintf(f->history_warning, sizeof(f->history_warning),
              "Prompt history was not saved: %s",
              local.message != NULL ? local.message
                                    : "request identity exhausted");
+    f->history_severity = CAI_CLI_WARNING;
+  }
   cai_error_cleanup(&local);
 }
 static int prompt_history(void *context, const cai_transcript_event *e,
@@ -931,6 +932,7 @@ static int execution_body(void *context, const cai_app_execution_event *event,
                           cai_error *error) {
   frontend *f = context;
   const cai_execution_record *r = event->record;
+  cai_cli_diagnostic diagnostic;
   size_t length;
   int rc = 0;
   if (r == NULL)
@@ -1080,18 +1082,7 @@ static int execution_body(void *context, const cai_app_execution_event *event,
       rc = cai_cli_presenter_finish_response(f->ui);
   } else if (strcmp(r->kind, "command.frontend") == 0)
     return action_chunk(f, r, event->replay, error);
-  else if (strcmp(r->kind, "command.failed") == 0) {
-    if (r->field == NULL)
-      rc = notice(f, "ERROR: command failed");
-    else {
-      if (r->offset == 0U)
-        cai_cli_tool_text_init(&f->tool_text, 0, 72U);
-      rc = cai_cli_tool_text_write(&f->tool_text, r->data, length, r->final, 1,
-                                   tool_markdown, f, error);
-    }
-    if (rc == 0 && r->final)
-      rc = cai_cli_presenter_finish_response(f->ui);
-  } else if (event->subagent && strcmp(r->kind, "review_markdown_delta") == 0)
+  else if (event->subagent && strcmp(r->kind, "review_markdown_delta") == 0)
     rc = markdown(f, r->data, length);
   else if (event->subagent &&
            strcmp(r->kind, "reasoning_summary_started") == 0) {
@@ -1125,34 +1116,13 @@ static int execution_body(void *context, const cai_app_execution_event *event,
     if (rc == 0)
       rc = cai_cli_presenter_finish_reasoning(f->ui);
     cai_cli_reasoning_end(&f->current->child_reasoning);
-  } else if (strcmp(r->kind, "request.failed") == 0 ||
-             strcmp(r->kind, "turn.failed") == 0 ||
-             strcmp(r->kind, "compaction.failed") == 0 ||
-             strcmp(r->kind, "request.retry") == 0 ||
-             strcmp(r->kind, "compaction.started") == 0 ||
-             strcmp(r->kind, "compaction.completed") == 0) {
-    if (r->field == NULL && r->offset == 0U &&
-        strstr(r->kind, ".failed") != NULL)
-      return cai_cli_presenter_failure_heading(f->ui, r, f->execution_sink,
-                                               error);
-    rc = cai_execution_record_write_markdown(r, 0, f->execution_sink, error);
+  } else if (cai_cli_execution_diagnostic(r, f->review_open, &diagnostic)) {
+    if (diagnostic.heading[0] != '\0')
+      rc = cai_cli_presenter_diagnostic(f->ui, diagnostic.severity,
+                                        diagnostic.heading);
+    if (rc == 0)
+      rc = cai_cli_diagnostic_body(&f->tool_text, r, tool_markdown, f, error);
     if (rc == CAI_OK && r->final)
-      rc = cai_cli_presenter_finish_response(f->ui);
-  } else if (strcmp(r->kind, "turn.cancelled") == 0) {
-    const char *message =
-        f->review_open ||
-                (event->subagent &&
-                 ((r->subagent != NULL && strcmp(r->subagent, "review") == 0) ||
-                  (r->parent_call_id != NULL &&
-                   cai_cli_manual_review_call(r->parent_call_id))))
-            ? "**WARN: Review stopped.**\n"
-            : "**WARN: Turn stopped.**\n";
-    rc = cai_cli_presenter_finish_response(f->ui);
-    if (rc == 0)
-      rc = cai_cli_presenter_finish_reasoning(f->ui);
-    if (rc == 0)
-      rc = markdown(f, message, strlen(message));
-    if (rc == 0)
       rc = cai_cli_presenter_finish_response(f->ui);
   }
   return rc == 0 ? CAI_OK
@@ -1375,7 +1345,9 @@ static int actions(frontend *f) {
       end += strspn(end, " \t");
       if (errno != 0 || end == argument || *end != '\0') {
         valid = 0;
-        rc = notice(f, "ERROR: Theme offset requires a signed 64-bit integer.");
+        rc = diagnostic_notice(
+            f, CAI_CLI_ERROR,
+            "ERROR: Theme offset requires a signed 64-bit integer.");
       } else {
         f->theme_offsets[scope] = selected;
         f->ui->theme_offsets[scope] = selected;
@@ -1396,7 +1368,8 @@ static int actions(frontend *f) {
     argument += strspn(argument, " \t");
     if (*argument != '\0' && strcmp(argument, "full") != 0 &&
         strcmp(argument, "compact") != 0)
-      rc = notice(f, "ERROR: use /output compact or /output full");
+      rc = diagnostic_notice(f, CAI_CLI_ERROR,
+                             "ERROR: use /output compact or /output full");
     else {
       if (*argument != '\0') {
         f->full_output = strcmp(argument, "full") == 0;
@@ -1504,7 +1477,7 @@ static void editor_idle(sl_t *editor, void *context) {
       char byte = 'h';
       ssize_t n;
       int rc = f->handoff_notice_error
-                   ? notice(f, f->handoff_notice)
+                   ? diagnostic_notice(f, CAI_CLI_ERROR, f->handoff_notice)
                    : markdown(f, f->handoff_notice, strlen(f->handoff_notice));
       if (rc != 0 || cai_cli_presenter_finish_response(f->ui) != 0) {
         f->failed = f->quit = 1;
@@ -1822,7 +1795,7 @@ static int service(frontend *f) {
       f->history_requested = 1;
     }
     if (f->history_warning[0] != '\0') {
-      if (notice(f, f->history_warning) != 0)
+      if (diagnostic_notice(f, f->history_severity, f->history_warning) != 0)
         return -1;
       f->history_warning[0] = '\0';
     }
@@ -2358,7 +2331,6 @@ static frontend *frontend_open(frontend_group *group,
                                const cai_cli_frontend_boot *boot,
                                cai_error *error) {
   frontend *f = calloc(1U, sizeof(*f));
-  cai_sink_callbacks diagnostic;
   if (f == NULL) {
     cai_cli_error(error, CAI_ERR_NOMEM, "allocate terminal frontend");
     return NULL;
@@ -2394,11 +2366,6 @@ static frontend *frontend_open(frontend_group *group,
   f->wake[0] = f->wake[1] = f->timer = f->socket_fd = f->boot_fd = -1;
   f->parked_fd = -1;
   cai_error_init(&f->error);
-  memset(&diagnostic, 0, sizeof(diagnostic));
-  diagnostic.context = f;
-  diagnostic.write = execution_markdown;
-  if (cai_sink_from_callbacks(&diagnostic, &f->execution_sink, error) != CAI_OK)
-    return NULL;
   if (f->workspace == NULL ||
       (target->runtime_directory != NULL && f->runtime_directory == NULL)) {
     cai_cli_error(error, CAI_ERR_NOMEM, "copy frontend workspace identity");
@@ -3231,7 +3198,9 @@ int cai_cli_frontend_run(const cai_app_config *application,
       if (!f->welcomed && asprintf(&startup_failure,
                                    "Workspace startup failed. %s", reason) < 0)
         startup_failure = NULL;
-      if (notice(f, startup_failure != NULL ? startup_failure : reason) == 0 &&
+      if (diagnostic_notice(f, CAI_CLI_ERROR,
+                            startup_failure != NULL ? startup_failure
+                                                    : reason) == 0 &&
           options->diagnostic_presented != NULL)
         *options->diagnostic_presented = 1;
       free(startup_failure);
@@ -3316,7 +3285,6 @@ done:
     free(f->runtime_directory);
     clear_skills(f);
     cai_cli_setting_completions_cleanup(&f->setting_completions);
-    cai_sink_close(f->execution_sink);
     free(f);
     f = next;
   }

@@ -2,6 +2,7 @@
 #include "web.h"
 #include "commands.h"
 #include "completion.h"
+#include "diagnostic.h"
 #include "error.h"
 #include "input_wire.h"
 #include "log.h"
@@ -87,6 +88,7 @@ typedef enum web_feed_kind {
   WEB_FEED_ASSISTANT,
   WEB_FEED_OPERATOR_DOCUMENT,
   WEB_FEED_NOTE,
+  WEB_FEED_DIAGNOSTIC,
   WEB_FEED_REASONING,
   WEB_FEED_LITERAL,
   WEB_FEED_DIFF
@@ -114,7 +116,7 @@ struct web_peer {
   uint64_t message, feed_timestamp_ns, tool_message_command;
   web_feed_kind document, transcript_kind;
   int transcript_finishes, replaying;
-  cai_sink *feed_sink, *tool_sink;
+  cai_sink *tool_sink;
   char feed_chunk[WEB_CHUNK];
   size_t feed_chunk_length;
   const char *diff_kind;
@@ -389,10 +391,11 @@ static int feed_heading(void *context, const char *verb, const char *label,
                         int result, int body, unsigned long long timestamp_ns,
                         cai_error *error) {
   web_peer *peer = context;
-  const char *tone = strcmp(verb, "Busy") == 0 ? "warning"
-                     : result < 0              ? "info"
-                     : result == 0             ? "error"
-                                               : "success";
+  const char *tone = strcmp(verb, "Busy") == 0
+                         ? cai_cli_diagnostic_tone(CAI_CLI_WARNING)
+                     : result < 0  ? cai_cli_diagnostic_tone(CAI_CLI_NOTICE)
+                     : result == 0 ? cai_cli_diagnostic_tone(CAI_CLI_ERROR)
+                                   : "success";
   web_feed_kind kind = body == CAI_TOOL_SECTION_DIFF   ? WEB_FEED_DIFF
                        : body == CAI_TOOL_SECTION_TEXT ? WEB_FEED_LITERAL
                                                        : WEB_FEED_NOTE;
@@ -434,10 +437,9 @@ static int feed_markdown(void *context, const char *data, size_t length) {
   return feed_write(context, WEB_FEED_NOTE, data, length) == SL_OK ? 0 : -1;
 }
 
-static int feed_diagnostic(void *context, const void *data, size_t length,
-                           cai_error *error) {
-  return feed_markdown(context, data, length) == 0 ? CAI_OK
-                                                   : output_failure(error);
+static int feed_diagnostic(void *context, const char *data, size_t length) {
+  return feed_write(context, WEB_FEED_DIAGNOSTIC, data, length) == SL_OK ? 0
+                                                                         : -1;
 }
 
 static int feed_quote(void *context, const char *data, size_t length) {
@@ -460,6 +462,13 @@ static int feed_note(web_peer *peer, const char *markdown) {
   int rc = feed_end(peer);
   if (rc == SL_OK)
     rc = feed_write(peer, WEB_FEED_NOTE, markdown, strlen(markdown));
+  return rc == SL_OK ? feed_end(peer) : rc;
+}
+
+static int feed_notice(web_peer *peer, cai_cli_severity severity,
+                       const char *text, uint64_t timestamp_ns) {
+  int rc = feed_begin(peer, WEB_FEED_DIAGNOSTIC, text,
+                      cai_cli_diagnostic_tone(severity), timestamp_ns);
   return rc == SL_OK ? feed_end(peer) : rc;
 }
 
@@ -486,7 +495,9 @@ static int transcript(void *context, const cai_transcript_event *event,
              peer->owner->replay_turns,
              peer->owner->replay_turns == 1L ? "turn" : "turns",
              (unsigned long long)event->omitted);
-    return feed_note(peer, message) == SL_OK ? CAI_OK : output_failure(error);
+    return feed_notice(peer, CAI_CLI_NOTICE, message, 0U) == SL_OK
+               ? CAI_OK
+               : output_failure(error);
   }
   if (event->kind == CAI_TRANSCRIPT_TERMINAL_OUTPUT) {
     int code;
@@ -537,12 +548,9 @@ static int transcript(void *context, const cai_transcript_event *event,
       peer->review_open = peer->review_header = 0;
     else if (strcmp(type, "input_presented") == 0 ||
              strcmp(type, "subagent_input") == 0 ||
-             strcmp(type, "policy_diagnostic") == 0 ||
              strcmp(type, "user_shell_started") == 0) {
       rc = feed_end(peer);
-      peer->transcript_kind = strcmp(type, "policy_diagnostic") == 0
-                                  ? WEB_FEED_NOTE
-                                  : WEB_FEED_USER;
+      peer->transcript_kind = WEB_FEED_USER;
       peer->transcript_finishes = 1;
       if (strcmp(type, "input_presented") == 0) {
         cai_cli_reasoning_reset(&peer->reasoning);
@@ -564,9 +572,9 @@ static int transcript(void *context, const cai_transcript_event *event,
       peer->feed_timestamp_ns = 0U;
       if (!peer->shell_complete) {
         if (peer->shell_live && strcmp(type, "user_shell_output_tail") == 0)
-          rc = feed_note(
-              peer,
-              "**Live shell output interrupted; retained tail follows.**");
+          rc = feed_notice(
+              peer, CAI_CLI_WARNING,
+              "Live shell output interrupted; retained tail follows.", 0U);
         peer->transcript_kind = WEB_FEED_LITERAL;
         peer->shell_hex = strcmp(type, "user_shell_output_hex") == 0 ? -1 : -2;
       }
@@ -609,14 +617,16 @@ static int execution(void *context, const cai_app_execution_event *event,
                      cai_error *error) {
   web_peer *peer = context;
   const cai_execution_record *r = event->record;
+  cai_cli_diagnostic diagnostic;
   const char *kind;
   size_t length;
   int rc = SL_OK, finish = 0;
   peer->feed_timestamp_ns = r != NULL ? r->timestamp_ns : 0U;
   if (r == NULL)
-    return feed_note(peer, event->reason != NULL
-                               ? event->reason
-                               : "Invalid saved execution") == SL_OK
+    return feed_notice(peer, CAI_CLI_WARNING,
+                       event->reason != NULL ? event->reason
+                                             : "Invalid saved execution",
+                       0U) == SL_OK
                ? CAI_OK
                : output_failure(error);
   kind = r->kind;
@@ -649,8 +659,9 @@ static int execution(void *context, const cai_app_execution_event *event,
                                     feed_markdown, NULL, peer, &handled, error);
     if (code == CAI_ERR_PROTOCOL || code == CAI_ERR_LIMIT) {
       cai_error_cleanup(error);
-      rc = feed_note(
-          peer, "Saved tool output is incomplete; inspect the JSONL export.");
+      rc = feed_notice(
+          peer, CAI_CLI_WARNING,
+          "Saved tool output is incomplete; inspect the JSONL export.", 0U);
     } else if (code != CAI_OK)
       return code;
     if (rc == SL_OK && r->tool_name != NULL &&
@@ -675,19 +686,6 @@ static int execution(void *context, const cai_app_execution_event *event,
              strcmp(kind, "application.markdown") == 0) {
     peer->feed_timestamp_ns = 0U;
     rc = feed_write(peer, WEB_FEED_OPERATOR_DOCUMENT, r->data, length);
-    finish = r->final;
-  } else if (strcmp(kind, "command.failed") == 0) {
-    if (r->field == NULL)
-      rc = feed_note(peer, "**ERROR: command failed**");
-    else {
-      int code;
-      if (r->offset == 0U)
-        cai_cli_tool_text_init(&peer->failure_text, 0, 72U);
-      code = cai_cli_tool_text_write(&peer->failure_text, r->data, length,
-                                     r->final, 1, feed_markdown, peer, error);
-      if (code != CAI_OK)
-        return code;
-    }
     finish = r->final;
   } else if (event->subagent &&
              strcmp(kind, "reasoning_summary_started") == 0) {
@@ -716,20 +714,22 @@ static int execution(void *context, const cai_app_execution_event *event,
   else if (event->subagent && strcmp(kind, "assistant_text_end") == 0 &&
            peer->document == WEB_FEED_ASSISTANT)
     rc = feed_end(peer);
-  else if (strcmp(kind, "request.failed") == 0 ||
-           strcmp(kind, "turn.failed") == 0 ||
-           strcmp(kind, "compaction.failed") == 0 ||
-           strcmp(kind, "request.retry") == 0 ||
-           strcmp(kind, "compaction.started") == 0 ||
-           strcmp(kind, "compaction.completed") == 0) {
-    int code =
-        cai_execution_record_write_markdown(r, 0, peer->feed_sink, error);
-    if (code != CAI_OK)
-      return code;
-    finish = r->final;
-  } else if (strcmp(kind, "turn.cancelled") == 0)
-    rc = feed_note(peer, peer->review_open ? "**WARN: Review stopped.**\n"
-                                           : "**WARN: Turn stopped.**\n");
+  else if (cai_cli_execution_diagnostic(r, peer->review_open, &diagnostic)) {
+    if (diagnostic.heading[0] != '\0')
+      rc = feed_begin(peer, WEB_FEED_DIAGNOSTIC, diagnostic.heading,
+                      cai_cli_diagnostic_tone(diagnostic.severity),
+                      r->timestamp_ns);
+    if (rc == SL_OK) {
+      int code = cai_cli_diagnostic_body(&peer->failure_text, r,
+                                         feed_diagnostic, peer, error);
+      if (code != CAI_OK)
+        return code;
+    }
+    finish = diagnostic.standalone && r->final;
+  } else if (peer->document == WEB_FEED_DIAGNOSTIC &&
+             (strcmp(kind, "turn.settled") == 0 ||
+              strcmp(kind, "command.settled") == 0))
+    finish = 1;
   if (rc == SL_OK)
     rc = finish ? feed_end(peer) : feed_flush(peer);
   return rc == SL_OK ? CAI_OK : output_failure(error);
@@ -761,16 +761,12 @@ static int open_feed(web_peer *peer) {
   int rc;
   memset(&callbacks, 0, sizeof(callbacks));
   callbacks.context = peer;
-  callbacks.write = feed_diagnostic;
-  rc = cai_sink_from_callbacks(&callbacks, &peer->feed_sink, NULL);
+  callbacks.write = tool_output;
+  rc = cai_sink_from_callbacks(&callbacks, &tool_sink, NULL);
   if (rc == CAI_OK) {
-    callbacks.write = tool_output;
-    rc = cai_sink_from_callbacks(&callbacks, &tool_sink, NULL);
-    if (rc == CAI_OK) {
-      memset(&display, 0, sizeof(display));
-      display.sink = tool_sink;
-      rc = cai_tool_display_new(&display, &peer->tool_display, NULL);
-    }
+    memset(&display, 0, sizeof(display));
+    display.sink = tool_sink;
+    rc = cai_tool_display_new(&display, &peer->tool_display, NULL);
   }
   peer->tool_sink = tool_sink;
   if (rc == CAI_OK) {
@@ -1482,7 +1478,6 @@ static void release_peer(void *context) {
     cai_cli_replay_tools_close(peer->tools);
     cai_tool_display_close(peer->tool_display);
     cai_sink_close(peer->tool_sink);
-    cai_sink_close(peer->feed_sink);
     free(peer->input);
     free(peer);
   }

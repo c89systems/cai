@@ -5986,9 +5986,7 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
   int rc;
   int commit_rc;
 
-  if (failure->code != CAI_ERR_SERVER || failure->server_code == NULL ||
-      (strcmp(failure->server_code, "cyber_policy") != 0 &&
-       strcmp(failure->server_code, "cyber_notice") != 0) ||
+  if (!cai_runtime_policy_failure(failure) ||
       cai_runtime_cancel_requested(runtime))
     return;
   cai_error_init(&error);

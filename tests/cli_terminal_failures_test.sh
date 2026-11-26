@@ -10,7 +10,7 @@ send '/status\r'; expect 'Metric'
 absent "$term/text" 'Turn stopped.'
 terminal_close
 
-# One failed provider request produces two marked headers. Diagnostic fields
+# One failed provider request produces one marked header. Diagnostic fields
 # span execution records and replay with the same timestamps and content.
 printf -v padding 'diagnostic padding %045d\n' {1..80}
 plan "$(jq -nc --arg detail "Insufficient credits"$'\n'"$padding"'END OF CREDIT DETAIL' \
@@ -21,14 +21,13 @@ send 'exercise provider HTTP failure\r'
 expect 'Worked for'
 [[ $(requests) == $((before+1)) ]]
 assert_credit_failure() {
-  grep -E '^\* [0-9]{6}Z (Request|Turn) failed' "$term/feed" >"$1"
-  [[ $(wc -l <"$1") == 2 ]]
-  contains "$1" '* Request failed (code 5; HTTP 402)'
-  grep -Eq '^\* [0-9]{6}Z Turn failed .* \(code 5; HTTP 402\)$' "$1"
-  [[ $(grep -Fc 'END OF CREDIT DETAIL' "$term/feed") == 2 ]]
-  [[ $(grep -Fc 'diagnostic padding' "$term/feed") == 160 ]]
-  [[ $(grep -Fc 'req_credits' "$term/feed") == 2 ]]
-  (( $(grep -aFo $'\033[91m*\033[0m ' "$term/raw" | wc -l) >= 2 ))
+  grep -E '^\* [0-9]{6}Z Turn failed \(HTTP 402\)$' "$term/feed" >"$1"
+  [[ $(grep -Fc 'Turn failed' "$term/feed") == 1 ]]
+  absent "$term/feed" 'Request failed'
+  [[ $(grep -Fc 'END OF CREDIT DETAIL' "$term/feed") == 1 ]]
+  [[ $(grep -Fc 'diagnostic padding' "$term/feed") == 80 ]]
+  [[ $(grep -Fc 'req_credits' "$term/feed") == 1 ]]
+  (( $(grep -aFo $'\033[91m*\033[0m ' "$term/raw" | wc -l) >= 1 ))
 }
 assert_credit_failure "$root/live-errors"
 terminal_close
@@ -68,7 +67,13 @@ for mode in malformed truncated provider_error cyber_policy cyber_notice cancel 
   if [[ "$mode" == cyber_policy || "$mode" == cyber_notice ]]; then
     # Socket frontends render the durable failure fields; runtime logger
     # summaries are not a second source of session presentation.
-    expect 'Request failed'
+    expect 'Security notice'
+    contains "$term/feed" '* Security notice'
+    [[ $(grep -Fc 'Security notice' "$term/feed") == 1 ]]
+    absent "$term/feed" 'Request failed'
+    absent "$term/feed" 'Turn failed'
+    absent "$term/feed" 'CAI automatic policy diagnostic'
+    (( $(grep -aFo $'\033[93m*\033[0m ' "$term/raw" | wc -l) >= 1 ))
     expect 'Provider cybersecurity notice'
     expect "req_$mode"
     expect 'Diagnostic explanation for this incident'

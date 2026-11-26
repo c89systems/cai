@@ -186,6 +186,14 @@ static int cai_runtime_execution_settled_locked(cai_runtime_execution_stream *s,
 typedef struct cai_runtime_execution_error_locked_scratch {
   cai_runtime_execution_stream s;
 } cai_runtime_execution_error_locked_scratch;
+
+static int cai_runtime_policy_failure(const cai_error *failure) {
+  return failure != NULL && failure->code == CAI_ERR_SERVER &&
+         failure->server_code != NULL &&
+         (strcmp(failure->server_code, "cyber_notice") == 0 ||
+          strcmp(failure->server_code, "cyber_policy") == 0);
+}
+
 static int cai_runtime_execution_error_locked_with_scratch(
     cai_agent_runtime *runtime, const char *kind, const char *tool,
     const char *call, const cai_error *failure, cai_error *error,
@@ -196,18 +204,24 @@ static int cai_runtime_execution_error_locked_with_scratch(
   size_t i, n, prefix, remaining;
   cai_error local;
   int rc;
+  int turn = strcmp(kind, "turn.failed") == 0;
   fields[0] = failure != NULL ? failure->message : NULL;
   fields[1] = failure != NULL ? failure->detail : NULL;
   fields[2] = failure != NULL ? failure->server_code : NULL;
   fields[3] = failure != NULL ? failure->request_id : NULL;
   cai_error_init(&local);
-  if (call == NULL && strcmp(kind, "turn.failed") == 0 &&
-      runtime->active_input_call[0] != '\0')
+  if (call == NULL && turn && runtime->active_input_call[0] != '\0')
     call = runtime->active_input_call;
   cai_runtime_execution_init(&scratch->s, runtime, kind, tool, call, NULL);
   scratch->s.record.code = failure != NULL ? failure->code : CAI_ERR_PROTOCOL;
   scratch->s.record.http_status = failure != NULL ? failure->http_status : 0L;
-  rc = cai_runtime_execution_emit_locked(&scratch->s, 0U, 1, &local);
+  /* A consumer can style the security heading before streaming its fields. */
+  if (turn && cai_runtime_policy_failure(failure)) {
+    scratch->s.length = strlen(failure->server_code);
+    memcpy(scratch->s.bytes, failure->server_code, scratch->s.length);
+  }
+  rc = cai_runtime_execution_emit_locked(&scratch->s, scratch->s.length, 1,
+                                         &local);
   for (i = 0U; rc == CAI_OK && i < 4U; i++) {
     const char *text = fields[i];
     if (text == NULL)
@@ -233,7 +247,7 @@ static int cai_runtime_execution_error_locked_with_scratch(
                                              &local);
     } while (rc == CAI_OK && *text != '\0');
   }
-  if (rc == CAI_OK && strcmp(kind, "turn.failed") == 0)
+  if (rc == CAI_OK && turn)
     rc = cai_runtime_execution_settled_locked(
         &scratch->s, runtime,
         failure != NULL ? failure->code : CAI_ERR_PROTOCOL, &local);

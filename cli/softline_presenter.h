@@ -1,10 +1,10 @@
 #ifndef CAI_CLI_SOFTLINE_PRESENTER_H
 #define CAI_CLI_SOFTLINE_PRESENTER_H
+#include "diagnostic.h"
 #include "literal.h"
 #include "reasoning.h"
 #include "theme.h"
 #include <cai/display.h>
-#include <cai/execution.h>
 /* Frontend-owned state. No runtime, store, controller, provider, command
  * admission or application lifecycle belongs here. sl is borrowed; configure
  * preferences before creating renderers. Initialize to zero, borrow the
@@ -40,6 +40,7 @@ typedef struct cai_cli_presenter {
   int row_ansi;
   int notice_open;
   int notice_first_row;
+  cai_cli_severity notice_severity;
   int command_input;
   int command_output;
   int tool_result_body;
@@ -72,11 +73,6 @@ int cai_cli_presenter_reasoning_body(void *context, const char *data,
                                      size_t length);
 int cai_cli_presenter_text(cai_cli_presenter *state, const char *data,
                            size_t length);
-/** Render the header of a structured failure as a terminal notice. The
- * following diagnostic fields use the ordinary streaming Markdown path. */
-int cai_cli_presenter_failure_heading(cai_cli_presenter *state,
-                                      const cai_execution_record *record,
-                                      cai_sink *sink, cai_error *error);
 int cai_cli_presenter_introduction(cai_cli_presenter *state,
                                    const char *introduction, int margin_left,
                                    int margin_right);
@@ -101,6 +97,8 @@ int cai_cli_presenter_input_end(cai_cli_presenter *);
 void cai_cli_presenter_input_abort(cai_cli_presenter *);
 int cai_cli_presenter_prompt(cai_cli_presenter *state, const char *text);
 int cai_cli_presenter_notice(void *context, const char *text);
+int cai_cli_presenter_diagnostic(cai_cli_presenter *, cai_cli_severity,
+                                 const char *text);
 void cai_cli_presenter_theme_for_scope(const cai_cli_presenter *state,
                                        const cai_cli_theme *base, int scope,
                                        cai_cli_theme *out);

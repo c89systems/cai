@@ -41,7 +41,6 @@ static int failure(cai_cli_transcript_presenter *p, cai_error *error, int code,
 
 static presentation_kind kind_for(const char *type) {
   if (strcmp(type, "input_presented") == 0 ||
-      strcmp(type, "policy_diagnostic") == 0 ||
       strcmp(type, "subagent_input") == 0)
     return PRESENT_PROMPT;
   if (strcmp(type, "assistant_text_delta") == 0)
@@ -145,14 +144,12 @@ static int event_body(cai_cli_transcript_presenter *p,
       if (p->live_complete)
         p->kind = PRESENT_SKIP;
       else {
-        static const char notice[] =
-            "\n**Live shell output interrupted; retained tail follows.**\n";
         rc = cai_cli_shell_plain(&p->shell, NULL, 0U, 1, shell_output, ui,
                                  error);
         if (rc == 0)
-          rc = cai_cli_presenter_text(ui, notice, sizeof(notice) - 1U);
-        if (rc == 0)
-          rc = cai_cli_presenter_finish_response(ui);
+          rc = cai_cli_presenter_diagnostic(
+              ui, CAI_CLI_WARNING,
+              "Live shell output interrupted; retained tail follows.");
         if (rc != 0)
           return failure(p, error, rc, "cannot restore saved shell tail");
       }

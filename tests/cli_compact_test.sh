@@ -115,7 +115,8 @@ if [[ "$chat" == false ]]; then
   # tool calls returned by the compactor may enter history or execute.
   set_plan '[{"tool":"apply_patch","arguments":"*** Begin Patch\n*** Add File: forbidden\n+bad\n*** End Patch","text":"INVALID_COMPACTION_TEXT"}]'
   send '/compact\r'; expect 'compaction stream did not complete'; expect 'Worked for'
-  contains "$term/feed" '* Compaction failed'
+  contains "$term/feed" '* Turn failed'
+  absent "$term/feed" 'Compaction failed'
   [[ ! -e "$work/forbidden" ]]
   history_state "$root/after.json"; cmp "$root/before.json" "$root/after.json"
   for bad in \

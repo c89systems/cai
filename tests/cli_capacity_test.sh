@@ -71,5 +71,7 @@ unset CAI_CAPACITY_RETRY CAI_TEST_CAPACITY_WAIT
 plan "{\"chat\":$chat,\"plan\":[$failure]}"
 terminal_start -N --capacity-retry
 send 'original\r'; expect 'retrying in 30 seconds'
+contains "$term/feed" '* Request retry'
+grep -aF $'\033[93m*\033[0m ' "$term/raw" >/dev/null
 send '\033'; expect 'Turn stopped'
 terminal_close
