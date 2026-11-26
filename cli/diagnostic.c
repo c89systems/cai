@@ -82,6 +82,6 @@ int cai_cli_diagnostic_body(cai_cli_tool_text *body,
     if (label != NULL && write(context, label, strlen(label)) != 0)
       return cai_cli_error(error, CAI_ERR_TRANSPORT, "render diagnostic field");
   }
-  return cai_cli_tool_text_write(body, record->data, strlen(record->data),
-                                 record->final, 1, write, context, error);
+  return cai_cli_tool_text_write_code(body, record->data, strlen(record->data),
+                                      record->final, write, context, error);
 }

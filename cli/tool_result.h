@@ -46,4 +46,9 @@ int cai_cli_tool_text_write(cai_cli_tool_text *state, const char *text,
                             size_t length, int final, int failed,
                             int (*write)(void *, const char *, size_t),
                             void *context, cai_error *error);
+/* Stream raw text as a standalone indented code block. */
+int cai_cli_tool_text_write_code(cai_cli_tool_text *state, const char *text,
+                                 size_t length, int final,
+                                 int (*write)(void *, const char *, size_t),
+                                 void *context, cai_error *error);
 #endif

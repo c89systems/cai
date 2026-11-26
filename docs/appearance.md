@@ -87,9 +87,10 @@ The TUI uses a timestamped `*` heading. The Web UI uses a card with the same
 severity. Retry and cancellation warnings retain their own headings. Provider
 security interruptions appear as **Security notice** warnings.
 
-A failed turn shows one heading, with the HTTP status when available. Details
-and provider identifiers stream under it. Request-attempt diagnostics and
-other execution records remain available in the JSONL export.
+A failed turn shows one heading, with the HTTP status when available. Raw
+details and provider identifiers stream below it in code blocks.
+Request-attempt diagnostics and other execution records are available in the
+JSONL export.
 
 ## Timestamps
 

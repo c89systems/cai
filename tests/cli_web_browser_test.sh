@@ -344,9 +344,14 @@ send_browser 'Exercise the provider HTTP failure'
 provider_failure='const feed = document.getElementById("messages");
   const cards = [...feed.querySelectorAll(".feed-card")].filter(card =>
     card.querySelector(".feed-label")?.textContent === "Turn failed (HTTP 402)");
-  const body = cards[0]?.querySelector(".body")?.textContent || "";
+  const details = cards[0]?.querySelector(".body");
+  const body = details?.textContent || "";
   return cards.length === 1 && cards[0].dataset.tone === "error" &&
     /^\d{6}/.test(cards[0].closest("article").querySelector(".feed-timestamp")?.textContent || "") &&
+    [...details.querySelectorAll("pre code")].some(code =>
+      code.textContent.includes("Insufficient credits") &&
+      code.textContent.includes("END OF BROWSER DETAIL")) &&
+    !details.querySelector("blockquote") &&
     body.includes("Insufficient credits") && body.includes("END OF BROWSER DETAIL") &&
     body.split("browser diagnostic").length === 81 &&
     body.split("req_browser_credits").length === 2 &&

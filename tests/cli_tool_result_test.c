@@ -81,27 +81,33 @@ static int result(capture *c, const char *tool, const char *body) {
                 CAI_AGENT_EVENT_TOOL_CALL_COMPLETED, body);
 }
 static void streamed_text(void) {
-  static const char *const input[] = {"## Header\n\n**body**\n",
-                                      "{\"one\":1,\n\"two\":2}\n",
-                                      "bad **line**\nnext\n"};
+  static const char *const input[] = {
+      "## Header\n\n**body**\n", "{\"one\":1,\n\"two\":2}\n",
+      "bad **line**\nnext\n", "raw **line**\n> literal\n"};
   static const char *const expected[] = {"## Header\n\n**body**\n\n",
                                          "    {\"one\":1,\n    \"two\":2}\n\n",
-                                         ">     bad **line**\n>     next\n\n"};
+                                         ">     bad **line**\n>     next\n\n",
+                                         "    raw **line**\n    > literal\n\n"};
   capture c;
   cai_cli_tool_text state;
   cai_error error;
   size_t i, step, offset, count, length;
   cai_error_init(&error);
-  for (i = 0U; i < 3U; i++) {
+  for (i = 0U; i < sizeof(input) / sizeof(input[0]); i++) {
     length = strlen(input[i]);
     for (step = 1U; step <= 7U; step++) {
       memset(&c, 0, sizeof(c));
       memset(&state, 0, sizeof(state));
       for (offset = 0U; offset < length; offset += count) {
         count = length - offset < step ? length - offset : step;
-        assert(cai_cli_tool_text_write(&state, input[i] + offset, count,
-                                       offset + count == length, i == 2U,
-                                       write_text, &c, &error) == CAI_OK);
+        if (i == 3U)
+          assert(cai_cli_tool_text_write_code(
+                     &state, input[i] + offset, count, offset + count == length,
+                     write_text, &c, &error) == CAI_OK);
+        else
+          assert(cai_cli_tool_text_write(&state, input[i] + offset, count,
+                                         offset + count == length, i == 2U,
+                                         write_text, &c, &error) == CAI_OK);
         assert(c.length != 0U); /* Writes before the payload is complete. */
       }
       assert(strcmp(c.text, expected[i]) == 0);

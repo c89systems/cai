@@ -27,6 +27,9 @@ assert_credit_failure() {
   [[ $(grep -Fc 'END OF CREDIT DETAIL' "$term/feed") == 1 ]]
   [[ $(grep -Fc 'diagnostic padding' "$term/feed") == 80 ]]
   [[ $(grep -Fc 'req_credits' "$term/feed") == 1 ]]
+  if grep -Eq '^[[:blank:]]*>[[:blank:]]*(Insufficient credits|diagnostic padding|END OF CREDIT DETAIL|req_credits)' "$term/feed"; then
+    fail 'Raw provider output has a quote prefix'
+  fi
   (( $(grep -aFo $'\033[91m*\033[0m ' "$term/raw" | wc -l) >= 1 ))
 }
 assert_credit_failure "$root/live-errors"

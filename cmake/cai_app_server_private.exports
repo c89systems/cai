@@ -193,3 +193,4 @@ cai_cli_replay_tools_follow
 cai_cli_replay_tools_live
 cai_cli_tool_text_init
 cai_cli_tool_text_write
+cai_cli_tool_text_write_code

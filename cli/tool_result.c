@@ -544,10 +544,13 @@ static size_t preview_keep(cai_cli_tool_text *state, const char *text,
     state->omitted = 1;
   return i;
 }
-int cai_cli_tool_text_write(cai_cli_tool_text *state, const char *text,
-                            size_t length, int final, int failed,
-                            int (*write)(void *, const char *, size_t),
-                            void *context, cai_error *error) {
+enum tool_text_format { TOOL_TEXT_AUTO, TOOL_TEXT_QUOTED, TOOL_TEXT_CODE };
+
+static int tool_text_write(cai_cli_tool_text *state, const char *text,
+                           size_t length, int final,
+                           enum tool_text_format format,
+                           int (*write)(void *, const char *, size_t),
+                           void *context, cai_error *error) {
   size_t start = 0U, end;
   if (state->omitted && state->notified)
     return CAI_OK;
@@ -558,17 +561,17 @@ int cai_cli_tool_text_write(cai_cli_tool_text *state, const char *text,
     size_t first = 0U;
     while (first < length && strchr(" \r\n\t", text[first]) != NULL)
       first++;
-    state->format =
-        failed                                                         ? 1
-        : first < length && (text[first] == '{' || text[first] == '[') ? 2
-                                                                       : 0;
+    if (format == TOOL_TEXT_AUTO && first < length &&
+        (text[first] == '{' || text[first] == '['))
+      format = TOOL_TEXT_CODE;
+    state->format = format;
     state->started = state->line_start = 1;
   }
   while (start < length) {
     if (state->line_start) {
-      const char *prefix = state->format == 1   ? ">     "
-                           : state->format == 2 ? "    "
-                                                : "";
+      const char *prefix = state->format == TOOL_TEXT_QUOTED ? ">     "
+                           : state->format == TOOL_TEXT_CODE ? "    "
+                                                             : "";
       if (prefix[0] != '\0' && write(context, prefix, strlen(prefix)) != 0)
         goto failed;
       state->line_start = 0;
@@ -611,6 +614,23 @@ int cai_cli_tool_text_write(cai_cli_tool_text *state, const char *text,
   return CAI_OK;
 failed:
   return cai_cli_error(error, CAI_ERR_TRANSPORT, "render tool result Markdown");
+}
+
+int cai_cli_tool_text_write(cai_cli_tool_text *state, const char *text,
+                            size_t length, int final, int failed,
+                            int (*write)(void *, const char *, size_t),
+                            void *context, cai_error *error) {
+  return tool_text_write(state, text, length, final,
+                         failed ? TOOL_TEXT_QUOTED : TOOL_TEXT_AUTO, write,
+                         context, error);
+}
+
+int cai_cli_tool_text_write_code(cai_cli_tool_text *state, const char *text,
+                                 size_t length, int final,
+                                 int (*write)(void *, const char *, size_t),
+                                 void *context, cai_error *error) {
+  return tool_text_write(state, text, length, final, TOOL_TEXT_CODE, write,
+                         context, error);
 }
 
 #define WRITE(s)                                                               \
