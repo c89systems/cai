@@ -54,7 +54,7 @@ for mode in shell banner unterminated-banner; do
   wait_for ready
   awk -v marker="$marker" -v gap="$gap" '
     $0 == marker {above=NR}
-    /^  > STARTUP_USER$/ {found=1; if (!above || NR-above != gap) exit 1}
+    /^> STARTUP_USER$/ {found=1; if (!above || NR-above != gap) exit 1}
     END {if (!found) exit 1}' "$root/screen" || {
       cat "$root/screen" >&2; fail 'Unexpected spacing before the first replayed prompt';
     }

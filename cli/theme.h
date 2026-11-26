@@ -13,6 +13,11 @@ typedef struct cai_cli_theme {
   int ascii;
 } cai_cli_theme;
 
+typedef struct cai_cli_prompt_palette {
+  const char *marker;
+  const char *text;
+} cai_cli_prompt_palette;
+
 /* Borrowed canonical names; NULL means success, otherwise a static diagnostic.
  */
 const char *cai_cli_theme_parse(const char *text, cai_cli_theme *out);
@@ -31,6 +36,7 @@ const char *cai_cli_theme_prompt_name(const cai_cli_theme *theme);
  */
 int cai_cli_theme_completions(sl_completion_emit_t emit, void *context);
 void cai_cli_theme_markdown(const cai_cli_theme *theme, mdf_options *options);
+cai_cli_prompt_palette cai_cli_theme_prompt_palette(const cai_cli_theme *);
 /* Public libmdf palette: H3 activity, H2 labels; display owns copied colors. */
 int cai_cli_theme_tools(const cai_cli_theme *theme, cai_tool_display *display,
                         cai_error *error);

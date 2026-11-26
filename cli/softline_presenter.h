@@ -5,6 +5,14 @@
 #include "reasoning.h"
 #include "theme.h"
 #include <cai/display.h>
+
+typedef enum cai_cli_literal_row {
+  CAI_CLI_ROW_NONE,
+  CAI_CLI_ROW_NOTICE,
+  CAI_CLI_ROW_COMMAND,
+  CAI_CLI_ROW_PROMPT
+} cai_cli_literal_row;
+
 /* Frontend-owned state. No runtime, store, controller, provider, command
  * admission or application lifecycle belongs here. sl is borrowed; configure
  * preferences before creating renderers. Initialize to zero, borrow the
@@ -19,8 +27,7 @@ typedef struct cai_cli_presenter {
   long long theme_offsets[3];
   int theme_scope; /* 0 parent, 1 ordinary child, 2 reviewer. */
   mdf *renderer;
-  mdf *notice_renderer;
-  mdf *prompt_renderer;
+  mdf *literal_renderer;
   cai_tool_display *tool_display;
   cai_sink *tool_sink;
   int width;
@@ -38,10 +45,9 @@ typedef struct cai_cli_presenter {
   cai_cli_reasoning_quote reasoning_quote;
   int row_line_start;
   int row_ansi;
-  int notice_open;
-  int notice_first_row;
+  cai_cli_literal_row literal_row;
+  int literal_first_row;
   cai_cli_severity notice_severity;
-  int command_input;
   int command_output;
   int tool_result_body;
   cai_cli_literal input_literal;
@@ -57,8 +63,6 @@ int cai_cli_presenter_sink(void *context, const char *bytes, size_t count);
 int cai_cli_presenter_render_width(void);
 int cai_cli_presenter_timestamp(cai_cli_presenter *state, char *out,
                                 size_t capacity);
-int cai_cli_presenter_notice_sink(void *context, const char *bytes,
-                                  size_t count);
 int cai_cli_presenter_renderer_sink(void *context, const char *bytes,
                                     size_t count);
 int cai_cli_presenter_renderer_create(cai_cli_presenter *state,

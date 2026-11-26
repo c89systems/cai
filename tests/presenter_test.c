@@ -653,12 +653,22 @@ static int test_deferred_command_spacing(void) {
   count = read(pipes[0], output, sizeof(output));
   if (count != 6 || memcmp(output, "second", 6U) != 0)
     goto done;
+  if (cai_cli_presenter_input_begin(state, 0) != 0 ||
+      cai_cli_presenter_input_write(state, "Literal **te", 12U) != 0 ||
+      cai_cli_presenter_input_write(state, "xt**.\nNext line.\n", 17U) != 0 ||
+      cai_cli_presenter_input_end(state) != 0)
+    goto done;
+  count = read(pipes[0], output, sizeof(output));
+  if (count != (ssize_t)strlen("\n\n> Literal **text**.\n  Next line.\n") ||
+      memcmp(output, "\n\n> Literal **text**.\n  Next line.\n",
+             (size_t)count) != 0)
+    goto done;
   rc = 0;
 done:
   if (state->renderer != NULL)
     state->renderer->destroy(state->renderer);
-  if (state->notice_renderer != NULL)
-    state->notice_renderer->destroy(state->notice_renderer);
+  if (state->literal_renderer != NULL)
+    state->literal_renderer->destroy(state->literal_renderer);
   if (state->sl != NULL) {
     (void)sl_output_stream_end(state->sl);
     sl_destroy(state->sl);
@@ -715,8 +725,8 @@ static int test_timestamps(void) {
   if (cai_cli_presenter_timestamp(state, expected, sizeof(expected)) != 0)
     rc = 1;
   state->renderer->destroy(state->renderer);
-  if (state->notice_renderer != NULL)
-    state->notice_renderer->destroy(state->notice_renderer);
+  if (state->literal_renderer != NULL)
+    state->literal_renderer->destroy(state->literal_renderer);
   (void)sl_output_stream_end(state->sl);
   sl_destroy(state->sl);
   fflush(stdout);

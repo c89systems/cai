@@ -88,7 +88,9 @@ terminal_close
 width=24
 plan '{"plan":[["abcdefghijklmnopqrst ([la","bel](https://","x.test", ")).\n\n","| Left | Right |\n| --- | --- |\n| `a\\","|b` | ok |\n\n","MARKDOWN DONE\n\n"]]}'
 terminal_start -N
-send 'render markdown\r'; expect 'MARKDOWN DONE'; expect 'Worked for'
+send 'literal **stars** text continuation\r'; expect 'MARKDOWN DONE'; expect 'Worked for'
+grep -Fx '> literal **stars** text' "$term/feed" >/dev/null
+grep -Fx '  continuation' "$term/feed" >/dev/null
 contains "$term/text" label; contains "$term/text" '(https://x.test))'; contains "$term/text" 'a|b'; absent "$term/text" 'a\|b'
 terminal_close
 # Parenthesized link destinations must survive whole and fragmented deltas.

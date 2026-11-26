@@ -140,18 +140,18 @@ with copied startup views, status notifications, join and ordered close/GC.
 Lua streaming observers attach through the client; inline observers remain a
 synchronous receiver facility and are rejected by asynchronous start.
 
-Submitted prompts belong to the libmdf feed. Complete native inputs and
-arbitrarily fragmented socket spans use the same terminal-safety adapter into
-libmdf's `write_literal` method inside its blockquote context. The adapter
+Complete native prompts and arbitrarily fragmented socket spans use the same
+terminal-safety adapter into libmdf's `write_literal` method. The adapter
 repairs invalid UTF-8 and filters terminal controls, retaining only a bounded
-chunk and an incomplete character. It does not escape Markdown. User prompts
-remain literal; thinking uses the normal Markdown feed.
+chunk and an incomplete character. User prompts remain literal. Thinking uses
+the normal Markdown feed.
 
 Source newlines and the actual prompt end provide the semantic boundaries;
 transport fragments retain the same renderer state and never introduce
-delimiters. Interrupted fields discard their unprinted suffix. Libmdf owns
-word decisions, quote layout, wrapping, margins and theme colors. Softline
-receives rendered bytes and owns the editor and queue.
+delimiters. Interrupted fields discard their unprinted suffix. Libmdf wraps
+the prompt within the width CAI gives it. CAI writes the `>` marker and
+theme colors as the text is emitted. Softline receives rendered bytes and
+owns the editor and queue.
 
 The accepted upstream contract caps word RAM at 4 KiB by default (configurable
 through 64 KiB), with optional temporary-file spooling up to 1 MiB and prefix

@@ -143,54 +143,66 @@ static int cai_cli_presenter_timestamp_header(cai_cli_presenter *state) {
   return 0;
 }
 
-/* Prefix visible renderer rows without retaining body text or inserting a
- * marker inside an ANSI sequence split across writes. Blank rows stay blank. */
-int cai_cli_presenter_notice_sink(void *context, const char *bytes,
-                                  size_t count) {
-  cai_cli_presenter *state = context;
+static int literal_color(const cai_cli_presenter *state) {
+  return state->interactive && !state->theme.ascii &&
+         getenv("NO_COLOR") == NULL;
+}
+
+/* Prefix visible rows as the renderer emits them. Blank rows stay blank. */
+static int literal_rows(cai_cli_presenter *state, const char *bytes,
+                        size_t count) {
+  const char *prefix = "* ", *marker = NULL, *foreground = NULL;
+  int color = literal_color(state);
+  char styled_prefix[64];
   size_t i;
   size_t start = 0U;
+  if (state->literal_row == CAI_CLI_ROW_PROMPT) {
+    cai_cli_prompt_palette palette =
+        cai_cli_theme_prompt_palette(&state->theme);
+    prefix = "> ";
+    marker = palette.marker;
+    foreground = palette.text;
+  } else if (state->literal_row == CAI_CLI_ROW_COMMAND) {
+    prefix = "$ ";
+    marker = "\033[0;92m";
+    foreground = state->command_foreground;
+  } else {
+    marker = state->notice_severity == CAI_CLI_ERROR     ? "\033[91m"
+             : state->notice_severity == CAI_CLI_WARNING ? "\033[93m"
+                                                         : "\033[90m";
+  }
+  if (color) {
+    snprintf(styled_prefix, sizeof(styled_prefix), "%s%c\033[0m ", marker,
+             prefix[0]);
+    prefix = styled_prefix;
+  }
   for (i = 0U; i < count; i++) {
     unsigned char ch = (unsigned char)bytes[i];
     if (state->row_line_start && state->row_ansi == 0 && ch != 27U &&
         ch != '\n' && ch != '\r') {
-      char styled_prefix[96];
-      const char *prefix =
-          state->notice_first_row ? (state->command_input ? "$ " : "* ") : "  ";
-      if (state->interactive && !state->theme.ascii &&
-          getenv("NO_COLOR") == NULL) {
-        if (state->command_input) {
-          snprintf(styled_prefix, sizeof(styled_prefix), "%s\033[0;1m%s",
-                   !state->notice_first_row ? "  " : "\033[0;92m$\033[0m ",
-                   state->command_foreground);
-          prefix = styled_prefix;
-        } else if (state->notice_first_row) {
-          prefix = state->notice_severity == CAI_CLI_ERROR ? "\033[91m*\033[0m "
-                   : state->notice_severity == CAI_CLI_WARNING
-                       ? "\033[93m*\033[0m "
-                       : "\033[90m*\033[0m ";
-        }
-      }
+      const char *row_prefix = state->literal_first_row ? prefix : "  ";
       if (cai_cli_presenter_sink(state, bytes + start, i - start) != 0 ||
-          cai_cli_presenter_sink(state, prefix, strlen(prefix)) != 0)
+          cai_cli_presenter_sink(state, row_prefix, strlen(row_prefix)) != 0)
         return -1;
-      if (state->notice_first_row) {
+      if (state->literal_first_row &&
+          state->literal_row != CAI_CLI_ROW_PROMPT) {
         char stamp[CAI_DTG_CAPACITY];
         if (cai_cli_presenter_timestamp(state, stamp, sizeof(stamp))) {
           if (cai_cli_presenter_timestamp_write(state, stamp) != 0 ||
               cai_cli_presenter_sink(state, " ", 1U) != 0)
             return -1;
-          if (state->command_input && state->interactive &&
-              !state->theme.ascii && getenv("NO_COLOR") == NULL &&
-              (cai_cli_presenter_sink(state, "\033[0;1m", 6U) != 0 ||
-               cai_cli_presenter_sink(state, state->command_foreground,
-                                      strlen(state->command_foreground)) != 0))
-            return -1;
         }
+      }
+      if (color && foreground != NULL) {
+        if (state->literal_row == CAI_CLI_ROW_COMMAND &&
+            cai_cli_presenter_sink(state, "\033[0;1m", 6U) != 0)
+          return -1;
+        if (cai_cli_presenter_sink(state, foreground, strlen(foreground)) != 0)
+          return -1;
       }
       start = i;
       state->row_line_start = 0;
-      state->notice_first_row = 0;
+      state->literal_first_row = 0;
     }
     if (state->row_ansi == 1) {
       state->row_ansi = ch == '[' ? 2 : ch == ']' ? 3 : 0;
@@ -224,8 +236,8 @@ int cai_cli_presenter_renderer_sink(void *context, const char *bytes,
         return -1;
     state->block_spacing_pending = 0;
   }
-  return state->notice_open
-             ? cai_cli_presenter_notice_sink(context, bytes, count)
+  return state->literal_row != CAI_CLI_ROW_NONE
+             ? literal_rows(state, bytes, count)
              : cai_cli_presenter_sink(context, bytes, count);
 }
 
@@ -309,6 +321,16 @@ int cai_cli_presenter_tool_display_init(cai_cli_presenter *state,
              : rc;
 }
 
+static int literal_width(cai_cli_presenter *state, int width,
+                         cai_cli_literal_row row) {
+  char stamp[CAI_DTG_CAPACITY];
+  int available = width - 2;
+  if (row != CAI_CLI_ROW_PROMPT &&
+      cai_cli_presenter_timestamp(state, stamp, sizeof(stamp)))
+    available -= (int)strlen(stamp) + 1;
+  return available >= 3 ? available : 3;
+}
+
 int cai_cli_presenter_geometry(cai_cli_presenter *state) {
   int width;
   width = cai_cli_presenter_render_width();
@@ -322,10 +344,10 @@ int cai_cli_presenter_geometry(cai_cli_presenter *state) {
                                     0) != MDF_OK) {
     return -1;
   }
-  if (state->prompt_renderer != NULL &&
-      state->prompt_renderer->set_geometry(
-          state->prompt_renderer, width,
-          state->interactive && width >= 5 ? 2 : 0, 0) != MDF_OK)
+  if (state->literal_row == CAI_CLI_ROW_PROMPT &&
+      state->literal_renderer->set_geometry(
+          state->literal_renderer,
+          literal_width(state, width, CAI_CLI_ROW_PROMPT), 0, 0) != MDF_OK)
     return -1;
   state->width = width;
   return 0;
@@ -464,42 +486,36 @@ int cai_cli_presenter_introduction(cai_cli_presenter *state,
   return rc;
 }
 
-static int cai_cli_presenter_notice_width(cai_cli_presenter *state) {
-  char stamp[CAI_DTG_CAPACITY];
-  int available = state->width - 2;
-  if (cai_cli_presenter_timestamp(state, stamp, sizeof(stamp)))
-    available -= (int)strlen(stamp) + 1;
-  return available >= 3 ? available : 3;
-}
-
-static void cai_cli_presenter_notice_rows_begin(cai_cli_presenter *state) {
-  state->notice_open = 1;
-  state->notice_first_row = 1;
+static void literal_rows_begin(cai_cli_presenter *state,
+                               cai_cli_literal_row row) {
+  state->literal_row = row;
+  state->literal_first_row = 1;
   state->row_line_start = 1;
   state->row_ansi = 0;
 }
 
 /* Manual text tokens have their own renderer, separate from model Markdown. */
-static int cai_cli_presenter_literal_prepare(cai_cli_presenter *state) {
+static int cai_cli_presenter_literal_prepare(cai_cli_presenter *state,
+                                             cai_cli_literal_row row) {
   mdf_options options;
   mdf_sink sink;
-  if (state->notice_renderer == NULL) {
+  if (state->literal_renderer == NULL) {
     mdf_options_init(&options);
     options.width = state->width;
     options.boring = 1;
     options.ansi_mode = MDF_ANSI_OFF;
-    if (mdf_create(MDF_FORMAT_ANSI, &options, &state->notice_renderer) !=
+    if (mdf_create(MDF_FORMAT_ANSI, &options, &state->literal_renderer) !=
         MDF_OK)
       return -1;
     sink.userdata = state;
     sink.write = cai_cli_presenter_renderer_sink;
-    if (state->notice_renderer->set_sink(state->notice_renderer, &sink) !=
+    if (state->literal_renderer->set_sink(state->literal_renderer, &sink) !=
         MDF_OK)
       return -1;
   }
-  return state->notice_renderer->set_geometry(
-             state->notice_renderer, cai_cli_presenter_notice_width(state), 0,
-             0) == MDF_OK
+  return state->literal_renderer->set_geometry(
+             state->literal_renderer, literal_width(state, state->width, row),
+             0, 0) == MDF_OK
              ? 0
              : -1;
 }
@@ -514,50 +530,25 @@ int cai_cli_presenter_tool_markdown(void *context, const char *text,
   return rc;
 }
 
-static int cai_cli_presenter_prompt_token(cai_cli_presenter *state,
-                                          mdf_token_type type) {
-  mdf_token token;
-  memset(&token, 0, sizeof(token));
-  token.type = type;
-  return cai_cli_presenter_mdf_status(
-      state,
-      state->prompt_renderer->write_token(state->prompt_renderer, &token));
-}
-
-/* The native path supplies a complete accepted prompt. User prompts have
- * literal semantics through write_literal; reasoning uses ordinary Markdown.
- * Word-based emission is intentional: socket spans must not force wrapping
- * decisions or quote boundaries, or accumulate into a whole prompt here. */
-static int cai_cli_presenter_prompt_prepare(cai_cli_presenter *state) {
-  if (cai_cli_presenter_finish_response(state) != 0 ||
-      cai_cli_presenter_finish_reasoning(state) != 0 ||
-      cai_cli_presenter_reconcile_output(state) != 0 ||
-      cai_cli_presenter_geometry(state) != 0)
-    return -1;
-  if (state->prompt_renderer == NULL &&
-      cai_cli_presenter_renderer_create(
-          state, &state->render_theme, &state->prompt_renderer, NULL) != CAI_OK)
-    return -1;
-  state->block_spacing_pending = 1;
-  return cai_cli_presenter_prompt_token(state, MDF_TOKEN_BLOCKQUOTE_START);
-}
-
-static int cai_cli_presenter_command_prepare(cai_cli_presenter *state) {
+/* Native and socket inputs share literal wrapping across arbitrary spans. */
+static int cai_cli_presenter_input_prepare(cai_cli_presenter *state) {
+  cai_cli_literal_row row =
+      state->input_command ? CAI_CLI_ROW_COMMAND : CAI_CLI_ROW_PROMPT;
   if (cai_cli_presenter_finish_response(state) != 0 ||
       cai_cli_presenter_finish_reasoning(state) != 0 ||
       cai_cli_presenter_reconcile_output(state) != 0 ||
       cai_cli_presenter_geometry(state) != 0 ||
-      cai_cli_presenter_literal_prepare(state) != 0)
+      cai_cli_presenter_literal_prepare(state, row) != 0)
     return -1;
   while (state->feed_breaks < 2)
     if (cai_cli_presenter_sink(state, "\n", 1U) != 0)
       return -1;
-  if (mdf_theme_heading_foreground(state->render_theme.markdown, 2,
+  if (state->input_command &&
+      mdf_theme_heading_foreground(state->render_theme.markdown, 2,
                                    state->command_foreground,
                                    sizeof(state->command_foreground)) != MDF_OK)
     return -1;
-  cai_cli_presenter_notice_rows_begin(state);
-  state->command_input = 1;
+  literal_rows_begin(state, row);
   return 0;
 }
 
@@ -582,15 +573,12 @@ int cai_cli_presenter_input_write(cai_cli_presenter *state, const void *bytes,
   if (state->batch || length == 0U)
     return 0;
   if (!state->input_started) {
-    rc = state->input_command ? cai_cli_presenter_command_prepare(state)
-                              : cai_cli_presenter_prompt_prepare(state);
+    rc = cai_cli_presenter_input_prepare(state);
     if (rc != 0) {
       state->input_failed = 1;
       return -1;
     }
-    cai_cli_literal_init(&state->input_literal, state->input_command
-                                                    ? state->notice_renderer
-                                                    : state->prompt_renderer);
+    cai_cli_literal_init(&state->input_literal, state->literal_renderer);
     state->input_started = 1;
   }
   rc = cai_cli_literal_feed(&state->input_literal, bytes, length);
@@ -603,11 +591,12 @@ void cai_cli_presenter_input_abort(cai_cli_presenter *state) {
   if (!state->input_open)
     return;
   if (state->input_started || state->input_failed) {
-    mdf *renderer =
-        state->input_command ? state->notice_renderer : state->prompt_renderer;
-    if (renderer != NULL)
-      (void)mdf_reset(renderer);
-    state->notice_open = state->command_input = 0;
+    if (state->literal_renderer != NULL)
+      (void)mdf_reset(state->literal_renderer);
+    if (state->literal_row != CAI_CLI_ROW_NONE && !state->literal_first_row &&
+        literal_color(state) && !state->sink_failed)
+      (void)cai_cli_presenter_sink(state, "\033[0m", 4U);
+    state->literal_row = CAI_CLI_ROW_NONE;
     state->block_spacing_pending = 1;
   }
   memset(&state->input_literal, 0, sizeof(state->input_literal));
@@ -623,27 +612,11 @@ int cai_cli_presenter_input_end(cai_cli_presenter *state) {
     return 0;
   }
   rc = cai_cli_literal_finish(&state->input_literal);
-  if (!state->input_command) {
-    if (rc == 0)
-      rc = cai_cli_presenter_prompt_token(state, MDF_TOKEN_BLOCKQUOTE_END);
-    if (rc == 0)
-      rc = cai_cli_presenter_mdf_status(
-          state, state->prompt_renderer->finish(state->prompt_renderer));
-    if (rc != 0) {
-      state->input_failed = 1;
-      return -1;
-    }
-    state->input_open = state->input_started = 0;
-    state->block_spacing_pending = 1;
-    return 0;
-  }
   if (rc == 0)
     rc = cai_cli_presenter_mdf_status(
-        state, state->notice_renderer->finish(state->notice_renderer));
-  state->notice_open = 0;
-  state->command_input = 0;
-  if (state->interactive && !state->theme.ascii && getenv("NO_COLOR") == NULL &&
-      cai_cli_presenter_sink(state, "\033[0m", 4U) != 0)
+        state, state->literal_renderer->finish(state->literal_renderer));
+  state->literal_row = CAI_CLI_ROW_NONE;
+  if (literal_color(state) && cai_cli_presenter_sink(state, "\033[0m", 4U) != 0)
     rc = -1;
   /* End the input line now. Separate a response only when it actually writes
    * to the feed; no-output commands must not leave an empty response row. */
@@ -694,14 +667,14 @@ int cai_cli_presenter_diagnostic(cai_cli_presenter *state,
   while (state->feed_breaks < 2)
     if (cai_cli_presenter_sink(state, "\n", 1U) != 0)
       return -1;
-  if (cai_cli_presenter_literal_prepare(state) != 0)
+  if (cai_cli_presenter_literal_prepare(state, CAI_CLI_ROW_NOTICE) != 0)
     return -1;
   state->notice_severity = severity;
-  cai_cli_presenter_notice_rows_begin(state);
+  literal_rows_begin(state, CAI_CLI_ROW_NOTICE);
   if (strncmp(text, "* ", 2U) == 0)
     text += 2;
-  rc = cai_cli_literal_render(state->notice_renderer, text);
-  state->notice_open = 0;
+  rc = cai_cli_literal_render(state->literal_renderer, text);
+  state->literal_row = CAI_CLI_ROW_NONE;
   if (rc != 0)
     return -1;
   while (state->feed_breaks < 2)
@@ -763,10 +736,6 @@ int cai_cli_presenter_set_theme_scope(cai_cli_presenter *state, int scope,
     state->renderer = renderer;
     state->documents_rendered = 0;
   }
-  if (changed && state->prompt_renderer != NULL) {
-    state->prompt_renderer->destroy(state->prompt_renderer);
-    state->prompt_renderer = NULL;
-  }
   state->render_theme = selected;
   state->theme_scope = scope;
 
@@ -815,10 +784,6 @@ int cai_cli_presenter_set_theme(cai_cli_presenter *state,
   }
   state->renderer->destroy(state->renderer);
   state->renderer = renderer;
-  if (state->prompt_renderer != NULL) {
-    state->prompt_renderer->destroy(state->prompt_renderer);
-    state->prompt_renderer = NULL;
-  }
   state->theme = selected;
   state->render_theme = effective;
   state->documents_rendered = 0;
@@ -832,10 +797,8 @@ void cai_cli_presenter_close(cai_cli_presenter *state) {
   (void)cai_cli_presenter_finish_reasoning(state);
   if (state->renderer != NULL)
     state->renderer->destroy(state->renderer);
-  if (state->notice_renderer != NULL)
-    state->notice_renderer->destroy(state->notice_renderer);
-  if (state->prompt_renderer != NULL)
-    state->prompt_renderer->destroy(state->prompt_renderer);
+  if (state->literal_renderer != NULL)
+    state->literal_renderer->destroy(state->literal_renderer);
   cai_tool_display_close(state->tool_display);
   cai_sink_close(state->tool_sink);
   memset(state, 0, sizeof(*state));
