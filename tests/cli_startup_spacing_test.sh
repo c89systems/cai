@@ -7,7 +7,7 @@ peer_start
 # covered by the replay regression, and should not add another block here.
 export LOG_LEVEL=error
 plan '{"plan":["REPLAY READY"]}'
-run -Nni STARTUP_USER; ok
+run -Nni $'STARTUP_USER\n\nSTARTUP_CONTINUED'; ok
 run --list-all; ok
 session=$(awk 'NF {print $1; exit}' "$root/stdout")
 unset TMUX TMUX_PANE
@@ -54,7 +54,12 @@ for mode in shell banner unterminated-banner; do
   wait_for ready
   awk -v marker="$marker" -v gap="$gap" '
     $0 == marker {above=NR}
-    /^> STARTUP_USER$/ {found=1; if (!above || NR-above != gap) exit 1}
+    /^> STARTUP_USER$/ {
+      found=1
+      if (!above || NR-above != gap) exit 1
+      if (getline <= 0 || $0 != ">") exit 1
+      if (getline <= 0 || $0 != "> STARTUP_CONTINUED") exit 1
+    }
     END {if (!found) exit 1}' "$root/screen" || {
       cat "$root/screen" >&2; fail 'Unexpected spacing before the first replayed prompt';
     }

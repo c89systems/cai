@@ -655,12 +655,12 @@ static int test_deferred_command_spacing(void) {
     goto done;
   if (cai_cli_presenter_input_begin(state, 0) != 0 ||
       cai_cli_presenter_input_write(state, "Literal **te", 12U) != 0 ||
-      cai_cli_presenter_input_write(state, "xt**.\nNext line.\n", 17U) != 0 ||
+      cai_cli_presenter_input_write(state, "xt**.\n\nNext line.\n", 18U) != 0 ||
       cai_cli_presenter_input_end(state) != 0)
     goto done;
   count = read(pipes[0], output, sizeof(output));
-  if (count != (ssize_t)strlen("\n\n> Literal **text**.\n  Next line.\n") ||
-      memcmp(output, "\n\n> Literal **text**.\n  Next line.\n",
+  if (count != (ssize_t)strlen("\n\n> Literal **text**.\n>\n> Next line.\n") ||
+      memcmp(output, "\n\n> Literal **text**.\n>\n> Next line.\n",
              (size_t)count) != 0)
     goto done;
   rc = 0;

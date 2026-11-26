@@ -148,15 +148,17 @@ static int literal_color(const cai_cli_presenter *state) {
          getenv("NO_COLOR") == NULL;
 }
 
-/* Prefix visible rows as the renderer emits them. Blank rows stay blank. */
+/* Prefix rendered rows before forwarding their text. Prompt rows also mark
+ * source blank lines. Feed separators bypass this sink. */
 static int literal_rows(cai_cli_presenter *state, const char *bytes,
                         size_t count) {
   const char *prefix = "* ", *marker = NULL, *foreground = NULL;
   int color = literal_color(state);
+  int prompt = state->literal_row == CAI_CLI_ROW_PROMPT;
   char styled_prefix[64];
   size_t i;
   size_t start = 0U;
-  if (state->literal_row == CAI_CLI_ROW_PROMPT) {
+  if (prompt) {
     cai_cli_prompt_palette palette =
         cai_cli_theme_prompt_palette(&state->theme);
     prefix = "> ";
@@ -179,13 +181,14 @@ static int literal_rows(cai_cli_presenter *state, const char *bytes,
   for (i = 0U; i < count; i++) {
     unsigned char ch = (unsigned char)bytes[i];
     if (state->row_line_start && state->row_ansi == 0 && ch != 27U &&
-        ch != '\n' && ch != '\r') {
-      const char *row_prefix = state->literal_first_row ? prefix : "  ";
+        ch != '\r' && (prompt || ch != '\n')) {
+      const char *row_prefix =
+          prompt || state->literal_first_row ? prefix : "  ";
+      size_t prefix_length = strlen(row_prefix) - (ch == '\n');
       if (cai_cli_presenter_sink(state, bytes + start, i - start) != 0 ||
-          cai_cli_presenter_sink(state, row_prefix, strlen(row_prefix)) != 0)
+          cai_cli_presenter_sink(state, row_prefix, prefix_length) != 0)
         return -1;
-      if (state->literal_first_row &&
-          state->literal_row != CAI_CLI_ROW_PROMPT) {
+      if (state->literal_first_row && !prompt) {
         char stamp[CAI_DTG_CAPACITY];
         if (cai_cli_presenter_timestamp(state, stamp, sizeof(stamp))) {
           if (cai_cli_presenter_timestamp_write(state, stamp) != 0 ||
@@ -193,7 +196,7 @@ static int literal_rows(cai_cli_presenter *state, const char *bytes,
             return -1;
         }
       }
-      if (color && foreground != NULL) {
+      if (color && foreground != NULL && ch != '\n') {
         if (state->literal_row == CAI_CLI_ROW_COMMAND &&
             cai_cli_presenter_sink(state, "\033[0;1m", 6U) != 0)
           return -1;

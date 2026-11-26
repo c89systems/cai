@@ -155,7 +155,12 @@ cai_cli_theme_prompt_palette(const cai_cli_theme *theme) {
                                                 "\033[38;5;189m"};
   static const cai_cli_prompt_palette monochrome = {"\033[38;5;250m",
                                                     "\033[38;5;253m"};
-  return theme->prompt == SL_PROMPT_THEME_MONOCHROME ? monochrome : violet;
+  cai_cli_prompt_palette palette = violet;
+  if (theme->prompt == SL_PROMPT_THEME_MONOCHROME)
+    return monochrome;
+  if (theme->prompt == SL_PROMPT_THEME_DEFAULT)
+    palette.text = "\033[97m";
+  return palette;
 }
 
 int cai_cli_theme_tools(const cai_cli_theme *theme, cai_tool_display *display,
