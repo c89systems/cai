@@ -1131,6 +1131,10 @@ static int execution_body(void *context, const cai_app_execution_event *event,
              strcmp(r->kind, "request.retry") == 0 ||
              strcmp(r->kind, "compaction.started") == 0 ||
              strcmp(r->kind, "compaction.completed") == 0) {
+    if (r->field == NULL && r->offset == 0U &&
+        strstr(r->kind, ".failed") != NULL)
+      return cai_cli_presenter_failure_heading(f->ui, r, f->execution_sink,
+                                               error);
     rc = cai_execution_record_write_markdown(r, 0, f->execution_sink, error);
     if (rc == CAI_OK && r->final)
       rc = cai_cli_presenter_finish_response(f->ui);

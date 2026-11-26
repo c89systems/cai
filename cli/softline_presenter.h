@@ -4,6 +4,7 @@
 #include "reasoning.h"
 #include "theme.h"
 #include <cai/display.h>
+#include <cai/execution.h>
 /* Frontend-owned state. No runtime, store, controller, provider, command
  * admission or application lifecycle belongs here. sl is borrowed; configure
  * preferences before creating renderers. Initialize to zero, borrow the
@@ -71,6 +72,11 @@ int cai_cli_presenter_reasoning_body(void *context, const char *data,
                                      size_t length);
 int cai_cli_presenter_text(cai_cli_presenter *state, const char *data,
                            size_t length);
+/** Render the header of a structured failure as a terminal notice. The
+ * following diagnostic fields use the ordinary streaming Markdown path. */
+int cai_cli_presenter_failure_heading(cai_cli_presenter *state,
+                                      const cai_execution_record *record,
+                                      cai_sink *sink, cai_error *error);
 int cai_cli_presenter_introduction(cai_cli_presenter *state,
                                    const char *introduction, int margin_left,
                                    int margin_right);

@@ -9,6 +9,35 @@ wait_for idle_editor_cleared
 send '/status\r'; expect 'Metric'
 absent "$term/text" 'Turn stopped.'
 terminal_close
+
+# One failed provider request produces two marked headers. Diagnostic fields
+# span execution records and replay with the same timestamps and content.
+printf -v padding 'diagnostic padding %045d\n' {1..80}
+plan "$(jq -nc --arg detail "Insufficient credits"$'\n'"$padding"'END OF CREDIT DETAIL' \
+  '{plan:[{http_status:402,error_code:"402",error:$detail,error_request_id:"req_credits"}]}')"
+terminal_start --utc -N
+before=$(requests)
+send 'exercise provider HTTP failure\r'
+expect 'Worked for'
+[[ $(requests) == $((before+1)) ]]
+assert_credit_failure() {
+  grep -E '^\* [0-9]{6}Z (Request|Turn) failed' "$term/feed" >"$1"
+  [[ $(wc -l <"$1") == 2 ]]
+  contains "$1" '* Request failed (code 5; HTTP 402)'
+  grep -Eq '^\* [0-9]{6}Z Turn failed .* \(code 5; HTTP 402\)$' "$1"
+  [[ $(grep -Fc 'END OF CREDIT DETAIL' "$term/feed") == 2 ]]
+  [[ $(grep -Fc 'diagnostic padding' "$term/feed") == 160 ]]
+  [[ $(grep -Fc 'req_credits' "$term/feed") == 2 ]]
+  (( $(grep -aFo $'\033[91m*\033[0m ' "$term/raw" | wc -l) >= 2 ))
+}
+assert_credit_failure "$root/live-errors"
+terminal_close
+terminal_start --utc
+assert_credit_failure "$root/replayed-errors"
+cmp "$root/live-errors" "$root/replayed-errors"
+[[ $(requests) == $((before+1)) ]]
+terminal_close
+
 for mode in malformed truncated provider_error cyber_policy cyber_notice cancel escape; do
   terminal_start -N
   case "$mode" in

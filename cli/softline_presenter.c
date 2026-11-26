@@ -460,12 +460,51 @@ int cai_cli_presenter_introduction(cai_cli_presenter *state,
   return rc;
 }
 
+static int cai_cli_presenter_notice_width(cai_cli_presenter *state) {
+  char stamp[CAI_DTG_CAPACITY];
+  int available = state->width - 2;
+  if (cai_cli_presenter_timestamp(state, stamp, sizeof(stamp)))
+    available -= (int)strlen(stamp) + 1;
+  return available >= 3 ? available : 3;
+}
+
+static void cai_cli_presenter_notice_rows_begin(cai_cli_presenter *state) {
+  state->notice_open = 1;
+  state->notice_first_row = 1;
+  state->row_line_start = 1;
+  state->row_ansi = 0;
+}
+
+int cai_cli_presenter_failure_heading(cai_cli_presenter *state,
+                                      const cai_execution_record *record,
+                                      cai_sink *sink, cai_error *error) {
+  int rc, finish;
+  mdf_status geometry;
+  mdf *renderer = state->renderer;
+  if (state->input_open || cai_cli_presenter_finish_response(state) != 0 ||
+      cai_cli_presenter_finish_reasoning(state) != 0 ||
+      cai_cli_presenter_geometry(state) != 0 ||
+      renderer->set_geometry(renderer, cai_cli_presenter_notice_width(state), 0,
+                             0) != MDF_OK)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "prepare terminal failure heading");
+  cai_cli_presenter_notice_rows_begin(state);
+  rc = cai_execution_record_write_markdown(record, 0, sink, error);
+  finish = cai_cli_presenter_finish_response(state);
+  state->notice_open = 0;
+  geometry = renderer->set_geometry(
+      renderer, state->width, state->interactive && state->width >= 5 ? 2 : 0,
+      0);
+  if (rc == CAI_OK && (geometry != MDF_OK || finish != 0))
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
+                       "finish terminal failure heading");
+  return rc;
+}
+
 /* Manual text tokens have their own renderer, separate from model Markdown. */
 static int cai_cli_presenter_literal_prepare(cai_cli_presenter *state) {
   mdf_options options;
   mdf_sink sink;
-  char stamp[CAI_DTG_CAPACITY];
-  int available = state->width - 2;
   if (state->notice_renderer == NULL) {
     mdf_options_init(&options);
     options.width = state->width;
@@ -480,11 +519,9 @@ static int cai_cli_presenter_literal_prepare(cai_cli_presenter *state) {
         MDF_OK)
       return -1;
   }
-  if (cai_cli_presenter_timestamp(state, stamp, sizeof(stamp)))
-    available -= (int)strlen(stamp) + 1;
-  return state->notice_renderer->set_geometry(state->notice_renderer,
-                                              available >= 3 ? available : 3, 0,
-                                              0) == MDF_OK
+  return state->notice_renderer->set_geometry(
+             state->notice_renderer, cai_cli_presenter_notice_width(state), 0,
+             0) == MDF_OK
              ? 0
              : -1;
 }
@@ -541,11 +578,8 @@ static int cai_cli_presenter_command_prepare(cai_cli_presenter *state) {
                                    state->command_foreground,
                                    sizeof(state->command_foreground)) != MDF_OK)
     return -1;
-  state->notice_open = 1;
-  state->notice_first_row = 1;
+  cai_cli_presenter_notice_rows_begin(state);
   state->command_input = 1;
-  state->row_line_start = 1;
-  state->row_ansi = 0;
   return 0;
 }
 
@@ -680,10 +714,7 @@ int cai_cli_presenter_notice(void *context, const char *text) {
       return -1;
   if (cai_cli_presenter_literal_prepare(state) != 0)
     return -1;
-  state->notice_open = 1;
-  state->notice_first_row = 1;
-  state->row_line_start = 1;
-  state->row_ansi = 0;
+  cai_cli_presenter_notice_rows_begin(state);
   if (strncmp(text, "* ", 2U) == 0)
     text += 2;
   rc = cai_cli_literal_render(state->notice_renderer, text);
