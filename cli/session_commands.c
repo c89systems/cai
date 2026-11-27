@@ -5,6 +5,7 @@
 #include "markdown_export.h"
 #include "messages.h"
 
+#include <cai/dtg.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
@@ -205,11 +206,14 @@ typedef struct cai_cli_sessions_print_scratch {
 } cai_cli_sessions_print_scratch;
 static int cai_cli_sessions_print_with_scratch(
     cai_sink *destination, const cai_cli_session *sessions, size_t count,
-    int numbered, int width, cai_error *error,
+    int numbered, int width, int utc, cai_error *error,
     cai_cli_sessions_print_scratch *scratch) {
+  /* DDHHMM plus a one- or two-character zone, MMM and YY. */
+  const int stamp_width = 13;
+  const time_t now = time(NULL);
   size_t i;
-
   char number[32];
+  int number_width = 4;
   int dir_width;
   int prompt_width;
   int prefix_width;
@@ -221,14 +225,27 @@ static int cai_cli_sessions_print_with_scratch(
       cai_sink_write(destination, "No sessions.\n",
                      sizeof("No sessions.\n") - 1U, error) != CAI_OK)
     return cai_cli_error(error, CAI_ERR_TRANSPORT, "write session list");
+  if (numbered) {
+    int digits = snprintf(number, sizeof(number), "%lu", (unsigned long)count);
+    if (digits > number_width)
+      number_width = digits;
+  }
   locale = row_locale();
   for (i = 0U; i < count; i++) {
+    unsigned long long ns = sessions[i].commit_ns;
+    unsigned long long seconds = ns / 1000000000ULL;
+    time_t when = (time_t)seconds;
+    char stamp[CAI_DTG_CAPACITY] = "-";
+    if (ns != 0U && now != (time_t)-1 && (unsigned long long)when == seconds)
+      (void)cai_dtg_format_time(when, now, utc, stamp, sizeof(stamp));
     if (locale != (locale_t)0)
       previous = uselocale(locale);
     number[0] = '\0';
     if (numbered)
-      snprintf(number, sizeof(number), "%lu  ", (unsigned long)(i + 1U));
-    prefix_width = (int)(strlen(number) + strlen(sessions[i].id) + 4U);
+      snprintf(number, sizeof(number), "%*lu  ", number_width,
+               (unsigned long)(i + 1U));
+    prefix_width =
+        (int)(strlen(number) + strlen(sessions[i].id)) + stamp_width + 6;
     dir_width = width > prefix_width ? (width - prefix_width) / 2 : 0;
     if (dir_width > 32)
       dir_width = 32;
@@ -239,8 +256,9 @@ static int cai_cli_sessions_print_with_scratch(
     prompt_width = width - prefix_width - row_cells(scratch->directory);
     row_field(scratch->prompt, sizeof(scratch->prompt),
               sessions[i].first_prompt, prompt_width);
-    snprintf(scratch->line, sizeof(scratch->line), "%s%s  %s  %s", number,
-             sessions[i].id, scratch->directory, scratch->prompt);
+    snprintf(scratch->line, sizeof(scratch->line), "%s%s  %-*s  %s  %s", number,
+             sessions[i].id, stamp_width, stamp, scratch->directory,
+             scratch->prompt);
     row_field(scratch->clipped, sizeof(scratch->clipped), scratch->line, width);
     if (locale != (locale_t)0)
       (void)uselocale(previous);
@@ -258,15 +276,15 @@ static int cai_cli_sessions_print_with_scratch(
 
 int cai_cli_sessions_print(cai_sink *destination,
                            const cai_cli_session *sessions, size_t count,
-                           int numbered, int width, cai_error *error) {
+                           int numbered, int width, int utc, cai_error *error) {
   cai_cli_sessions_print_scratch *scratch =
       (cai_cli_sessions_print_scratch *)calloc(1U, sizeof(*scratch));
   int rc;
   if (scratch == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM,
                          "allocate cai_cli_sessions_print scratch");
-  rc = cai_cli_sessions_print_with_scratch(destination, sessions, count,
-                                           numbered, width, error, scratch);
+  rc = cai_cli_sessions_print_with_scratch(
+      destination, sessions, count, numbered, width, utc, error, scratch);
   free(scratch);
   return rc;
 }

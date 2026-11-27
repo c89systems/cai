@@ -1,5 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "../cli/session_commands.h"
 #include <assert.h>
+#include <cai/dtg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,8 +48,54 @@ static void select_choice(const char *choice, const char *expected,
     assert(error.message != NULL);
   cai_error_cleanup(&error);
 }
+
+static void session_row_columns(void) {
+  static const size_t counts[] = {9U, 10U, 99U, 100U};
+  cai_cli_session *sessions = calloc(100U, sizeof(*sessions));
+  const time_t now = time(NULL);
+  size_t i, listing;
+  char recent[CAI_DTG_CAPACITY];
+  assert(sessions != NULL && now > 0);
+  assert(cai_dtg_format_time(now, now, 1, recent, sizeof(recent)) ==
+         CAI_DTG_OK);
+  for (i = 0U; i < 100U; ++i) {
+    strcpy(sessions[i].id, "session-id");
+    strcpy(sessions[i].workspace, "/project");
+    strcpy(sessions[i].first_prompt, "Saved prompt");
+    sessions[i].commit_ns = (unsigned long long)now * 1000000000ULL;
+  }
+  sessions[0].commit_ns = 946684800000000000ULL;
+  sessions[1].commit_ns = 0U;
+  for (listing = 0U; listing < sizeof(counts) / sizeof(counts[0]); ++listing) {
+    char *text = NULL, *line;
+    size_t length = 0U;
+    cai_sink *sink;
+    FILE *file = open_memstream(&text, &length);
+    assert(file != NULL && cai_sink_file(file, 0, &sink, NULL) == CAI_OK);
+    assert(cai_cli_sessions_print(sink, sessions, counts[listing], 1, 80, 1,
+                                  NULL) == CAI_OK);
+    cai_sink_close(sink);
+    assert(fclose(file) == 0);
+    line = text;
+    for (i = 0U; i < counts[listing]; ++i) {
+      char *end = strchr(line, '\n');
+      const char *stamp = i == 0U ? "010000ZJAN00" : i == 1U ? "-" : recent;
+      assert(end != NULL && end - line <= 80);
+      *end = '\0';
+      assert(strtoul(line, NULL, 10) == i + 1U);
+      assert(strstr(line, "session-id") == line + 6U);
+      assert(strncmp(line + 18U, stamp, strlen(stamp)) == 0);
+      assert(strstr(line, "/project  Saved prompt") == line + 33U);
+      line = end + 1;
+    }
+    assert(*line == '\0');
+    free(text);
+  }
+  free(sessions);
+}
 int main(void) {
   char long_id[CAI_AGENT_SESSION_ID_MAX + 1U];
+  session_row_columns();
   select_choice("saved-id", "saved-id", CAI_OK);
   assert(queries == 0);
   select_choice("1", "newest", CAI_OK);

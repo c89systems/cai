@@ -16,6 +16,9 @@ the workspace owner. [Workspace ownership](workspace-server.md)
 | `/goal`, `/review`, `/review_and_fix` | Inspect a goal, run a review, or start review-and-fix pursuit. |
 | `/theme`, `/output` | Adjust terminal presentation. |
 
+`cai -l` and `/resume` show when each session was last saved as a date-time
+group (DTG). Use `--utc` for UTC timestamps.
+
 ## Input and queue
 
 Enter submits ordinary input. Alt-Enter can steer active work at a response

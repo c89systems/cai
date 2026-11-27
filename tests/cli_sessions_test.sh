@@ -19,16 +19,18 @@ session_cleanup() {
 trap session_cleanup EXIT
 mkdir -p "$fixture/home" "$fixture/work-a" "$fixture/work-b" "$fixture/state"
 export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/config" XDG_STATE_HOME="$fixture/state" XDG_CACHE_HOME="$fixture/cache" XDG_DATA_HOME="$fixture/data" OPENAI_API_KEY=fixture
+export TZ=UTC0
 mkdir -p "$XDG_CONFIG_HOME/cai"
 printf '[agent]\ninsecure=true\nmcp=false\n' >"$XDG_CONFIG_HOME/cai/config.ini"
 
-first=$(printf '/status\n/resume\n/quit\n' | "$cli" -p openai -N -C "$fixture/work-a")
+first=$(printf '/status\n/resume\n/quit\n' | "$cli" -p openai -N --utc -C "$fixture/work-a")
 [[ "$first" == *"Status"* ]]
 table_contains /dev/stdin 1 Model <<<"$first"
 table_contains /dev/stdin 1 'Reasoning effort' <<<"$first"
 [[ "$first" == *"Sessions"* ]]
 first_id=$(printf '%s\n' "$first" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
 [[ -n "$first_id" ]]
+grep -Eq "^[[:space:]]*1  $first_id  [0-9]{6}Z([A-Z]{3}[0-9]{2})?  " <<<"$first"
 [[ -f "$fixture/state/cai/pouch.key" && -d "$fixture/state/cai/pouch" ]]
 [[ ! -d "$fixture/state/cai/sessions" && ! -f "$fixture/state/cai/auth.json" ]]
 
@@ -61,9 +63,13 @@ for flag in -l --list; do
   local_rows=$("$cli" "$flag" -C "$fixture/work-b")
   [[ "$local_rows" != *"$first_id"* && "$local_rows" != *"$second_id"* && "$local_rows" != *"$imported_id"* ]]
   [[ "$local_rows" == *"$isolated_id"* ]]
+  grep -Eq "^   1  $isolated_id  [0-9]{6}(Z[A-Z]{3}[0-9]{2})?  " <<<"$local_rows"
 done
+utc_rows=$("$cli" -l --utc -C "$fixture/work-b")
+grep -Eq "^   1  $isolated_id  [0-9]{6}Z([A-Z]{3}[0-9]{2})?  " <<<"$utc_rows"
 all=$("$cli" -L -C "$fixture/work-b")
 [[ "$all" == *"$first_id"* && "$all" == *"$second_id"* && "$all" == *"$imported_id"* ]]
+grep -Eq "^$isolated_id  [0-9]{6}(Z[A-Z]{3}[0-9]{2})?  " <<<"$all"
 [[ "$("$cli" --list-all -C "$fixture/work-b")" == "$all" ]]
 [[ "$("$cli" -L --state-dir "$fixture/another-state" -C "$fixture/work-b")" == 'No sessions.' ]]
 numbered=$("$cli" --resume -C "$fixture/work-a")

@@ -2536,7 +2536,7 @@ static int cli_list_sessions(cli_state *state, cai_error *error) {
   rc = cai_sink_from_callbacks(&callbacks, &sink, error);
   if (rc == CAI_OK)
     rc = cai_cli_sessions_print(sink, state->sessions, state->session_count, 1,
-                                78, error);
+                                78, state->options.utc, error);
   cai_sink_close(sink);
   if (cli_finish_response(state) != 0 && rc == CAI_OK)
     rc = CAI_ERR_TRANSPORT;

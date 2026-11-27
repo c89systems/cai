@@ -379,7 +379,7 @@ static int dispatch(utility_run *u) {
       rc = cai_cli_sessions_print(destination, u->sessions, u->session_count,
                                   !(u->options.list_all || u->options.all),
                                   mdf_terminal_width(STDOUT_FILENO, 80),
-                                  &u->error);
+                                  u->options.utc, &u->error);
     if (rc == CAI_OK && (u->options.list || u->options.list_all))
       rc = cai_cli_network_registry_print(
           &u->pouch, &u->options, u->options.list_all ? NULL : u->workspace,
