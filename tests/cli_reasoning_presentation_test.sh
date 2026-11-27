@@ -88,12 +88,15 @@ terminal_close
 # An operator document belongs between complete reasoning and answer blocks.
 plan '{"plan":[{"reasoning":["**Holding the summary**\n\nConsider the three"],
   "reasoning_gate":"summary-release","reasoning_tail":["-hour session."],
+  "reasoning_end_gate":"answer-release",
   "pause":true,"pause_text":"The answer covers three","text":"-hour sessions."}]}'
 terminal_start -N
 send 'exercise command ordering\r'; expect 'Consider the'
 send '/model\r'; expect 'Q 1. /model'
 touch "$root/peer/summary-release"
-expect 'Reasoning effort:'; expect 'The answer covers'
+expect 'Reasoning effort:'
+touch "$root/peer/answer-release"
+expect 'The answer covers'
 send '/status\r'; expect 'Q 1. /status'
 release; expect 'Session ID'; expect 'Worked for'
 capture_feed "$root/command-boundaries"

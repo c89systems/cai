@@ -141,6 +141,12 @@ class Peer(http.server.BaseHTTPRequestHandler):
                 self.event('response.reasoning_summary_text.delta',
                            summary_index=index, delta=summary)
             self.event('response.reasoning_summary_part.done', summary_index=index)
+        if item.get('reasoning_end_gate'):
+            self.event('response.reasoning_summary_part.done', summary_index=0)
+            self.event('response.output_item.done', output_index=0,
+                       item={'id': 'rs_fixture', 'type': 'reasoning', 'summary': []})
+            if not wait_gate(item['reasoning_end_gate']):
+                return
         if item.get('pause'):
             marker = item.get('pause_text', 'STREAM in flight\n\n')
             if chat: delta({'role': 'assistant', 'content': marker})
