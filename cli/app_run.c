@@ -3813,12 +3813,13 @@ static int cli_trim_command(cli_state *state, const char *arg,
     count = (size_t)value;
   }
   if (list) {
+    static const char header[] =
+        "## Trim history\n\n`/trim N` removes the N newest entries. "
+        "Each turn includes the user prompt and its response.\n\n"
+        "```text\n0. Keep current history\n";
     /* Use a literal Markdown block so summaries cannot become headings,
      * nested lists, links or terminal escapes. libmdf owns all output. */
-    if (cli_text(
-            state, "## Trim history\n\n```text\n0. Keep current history\n",
-            strlen("## Trim history\n\n```text\n0. Keep current history\n")) !=
-        0)
+    if (cli_text(state, header, sizeof(header) - 1U) != 0)
       return CAI_ERR_TRANSPORT;
     rc = cai_agent_runtime_visit_history(state->runtime, count, cli_trim_row,
                                          state, error);
