@@ -173,7 +173,7 @@ static const cai_app_option options[] = {
     {"--dump-agents", '\0', CAI_APP_OPTIONAL_STRING, "DIR",
      "Export stored agents (default agents/)", 0, 0},
     {"--include-credentials", '\0', CAI_APP_FLAG, NULL,
-     "Include credentials in explicit agent package exports", 0, 0},
+     "Include credentials in agent package exports or private edits", 0, 0},
     {"--from-auth-json", '\0', CAI_APP_STRING, "FILE",
      "Import ChatGPT credentials when publishing an agent", 0, 0},
     {"--no-config", '\0', CAI_APP_FLAG, NULL, "Skip configuration and creation",

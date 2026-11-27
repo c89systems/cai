@@ -41,6 +41,49 @@ static int count_acquire(lc_client *client, const lc_acquire_req *req,
   return real_acquire(client, req, out, error);
 }
 
+static void check_schema_additions(void) {
+  static const char saved[] = "[ui]\nprompt_history_limit = 25\n";
+  static const cai_config_field fields[] = {
+      {"paths", "auth_json", CAI_CONFIG_STRING, "", NULL, NULL, 0U},
+      {"ui", "prompt_history_limit", CAI_CONFIG_INTEGER, "200", NULL, NULL, 0U},
+      {"", "new_global", CAI_CONFIG_BOOL, "true", NULL, NULL, 0U},
+      {"ui", "new_option", CAI_CONFIG_STRING, "new", NULL, NULL, 0U},
+      {"mcp.*", "new_option", CAI_CONFIG_BOOL, "false", NULL, NULL, 0U}};
+  cai_config *schema;
+  cai_error error;
+  cai_sink *sink;
+  char *configured = NULL, *stamp = NULL;
+  size_t length = 0U;
+  FILE *file = open_memstream(&configured, &length);
+  cai_error_init(&error);
+  assert(file != NULL && cai_sink_file(file, 0, &sink, &error) == CAI_OK);
+  assert(cai_config_open_schema(fields, sizeof(fields) / sizeof(fields[0]),
+                                NULL, &schema, &error) == CAI_OK);
+  assert(cai_config_set(schema, "ui", "prompt_history_limit", "25", &error) ==
+         CAI_OK);
+  assert(cai_cli_agent_configuration_additions(schema, NULL, 1, sink, &error) ==
+         CAI_OK);
+  assert(cai_sink_write(sink, saved, sizeof(saved) - 1U, &error) == CAI_OK);
+  assert(cai_cli_agent_configuration_additions(schema, NULL, 0, sink, &error) ==
+         CAI_OK);
+  assert(cai_cli_agent_configuration_schema(schema, &stamp, &error) == CAI_OK);
+  assert(cai_cli_agent_configuration_additions(schema, stamp, 1, sink,
+                                               &error) == CAI_OK);
+  assert(cai_cli_agent_configuration_additions(schema, stamp, 0, sink,
+                                               &error) == CAI_OK);
+  cai_sink_close(sink);
+  assert(fclose(file) == 0);
+  assert(strcmp(configured, "# new_global = true\n[ui]\n"
+                            "prompt_history_limit = 25\n\n"
+                            "[ui]\n# new_option = \"new\"\n\n"
+                            "## Name each server section.\n"
+                            "# [mcp.example]\n# new_option = false\n") == 0);
+  free(configured);
+  free(stamp);
+  cai_config_close(schema);
+  cai_error_cleanup(&error);
+}
+
 static int produce(void *context, cai_sink *sink, cai_error *error) {
   producer_input *input = context;
   int rc;
@@ -392,6 +435,7 @@ int main(int argc, char **argv) {
   fixture *f = calloc(1U, sizeof(*f));
   pthread_t worker;
   assert(argc == 2 && f != NULL);
+  check_schema_additions();
   assert(snprintf(f->root, sizeof(f->root), "%s/stored-agents.XXXXXX",
                   argv[1]) < (int)sizeof(f->root));
   assert(mkdtemp(f->root) != NULL);

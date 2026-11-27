@@ -1084,11 +1084,13 @@ int cai_cli_validate_options(cai_cli_options *options) {
           1 ||
       (options->agent_auth_import != NULL && options->agent_make == NULL) ||
       (options->include_credentials && options->agent_build == NULL &&
-       options->agent_dump == NULL && options->agent_dump_all == NULL)) {
+       options->agent_dump == NULL && options->agent_dump_all == NULL &&
+       options->agent_edit == NULL)) {
     cai_cli_option_error(
         options,
         "select one agent package operation; credential import requires --make "
-        "and credential export requires --build or --dump-agent(s)");
+        "and --include-credentials requires --build, --dump-agent(s), or "
+        "--edit-agent");
     return -1;
   }
   if ((options->agent_build != NULL || options->agent_make != NULL ||

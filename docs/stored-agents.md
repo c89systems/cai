@@ -24,11 +24,16 @@ cai --use engineer -N
 `cai --edit-agent NAME` opens editable text in the local editor and publishes
 a validated change. Publication checks for a conflicting newer revision.
 Reopening preserves uncommented settings, comments, and layout from the last
-saved edit.
+saved edit. Newly introduced settings are added as commented defaults.
 CAI omits saved API keys and native credentials from the edit files. Leave
 `api_key` commented to preserve the saved key, set it under `[client]` to
 replace the key, or set `api_key = ""` to clear it.
-`cai --dump-agent NAME` exports a source copy. Credential export is opt-in.
+Use `cai --edit-agent NAME --include-credentials` to view and change the saved
+values in `CREDENTIALS.ini` and `AUTH.json`. CAI opens these files with mode
+0600 and removes the private edit directory when the edit exits. A blank
+`AUTH.json` preserves the stored OAuth credentials.
+`cai --dump-agent NAME` generates a source copy using the current defaults.
+Use `--include-credentials` to include saved credentials in that export.
 [Providers](providers.md)
 
 ## Instructions and historical export

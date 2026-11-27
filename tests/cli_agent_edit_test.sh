@@ -125,6 +125,58 @@ contains "$root/stderr" 'agent changed while editing'
 run --dump-agent engineer; ok
 contains "$work/engineer/SYSTEM_PROMPT.md" CONCURRENT_VALID_INSTRUCTIONS
 [[ $(requests) == 2 ]]
+rm -rf "$work/engineer"
+
+cat >"$root/credential-editor" <<'EDITOR'
+#!/bin/sh
+set -eu
+test "$#" -eq 5
+directory=${1%/*}
+test "$4" = "$directory/CREDENTIALS.ini"
+test "$5" = "$directory/AUTH.json"
+test "$(stat -c %a "$directory")" = 700
+for file in "$1" "$4" "$5"; do test "$(stat -c %a "$file")" = 600; done
+if grep -Eq '^[[:space:]]*api_key[[:space:]]*=|edit-refresh-token|rotated-refresh-token' "$1"; then exit 91; fi
+case "$CAI_TEST_EDIT_MODE" in
+  rotate)
+    grep -Fxq 'api_key = "edit-private-key"' "$4"
+    jq -e '.tokens.refresh_token == "edit-refresh-token"' "$5" >/dev/null
+    sed -i 's/edit-private-key/rotated-api-key/' "$4"
+    sed -i 's/edit-refresh-token/rotated-refresh-token/' "$5"
+    cp "$5" "$directory/editor-backup"
+    ;;
+  cancel)
+    sed -i 's/rotated-api-key/cancelled-api-key/' "$4"
+    exit 1
+    ;;
+  invalid)
+    sed -i 's/rotated-api-key/rejected-api-key/' "$4"
+    printf '{invalid oauth document\n' >"$5"
+    ;;
+  wrong-setting) printf '\n[client]\nprovider = custom\n' >>"$4" ;;
+  empty)
+    grep -Fxq 'api_key = "layout-private-key"' "$4"
+    test ! -s "$5"
+    ;;
+  *) exit 90 ;;
+esac
+EDITOR
+chmod +x "$root/credential-editor"
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=rotate run --edit-agent engineer --include-credentials; ok
+for mode in cancel invalid wrong-setting; do
+  EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=$mode run --edit-agent engineer --include-credentials; bad
+  [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
+done
+run --include-credentials --dump-agent engineer; ok
+contains "$work/engineer/config.ini" 'api_key = "rotated-api-key"'
+json "$work/engineer/AUTH.json" '.tokens.refresh_token == "rotated-refresh-token"'
+[[ $(stat -c %a "$work/engineer/AUTH.json") == 600 ]]
+[[ ! -e "$work/engineer/CREDENTIALS.ini" ]]
+rm -rf "$work/engineer"
+run --dump-agent engineer; ok
+absent "$work/engineer/config.ini" rotated-api-key
+[[ ! -e "$work/engineer/AUTH.json" ]]
+rm -rf "$work/engineer"
 
 # Reopening an edit preserves explicit defaults, comments and layout.
 run --build "$root/layout"; ok
@@ -156,6 +208,8 @@ EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=invalid run --edit-agent layout;
 for pass in 1 2; do
   EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
 done
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=empty run --edit-agent layout --include-credentials; ok
+EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
 run --include-credentials --dump-agent layout; ok
 contains "$work/layout/config.ini" 'api_key = "layout-private-key"'
 contains "$work/layout/config.ini" 'prompt_history_limit = "200"'
