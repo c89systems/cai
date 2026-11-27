@@ -23,6 +23,9 @@ cai --use engineer -N
 
 `cai --edit-agent NAME` opens editable text in the local editor and publishes
 a validated change. Publication checks for a conflicting newer revision.
+CAI omits saved API keys and native credentials from the edit files. Leave
+`api_key` commented to preserve the saved key, set it under `[client]` to
+replace the key, or set `api_key = ""` to clear it.
 `cai --dump-agent NAME` exports a source copy. Credential export is opt-in.
 [Providers](providers.md)
 

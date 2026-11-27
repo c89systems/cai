@@ -76,7 +76,6 @@ typedef struct agent_package {
   const cai_cli_options *options;
   const char *export_root;
   int global_text;
-  int editing;
   char expected_revision[21], expected_name[65];
 } agent_package;
 
@@ -1266,10 +1265,12 @@ static void clear_output(int root) {
 
 static int export_package(agent_package *package, const char *selected,
                           const char *target, const char *output_name,
-                          cai_error *error) {
+                          cai_config **edit_base, cai_error *error) {
   cai_source *config = NULL;
   cai_config *parsed = NULL;
   char *origin = NULL;
+  int editing = edit_base != NULL;
+  int credentials = !editing && package->options->include_credentials;
   int root = -1, rc;
   rc = selected != NULL ? read_record(&package->repository, selected,
                                       &package->record, error)
@@ -1279,7 +1280,7 @@ static int export_package(agent_package *package, const char *selected,
   if (rc == CAI_OK && selected == NULL)
     rc = write_literal_file(root, "SYSTEM_PROMPT.md", default_prompt, error);
   if (rc == CAI_OK && selected != NULL) {
-    rc = package->editing
+    rc = editing
              ? materialize_editor(&package->repository, &package->record, root,
                                   error)
              : materialize(&package->repository, &package->record, root, error);
@@ -1296,12 +1297,9 @@ static int export_package(agent_package *package, const char *selected,
   if (rc == CAI_OK && config != NULL)
     rc = cai_config_load(parsed, config, origin, error);
   if (rc == CAI_OK)
-    rc = write_configuration(root, parsed, output_name,
-                             package->editing ||
-                                 package->options->include_credentials,
-                             package->editing, error);
-  if (rc == CAI_OK && selected != NULL && !package->editing &&
-      package->options->include_credentials &&
+    rc = write_configuration(root, parsed, output_name, credentials, editing,
+                             error);
+  if (rc == CAI_OK && selected != NULL && credentials &&
       package->record.authentication.kind != LONEJSON_JSON_VALUE_NULL) {
     cai_sink *sink = NULL;
     FILE *file = NULL;
@@ -1337,7 +1335,25 @@ static int export_package(agent_package *package, const char *selected,
   }
   free(origin);
   cai_source_close(config);
-  cai_config_close(parsed);
+  if (rc == CAI_OK && editing)
+    *edit_base = parsed;
+  else
+    cai_config_close(parsed);
+  return rc;
+}
+
+static int retain_secret(void *context, const char *section, const char *key,
+                         const cai_config_field *field,
+                         const char *const *values, size_t count,
+                         cai_error *error) {
+  cai_config *edited = context;
+  size_t i;
+  int rc = CAI_OK;
+  if (field == NULL || (field->flags & CAI_CONFIG_SECRET) == 0U ||
+      cai_config_get(edited, section, key) != NULL)
+    return CAI_OK;
+  for (i = 0U; rc == CAI_OK && i < count; ++i)
+    rc = cai_config_set(edited, section, key, values[i], error);
   return rc;
 }
 
@@ -1359,6 +1375,7 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
                                             &json_error) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &json_error);
   cai_source_close(source);
+  source = NULL;
   if (rc == CAI_OK &&
       (strcmp(record->name, package->expected_name) != 0 ||
        strcmp(record->revision, package->expected_revision) != 0))
@@ -1385,7 +1402,10 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
     }
   }
   if (rc == CAI_OK)
-    rc = attach_file(package, lease, "config.ini", error);
+    rc = cai_cli_stream_source(cai_cli_agent_configuration_write,
+                               package->configuration, NULL, &source, error);
+  if (rc == CAI_OK)
+    rc = attach_source(package, lease, "config.ini", source, 0600, error);
   if (rc == CAI_OK)
     rc = attach_file(package, lease, "SYSTEM_PROMPT.md", error);
   if (rc == CAI_OK && package->global_text)
@@ -1408,6 +1428,7 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
       cai_environment_get(package->options->environment, "TMPDIR");
   const char *edited_name;
   char *tree = NULL, *parent = NULL, *paths[3] = {NULL, NULL, NULL};
+  cai_config *original = NULL;
   char canonical[65];
   struct stat status;
   size_t i;
@@ -1438,8 +1459,7 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "open agent edit parent");
     goto done;
   }
-  package->editing = 1;
-  rc = export_package(package, name, tree, name, error);
+  rc = export_package(package, name, tree, name, &original, error);
   if (rc == CAI_OK) {
     strcpy(package->expected_name, name);
     strcpy(package->expected_revision, package->record.revision);
@@ -1470,6 +1490,13 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
   if (rc == CAI_OK)
     rc =
         cai_config_visit(package->configuration, validate_setting, NULL, error);
+  /* The attachment is serialized directly from the merged configuration.
+   * Omitted secrets exist only in memory until publication checks the revision.
+   */
+  if (rc == CAI_OK)
+    rc = cai_config_visit(original, retain_secret, package->configuration,
+                          error);
+  cai_config_close(original);
   if (rc == CAI_OK) {
     edited_name = cai_config_get(package->configuration, "agent", "name");
     rc = cai_cli_agent_name(edited_name != NULL && *edited_name ? edited_name
@@ -1615,7 +1642,7 @@ static int export_one(void *context, const char *name, cai_error *error) {
   int rc;
   if (asprintf(&target, "%s/%s", package->export_root, name) < 0)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate agent export path");
-  rc = export_package(package, name, target, name, error);
+  rc = export_package(package, name, target, name, NULL, error);
   free(target);
   return rc;
 }
@@ -1755,7 +1782,7 @@ int cai_cli_agent_package_run(const cai_cli_options *options,
     }
     if (rc == CAI_OK)
       rc = export_package(package, fresh ? NULL : selected, path, inferred,
-                          error);
+                          NULL, error);
     if (rc == CAI_OK && printf("Agent source written to %s.\n", path) < 0)
       rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write agent export result");
   }

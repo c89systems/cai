@@ -21,7 +21,10 @@ test "$(stat -c %a "$directory")" = 700
 test "$(stat -c %a "$1")" = 600
 test ! -e "$directory/AUTH.json"
 test ! -e "$directory/tools"
-grep -q edit-private-key "$1"
+if grep -Eq 'edit-private-key|replacement-api-key|edit-refresh-token|^[[:space:]]*api_key[[:space:]]*=' "$1"; then
+  exit 91
+fi
+grep -Fxq '# api_key = ""' "$1"
 test "$(grep -Fxc '[agent]' "$1")" = 1
 test "$(grep -Fxc '[client]' "$1")" = 1
 test "$(grep -Fxc '[env]' "$1")" = 1
@@ -35,10 +38,13 @@ grep -Fxq 'enabled = "false"' "$1"
 printf 'editor backup\n' >"$directory/config.ini.bak"
 mkdir -p "$directory/backups/nested"
 printf 'editor recovery\n' >"$directory/backups/nested/config.ini"
+set_key() { sed -i "s/^# api_key = \"\"$/api_key = \"$1\"/" "$2"; }
 case "$CAI_TEST_EDIT_MODE" in
   save) printf 'EDITED_AGENT_INSTRUCTIONS\n' >"$2"; printf 'EDITED_GLOBAL_INSTRUCTIONS\n' >"$3" ;;
   whitespace) printf ' \n\t\n' >"$3" ;;
-  cancel) exit 1 ;;
+  replace) set_key replacement-api-key "$1" ;;
+  clear) set_key '' "$1" ;;
+  cancel) set_key cancelled-api-key "$1"; exit 1 ;;
   signal) kill -INT $$ ;;
   invalid) printf '[agent]\nunknown_field=true\n' >"$1" ;;
   rename) sed -i 's/name = "engineer"/name = "different"/' "$1" ;;
@@ -64,7 +70,9 @@ endpoint = "http://127.0.0.1:1/disabled"
 INI
 mkdir -p "$root/engineer/files"
 printf 'BUNDLED_UNCHANGED\n' >"$root/engineer/files/resource.txt"
-run --make "$root/engineer"; ok
+token='e30.eyJleHAiOjQxMDI0NDQ4MDB9.fixture'
+jq -n --arg token "$token" '{auth_mode:"chatgpt",tokens:{id_token:$token,access_token:$token,refresh_token:"edit-refresh-token",account_id:"edit-account"}}' >"$root/auth.json"
+run --make "$root/engineer" --from-auth-json "$root/auth.json"; ok
 run --edit-agent engineer; ok
 contains "$root/stdout" 'Updated agent engineer.'
 [[ ! -e $(cat "$CAI_TEST_EDIT_LOG") ]]
@@ -88,9 +96,25 @@ contains "$root/external.md" EXTERNAL_MUST_SURVIVE
 CAI_TEST_EDIT_MODE=whitespace run --edit-agent engineer; ok
 run --include-credentials --dump-agent engineer; ok
 contains "$work/engineer/config.ini" edit-private-key
+absent "$work/engineer/config.ini" cancelled-api-key
+json "$work/engineer/AUTH.json" '.tokens.refresh_token == "edit-refresh-token"'
 contains "$work/engineer/SYSTEM_PROMPT.md" EDITED_AGENT_INSTRUCTIONS
 contains "$work/engineer/files/resource.txt" BUNDLED_UNCHANGED
 [[ ! -e "$work/engineer/AGENTS.md" ]]
+rm -rf "$work/engineer"
+
+CAI_TEST_EDIT_MODE=replace run --edit-agent engineer; ok
+plan '{"plan":["EDITED_KEY_WORKED"]}'
+run --use engineer -Nni second; ok
+contains "$root/stdout" EDITED_KEY_WORKED
+tail -1 "$root/peer/headers.jsonl" >"$root/replacement-headers"
+contains "$root/replacement-headers" 'Bearer replacement-api-key'
+CAI_TEST_EDIT_MODE=clear run --edit-agent engineer; ok
+run --include-credentials --dump-agent engineer; ok
+grep -Fxq 'api_key = ""' "$work/engineer/config.ini"
+absent "$work/engineer/config.ini" replacement-api-key
+absent "$work/engineer/config.ini" edit-private-key
+json "$work/engineer/AUTH.json" '.tokens.refresh_token == "edit-refresh-token"'
 rm -rf "$work/engineer"
 
 export CAI_TEST_EDIT_CLI="$cli" CAI_TEST_EDIT_WORK="$work" CAI_TEST_EDIT_SOURCE="$root/engineer"
@@ -100,7 +124,7 @@ contains "$root/stderr" 'agent changed while editing'
 [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
 run --dump-agent engineer; ok
 contains "$work/engineer/SYSTEM_PROMPT.md" CONCURRENT_VALID_INSTRUCTIONS
-[[ $(requests) == 1 ]]
+[[ $(requests) == 2 ]]
 
 # Vim's ordinary argument list refuses :q while files remain unopened.
 # Open the full edit in tabs without changing the configured editor arguments.
