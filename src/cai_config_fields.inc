@@ -88,7 +88,8 @@ F("response", "max_output_tokens", INT, AGENT, max_output_tokens, 0, NULL,
 F("response", "max_tool_calls", INT, AGENT, max_tool_calls, 0, NULL,
   "Maximum tool calls; zero leaves unset.")
 F("response", "disable_parallel_tool_calls", BOOL, AGENT,
-  disable_parallel_tool_calls, 0, NULL, "Disable parallel calls.")
+  disable_parallel_tool_calls, 0, NULL,
+  "Ask the provider for at most one tool call per response.")
 F("response", "session_continuity", CONTINUITY, AGENT, session_continuity, 0,
   "auto|server|client", "Continuation strategy.")
 F("response", "disable_auto_compaction", BOOL, AGENT, disable_auto_compaction,
@@ -124,6 +125,14 @@ F("session_limits", "max_total_tokens", I64, AGENT,
 F("session_limits", "max_spend_usd", REAL, AGENT,
   session_usage_limits.max_spend_usd, 0, NULL,
   "Session estimated USD limit; zero disables.")
+F("agent", "parallel_tool_execution", BOOL, RUNTIME, parallel_tool_execution, 0,
+  NULL, "Allow eligible local tools to execute concurrently.")
+F("agent", "max_tool_calls_per_round", INT, RUNTIME, max_tool_calls_per_round,
+  0, NULL,
+  "Maximum local tool calls per ordinary response; zero is unrestricted.")
+F("agent", "diagnostic_max_tool_calls_per_round", INT, RUNTIME,
+  diagnostic_max_tool_calls_per_round, 0, NULL,
+  "Maximum local tool calls per diagnostic response; zero is unrestricted.")
 F("agent", "preset", STR, RUNTIME, preset, 0, "smith|smith-review",
   "Agent preset; empty selects Smith.")
 F("agent", "identity", STR, RUNTIME, agent_identity, 0, NULL,

@@ -3904,6 +3904,12 @@ static int cai_lua_client_new_smith_runtime_common(lua_State *L,
       cai_lua_opt_size_field(L, 2, "steering_queue_limit", 0U);
   config.turn_queue_limit =
       cai_lua_opt_size_field(L, 2, "turn_queue_limit", 0U);
+  config.parallel_tool_execution =
+      cai_lua_opt_bool_field(L, 2, "parallel_tool_execution", 0);
+  config.max_tool_calls_per_round =
+      cai_lua_opt_int_field(L, 2, "max_tool_calls_per_round", 0);
+  config.diagnostic_max_tool_calls_per_round =
+      cai_lua_opt_int_field(L, 2, "diagnostic_max_tool_calls_per_round", 0);
   config.logger_disabled = cai_lua_opt_bool_field(L, 2, "logger_disabled", 0);
   if (config.workspace_directory == NULL ||
       config.workspace_directory[0] == '\0') {
@@ -6550,6 +6556,8 @@ static void cai_lua_run_options_from_table(lua_State *L, int index,
                                                    options->max_tool_rounds);
   options->max_tool_calls_per_round = cai_lua_opt_int_field(
       L, index, "max_tool_calls_per_round", options->max_tool_calls_per_round);
+  options->parallel_tool_execution =
+      cai_lua_opt_bool_field(L, index, "parallel_tool_execution", 0);
   options->disable_tool_auto_run = cai_lua_opt_int_field(
       L, index, "disable_tool_auto_run", options->disable_tool_auto_run);
   options->tool_output_memory_limit = cai_lua_opt_size_field(

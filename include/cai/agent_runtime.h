@@ -876,6 +876,12 @@ typedef struct cai_agent_runtime_config {
    * the user must explicitly request or permit a loop. Not inherited by
    * children; unavailable to isolated reviewers. */
   int enable_review_and_fix;
+  /** Non-zero allows eligible local tools to execute concurrently. */
+  int parallel_tool_execution;
+  /** Maximum local calls per ordinary response; zero is unrestricted. */
+  int max_tool_calls_per_round;
+  /** Maximum local calls per diagnostic response; zero is unrestricted. */
+  int diagnostic_max_tool_calls_per_round;
 } cai_agent_runtime_config;
 
 /** Initialize a zero-defaultable runtime configuration. */

@@ -704,6 +704,7 @@ if(CAI_BUILD_TESTS)
     view_image_tool
     agent_searxng_tool_auto_run
     agent_multi_tool_auto_run
+    parallel_tool_execution
     agent_tool_auto_round_limit
     agent_tool_auto_default_unbounded
     agent_tool_error_output_continues

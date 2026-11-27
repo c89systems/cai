@@ -371,7 +371,7 @@ typedef struct cai_agent_config {
   int max_output_tokens;
   /** Maximum tool calls; zero leaves unset. */
   int max_tool_calls;
-  /** Non-zero disables parallel tool calls. */
+  /** Non-zero asks the provider for at most one tool call per response. */
   int disable_parallel_tool_calls;
   /** CAI_SESSION_CONTINUITY_* mode; cai_agent_config_init defaults to AUTO. */
   int session_continuity;
@@ -577,6 +577,8 @@ typedef struct cai_run_options {
   cai_tool_round_completed_fn tool_round_durable;
   /** Context passed to tool_round_durable. */
   void *tool_round_durable_context;
+  /** Non-zero allows eligible local tools to execute concurrently. */
+  int parallel_tool_execution;
 } cai_run_options;
 
 /** Source read callback. Returns bytes read, 0 for EOF or error. */

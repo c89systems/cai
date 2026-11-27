@@ -25858,7 +25858,7 @@ static void test_smith_profile(test_state *state) {
       "As Vectis Agent Smith",
       "\"effort\":\"medium\"",
       "\"summary\":\"auto\"",
-      "\"parallel_tool_calls\":false",
+      "\"parallel_tool_calls\":true",
       "\"name\":\"read_file\"",
       "\"name\":\"list_files\"",
       "\"name\":\"apply_patch\"",
@@ -26289,8 +26289,8 @@ static void test_smith_profile(test_state *state) {
                CAI_SESSION_CONTINUITY_CLIENT_HISTORY);
     expect_int(state, "smith_local_history",
                CAI_AGENT_IMPL(agent)->local_history_enabled, 1L);
-    expect_int(state, "smith_serial_tools",
-               CAI_AGENT_IMPL(agent)->parallel_tool_calls, 0L);
+    expect_int(state, "smith_provider_tool_batches",
+               CAI_AGENT_IMPL(agent)->parallel_tool_calls, 1L);
     expect_int(state, "smith_auto_compaction_disabled",
                CAI_AGENT_IMPL(agent)->auto_compact, 0L);
     expect_str(state, "smith_default_reasoning_summary",
@@ -41248,6 +41248,213 @@ static void test_agent_multi_tool_auto_run(test_state *state) {
   }
 }
 
+typedef struct parallel_tool_test {
+  pthread_mutex_t lock;
+  pthread_cond_t changed;
+  pthread_t owner;
+  unsigned int entered;
+  unsigned int finished;
+  unsigned int starts;
+  unsigned int outputs;
+  int parallel;
+  int invalid_order;
+} parallel_tool_test;
+
+static int test_parallel_tool(void *context, const char *arguments,
+                              cai_sink *output, cai_error *error) {
+  parallel_tool_test *test = context;
+  struct timespec deadline;
+  int step = arguments[0] - '0';
+  unsigned int bit;
+  unsigned int preceding;
+  int rc;
+
+  if (step < 1 || step > 5)
+    return cai_set_error(error, CAI_ERR_INVALID, "expected a tool step");
+  bit = 1U << step;
+  preceding = test->parallel ? (step < 3    ? 0U
+                                : step == 3 ? 6U
+                                            : 14U)
+                             : bit - 2U;
+  clock_gettime(CLOCK_REALTIME, &deadline);
+  deadline.tv_sec += 2;
+  pthread_mutex_lock(&test->lock);
+  if ((test->finished & preceding) != preceding ||
+      ((!test->parallel || step == 3) &&
+       (test->finished != preceding ||
+        !pthread_equal(test->owner, pthread_self()))))
+    test->invalid_order = 1;
+  test->entered |= bit;
+  pthread_cond_broadcast(&test->changed);
+  /* Require simultaneous dispatch and reverse completion in both pairs. */
+  if (test->parallel && step != 3) {
+    while ((step == 1 || step == 4) ? !(test->finished & (bit << 1U))
+                                    : !(test->entered & (bit >> 1U))) {
+      if (pthread_cond_timedwait(&test->changed, &test->lock, &deadline) != 0) {
+        test->invalid_order = 1;
+        break;
+      }
+    }
+  }
+  rc = step == 2 ? cai_set_error(error, CAI_ERR_INVALID, "probe failed")
+                 : cai_sink_write(output, arguments, strlen(arguments), error);
+  test->finished |= bit;
+  pthread_cond_broadcast(&test->changed);
+  pthread_mutex_unlock(&test->lock);
+  return rc;
+}
+
+static int test_parallel_tool_event(void *context, const cai_tool_event *event,
+                                    cai_error *error) {
+  parallel_tool_test *test = context;
+  unsigned int step = (unsigned int)(event->call_id[0] - '0');
+  (void)error;
+
+  if (!pthread_equal(test->owner, pthread_self()))
+    test->invalid_order = 1;
+  if (event->type == CAI_TOOL_EVENT_START) {
+    if (step != ++test->starts)
+      test->invalid_order = 1;
+  } else {
+    if (step != ++test->outputs ||
+        event->type !=
+            (step == 2U ? CAI_TOOL_EVENT_ERROR : CAI_TOOL_EVENT_OUTPUT))
+      test->invalid_order = 1;
+  }
+  return CAI_OK;
+}
+
+static void test_parallel_tool_execution(test_state *state) {
+#define CALL(step, name)                                                       \
+  "{\"type\":\"function_call\",\"id\":\"fc_" step "\",\"call_id\":\"" step     \
+  "\",\"name\":\"" name "\",\"arguments\":\"" step "\"}"
+#define SSE_CALL(index, step, name)                                            \
+  "data: {\"type\":\"response.output_item.done\",\"output_index\":" index      \
+  ",\"item\":" CALL(step, name) "}\n\n"
+  static const char tool_response[] =
+      "{\"id\":\"resp_parallel\",\"status\":\"completed\",\"output\":"
+      "[" CALL("1", "probe") "," CALL("2", "probe") "," CALL(
+          "3", "exclusive") "," CALL("4", "probe") "," CALL("5", "probe") "]}";
+  static const char stream_prefix[] = SSE_CALL("1", "2", "probe")
+      SSE_CALL("0", "1", "probe") SSE_CALL("2", "3", "exclusive");
+  static const char stream_suffix[] = SSE_CALL("4", "5", "probe") SSE_CALL(
+      "3", "4", "probe") "data: {\"type\":\"response.completed\",\"response\":{"
+                         "\"id\":\"resp_parallel\",\"status\":\"completed\","
+                         "\"usage\":{\"input_tokens\":10,\"output_tokens\":5,"
+                         "\"total_tokens\":15}}}\n\n";
+#undef SSE_CALL
+#undef CALL
+  static const char answer[] =
+      "{\"id\":\"resp_done\",\"status\":\"completed\",\"output\":["
+      "{\"type\":\"message\",\"content\":[{\"type\":\"output_text\","
+      "\"text\":\"done\"}]}]}";
+  static const char answer_stream[] =
+      "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\n"
+      "data: {\"type\":\"response.completed\",\"response\":{"
+      "\"id\":\"resp_done\",\"status\":\"completed\","
+      "\"usage\":{\"input_tokens\":15,\"output_tokens\":1,\"total_tokens\":16}}"
+      "}\n\n";
+  static const char *provider_option[] = {"\"parallel_tool_calls\":true"};
+  static const char *results[] = {
+      "\"call_id\":\"1\",\"output\":\"1\"",
+      "\"call_id\":\"2\",\"output\":\"{\\\"ok\\\":false,"
+      "\\\"error\\\":{\\\"message\\\":\\\"probe failed\\\"",
+      "\"call_id\":\"3\",\"output\":\"3\"",
+      "\"call_id\":\"4\",\"output\":\"4\"",
+      "\"call_id\":\"5\",\"output\":\"5\""};
+  static const char schema[] = "{\"type\":\"object\",\"properties\":{}}";
+  char tool_stream[sizeof(stream_prefix) + sizeof(stream_suffix)];
+  int mode;
+
+  snprintf(tool_stream, sizeof(tool_stream), "%s%s", stream_prefix,
+           stream_suffix);
+  for (mode = 0; mode < 3; mode++) {
+    int streaming = mode == 2;
+    const char *name = mode == 0   ? "serial_tools"
+                       : streaming ? "stream_parallel_tools"
+                                   : "parallel_tools";
+    mock_http_expectation script[2];
+    parallel_tool_test test;
+    http_mock_client mock;
+    cai_agent_config config;
+    cai_run_options options;
+    cai_stream_sinks sinks;
+    cai_agent *agent = NULL;
+    cai_session *session = NULL;
+    cai_response *response = NULL;
+    cai_error *error = &mock.error;
+    int rc;
+
+    memset(script, 0, sizeof(script));
+    script[0].request_prefix = "POST /v1/responses HTTP/";
+    script[0].required = provider_option;
+    script[0].required_count = 1U;
+    script[0].content_type =
+        streaming ? "text/event-stream" : "application/json";
+    script[0].body = streaming ? tool_stream : tool_response;
+    script[1].required = results;
+    script[1].request_prefix = script[0].request_prefix;
+    script[1].required_count = sizeof(results) / sizeof(results[0]);
+    script[1].content_type = script[0].content_type;
+    script[1].body = streaming ? answer_stream : answer;
+    memset(&test, 0, sizeof(test));
+    test.owner = pthread_self();
+    test.parallel = mode != 0;
+    if (pthread_mutex_init(&test.lock, NULL) != 0) {
+      test_fail(state, name, "initialize tool gate lock");
+      return;
+    }
+    if (pthread_cond_init(&test.changed, NULL) != 0) {
+      test_fail(state, name, "initialize tool gate condition");
+      pthread_mutex_destroy(&test.lock);
+      return;
+    }
+    if (http_mock_client_open_script(state, name, script, 2U, &mock) != 0) {
+      pthread_cond_destroy(&test.changed);
+      pthread_mutex_destroy(&test.lock);
+      return;
+    }
+    cai_agent_config_init(&config);
+    config.model = CAI_MODEL_GPT_5_NANO;
+    cai_run_options_init(&options);
+    if (test.parallel)
+      options.parallel_tool_execution = 1;
+    options.tool_event = test_parallel_tool_event;
+    options.tool_event_context = &test;
+    cai_stream_sinks_init(&sinks);
+    rc = cai_client_new_agent(mock.client, &config, &agent, error);
+    if (rc == CAI_OK)
+      rc = cai_agent_register_raw_tool(agent, "probe", "Parallel test tool",
+                                       schema, 0, test_parallel_tool, &test,
+                                       error);
+    if (rc == CAI_OK)
+      cai_tool_registry_mark_parallel(CAI_AGENT_IMPL(agent)->tools, "probe");
+    if (rc == CAI_OK)
+      rc = cai_agent_register_raw_tool(agent, "exclusive",
+                                       "Exclusive test tool", schema, 0,
+                                       test_parallel_tool, &test, error);
+    if (rc == CAI_OK)
+      rc = cai_agent_new_session(agent, &session, error);
+    if (rc == CAI_OK)
+      rc = cai_session_add_user_text(session, "Run the batch", error);
+    if (rc == CAI_OK)
+      rc = streaming
+               ? cai_session_stream_auto(session, &options, &sinks, error)
+               : cai_session_run_auto(session, &options, &response, error);
+    if (rc != CAI_OK)
+      test_fail(state, name, error->message);
+    expect_int(state, "parallel_tool_calls_finished", test.finished, 62L);
+    expect_int(state, "parallel_tool_output_count", test.outputs, 5L);
+    expect_int(state, "parallel_tool_batch_order", test.invalid_order, 0L);
+    cai_response_destroy(response);
+    cai_session_destroy(session);
+    cai_agent_destroy(agent);
+    http_mock_client_close(state, name, &mock);
+    pthread_cond_destroy(&test.changed);
+    pthread_mutex_destroy(&test.lock);
+  }
+}
+
 static void test_agent_tool_auto_round_limit(test_state *state) {
   static const char schema[] = "{\"type\":\"object\",\"properties\":{}}";
   int pipe_fds[2];
@@ -55098,6 +55305,7 @@ static const test_entry test_entries[] = {
     {"view_image_tool", test_view_image_tool},
     {"agent_searxng_tool_auto_run", test_agent_searxng_tool_auto_run},
     {"agent_multi_tool_auto_run", test_agent_multi_tool_auto_run},
+    {"parallel_tool_execution", test_parallel_tool_execution},
     {"agent_tool_auto_round_limit", test_agent_tool_auto_round_limit},
     {"agent_tool_auto_default_unbounded",
      test_agent_tool_auto_default_unbounded},

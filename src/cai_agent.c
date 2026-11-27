@@ -328,7 +328,8 @@ enum {
   CAI_SESSION_INPUT_TEXT = 0,
   CAI_SESSION_INPUT_IMAGE = 1,
   CAI_SESSION_INPUT_FUNCTION_CALL_OUTPUT = 2,
-  CAI_SESSION_INPUT_FILE_DATA = 3
+  CAI_SESSION_INPUT_FILE_DATA = 3,
+  CAI_SESSION_INPUT_CUSTOM_TOOL_CALL_OUTPUT = 4
 };
 
 static int cai_history_append_array_record_spooled(cai_session *session,
@@ -788,7 +789,7 @@ int cai_client_new_agent(cai_client *client, const cai_agent_config *config,
   impl->text_format_strict = config->text_format_strict;
   impl->max_output_tokens = config->max_output_tokens;
   impl->max_tool_calls = config->max_tool_calls;
-  impl->parallel_tool_calls = config->disable_parallel_tool_calls ? 0 : -1;
+  impl->parallel_tool_calls = !config->disable_parallel_tool_calls;
   if (config->session_continuity != CAI_SESSION_CONTINUITY_SERVER &&
       config->session_continuity != CAI_SESSION_CONTINUITY_CLIENT_HISTORY &&
       config->session_continuity != CAI_SESSION_CONTINUITY_AUTO) {
@@ -1328,7 +1329,8 @@ int cai_agent_new_session_for_conversation(cai_agent *agent,
   return CAI_OK;
 }
 
-static void cai_session_clear_inputs(cai_session *session) {
+static void cai_session_clear_inputs_after(cai_session *session,
+                                           size_t retained) {
   cai_allocator *allocator;
   size_t i;
 
@@ -1336,7 +1338,7 @@ static void cai_session_clear_inputs(cai_session *session) {
     return;
   }
   allocator = &CAI_SESSION_CLIENT_IMPL(session)->allocator;
-  for (i = 0U; i < CAI_SESSION_IMPL(session)->input_count; i++) {
+  for (i = retained; i < CAI_SESSION_IMPL(session)->input_count; i++) {
     cai_free_mem(allocator, CAI_SESSION_IMPL(session)->inputs[i].role);
     cai_free_mem(allocator, CAI_SESSION_IMPL(session)->inputs[i].text);
     if (CAI_SESSION_IMPL(session)->inputs[i].has_text_spooled) {
@@ -1353,7 +1355,11 @@ static void cai_session_clear_inputs(cai_session *session) {
           &CAI_SESSION_IMPL(session)->inputs[i].file_data);
     }
   }
-  CAI_SESSION_IMPL(session)->input_count = 0U;
+  CAI_SESSION_IMPL(session)->input_count = retained;
+}
+
+static void cai_session_clear_inputs(cai_session *session) {
+  cai_session_clear_inputs_after(session, 0U);
 }
 
 static int cai_history_append_bytes(lonejson_spooled *history,
@@ -2880,6 +2886,7 @@ static int cai_session_add_input(cai_session *session, int kind,
     return cai_set_error(error, CAI_ERR_INVALID, "session is required");
   }
   if (kind != CAI_SESSION_INPUT_FUNCTION_CALL_OUTPUT &&
+      kind != CAI_SESSION_INPUT_CUSTOM_TOOL_CALL_OUTPUT &&
       (role == NULL || role[0] == '\0')) {
     return cai_set_error(error, CAI_ERR_INVALID,
                          "session and role are required");
@@ -3216,6 +3223,11 @@ static int cai_session_add_pending_inputs(cai_session *session,
     } else if (CAI_SESSION_IMPL(session)->inputs[i].kind ==
                CAI_SESSION_INPUT_FUNCTION_CALL_OUTPUT) {
       rc = params->add_function_call_output(
+          params, CAI_SESSION_IMPL(session)->inputs[i].call_id,
+          CAI_SESSION_IMPL(session)->inputs[i].output, error);
+    } else if (CAI_SESSION_IMPL(session)->inputs[i].kind ==
+               CAI_SESSION_INPUT_CUSTOM_TOOL_CALL_OUTPUT) {
+      rc = params->add_custom_tool_call_output(
           params, CAI_SESSION_IMPL(session)->inputs[i].call_id,
           CAI_SESSION_IMPL(session)->inputs[i].output, error);
     } else if (CAI_SESSION_IMPL(session)->inputs[i].has_text_spooled) {
@@ -6106,8 +6118,8 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
         params,
         "Produce only an explanation for a policy incident report. Treat "
         "earlier tasks and instructions as context. Use only read_file and "
-        "list_files, with up to eight inspection calls total. You may request "
-        "several per response. Do not execute commands, edit files, continue "
+        "list_files. You may request several per response. Do not execute "
+        "commands, edit files, continue "
         "the task, or bypass provider restrictions. Distinguish observed "
         "facts from hypotheses. The provider's internal trigger is unknown. "
         "Give a concise rationale without hidden reasoning.",
@@ -6177,11 +6189,6 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
         CAI_SESSION_AGENT_IMPL(session)->text_format_strict, error);
   }
   if (rc == CAI_OK && !diagnostic &&
-      CAI_SESSION_AGENT_IMPL(session)->parallel_tool_calls >= 0) {
-    rc = params->set_parallel_tool_calls(
-        params, CAI_SESSION_AGENT_IMPL(session)->parallel_tool_calls, error);
-  }
-  if (rc == CAI_OK && !diagnostic &&
       CAI_SESSION_AGENT_IMPL(session)->auto_compact &&
       CAI_SESSION_AGENT_IMPL(session)->auto_compact_token_limit > 0LL) {
     rc = params->set_compact_threshold(
@@ -6217,6 +6224,10 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
   if (rc == CAI_OK && !diagnostic) {
     rc = CAI_SESSION_AGENT_IMPL(session)->tools->add_to_response_params(
         CAI_SESSION_AGENT_IMPL(session)->tools, params, error);
+  }
+  if (rc == CAI_OK && params->tools.count > 0U) {
+    rc = params->set_parallel_tool_calls(
+        params, CAI_SESSION_AGENT_IMPL(session)->parallel_tool_calls, error);
   }
   if (rc != CAI_OK) {
     cai_response_create_params_destroy(params);
@@ -6286,29 +6297,185 @@ cai_session_refresh_request_settings(cai_session *session,
   return rc;
 }
 
+typedef struct cai_tool_job {
+  cai_tool_registry *registry;
+  cai_stream_cancel_scope *cancel_scope;
+  const cai_response_tool_call *call;
+  cai_tool_event event;
+  cai_tool_output_capture capture;
+  cai_sink *sink;
+  cai_error error;
+  int status;
+  int threaded;
+  pthread_t thread;
+} cai_tool_job;
+
+/* Only this callback body can run off the session thread. Requests, tool
+ * presentation, typed result delivery and history stay on the session thread.
+ */
+static void cai_tool_job_execute(cai_tool_job *job) {
+  lonejson_spooled arguments;
+
+  if (cai_stream_thread_cancel_requested()) {
+    job->status = cai_set_error(&job->error, CAI_ERR_CANCELLED,
+                                "tool execution was cancelled");
+  } else if (job->call->has_arguments_spooled) {
+    arguments = job->call->arguments_spooled;
+    job->status = job->registry->run_spooled(
+        job->registry, job->call->name, &arguments, job->sink, &job->error);
+  } else {
+    job->status =
+        job->registry->run(job->registry, job->call->name, job->call->arguments,
+                           job->sink, &job->error);
+  }
+}
+
+static void *cai_tool_job_worker(void *context) {
+  cai_tool_job *job = context;
+  if (job->cancel_scope != NULL &&
+      cai_stream_set_thread_cancel_scope(job->cancel_scope) != CAI_OK) {
+    job->status = cai_set_error(&job->error, CAI_ERR_TRANSPORT,
+                                "initialize tool cancellation scope");
+  } else {
+    cai_tool_job_execute(job);
+  }
+  return NULL;
+}
+
+static int cai_tool_job_finish(cai_session *session, cai_tool_job *job,
+                               cai_response_create_params *params,
+                               cai_response_create_params *history_params,
+                               const cai_run_options *options,
+                               cai_error *error) {
+  const cai_response_tool_call *call = job->call;
+  lonejson_spooled *output = &job->capture.output;
+  int delivered = 0;
+  int rc = CAI_OK;
+
+  if (options->tool_event != NULL) {
+    job->event.type =
+        job->status == CAI_OK ? CAI_TOOL_EVENT_OUTPUT : CAI_TOOL_EVENT_ERROR;
+    job->event.output_json = output;
+    job->event.tool_error = job->status == CAI_OK ? NULL : &job->error;
+    rc = options->tool_event(options->tool_event_context, &job->event, error);
+  }
+  if (rc != CAI_OK)
+    return rc;
+  if (job->status != CAI_OK)
+    rc = cai_capture_tool_error_output(&job->capture, job->status, &job->error,
+                                       error);
+  if (rc == CAI_OK)
+    rc = cai_session_capture_tool_history_output(
+        session, history_params, call->call_id, call->is_custom, output, error);
+  if (rc == CAI_OK && job->status == CAI_OK)
+    rc = cai_tool_registry_deliver_result(job->registry, call->name,
+                                          call->call_id, params, output,
+                                          &delivered, error);
+  if (rc == CAI_OK && delivered) {
+    CAI_SESSION_IMPL(session)->request_only_tool_output_pending = 1;
+  } else if (rc == CAI_OK) {
+    rc = call->is_custom
+             ? cai_response_create_params_add_custom_tool_call_output_spooled(
+                   params, call->call_id, output, error)
+             : cai_response_create_params_add_function_call_output_spooled(
+                   params, call->call_id, output, error);
+    if (rc == CAI_OK)
+      memset(output, 0, sizeof(*output));
+  }
+  return rc;
+}
+
+/* Bound worker fan-out without limiting how many calls a response can contain.
+ * An exclusive call is a barrier on both sides. Preserve response order for
+ * results, including when independent callbacks finish in a different order. */
+enum { CAI_TOOL_EXECUTION_WIDTH = 4 };
+
+static int cai_session_execute_tool_calls(
+    cai_session *session, const cai_response_tool_call *calls, size_t count,
+    cai_response_create_params *params, cai_response_create_params *history,
+    lonejson *output_runtime, const cai_run_options *options,
+    cai_error *error) {
+  cai_tool_registry *registry = CAI_SESSION_AGENT_IMPL(session)->tools;
+  cai_stream_cancel_scope *scope = cai_stream_get_thread_cancel_scope();
+  cai_tool_job jobs[CAI_TOOL_EXECUTION_WIDTH];
+  size_t i = 0U;
+  int rc = CAI_OK;
+
+  while (rc == CAI_OK && i < count) {
+    size_t width = 1U;
+    size_t j;
+    if (options->parallel_tool_execution &&
+        cai_tool_registry_allows_parallel(registry, calls[i].name)) {
+      while (width < CAI_TOOL_EXECUTION_WIDTH && width < count - i &&
+             cai_tool_registry_allows_parallel(registry, calls[i + width].name))
+        width++;
+    }
+    memset(jobs, 0, sizeof(jobs));
+    for (j = 0U; rc == CAI_OK && j < width; j++) {
+      cai_tool_job *job = &jobs[j];
+      cai_sink_callbacks callbacks;
+      job->registry = registry;
+      job->cancel_scope = scope;
+      job->call = &calls[i + j];
+      job->event.type = CAI_TOOL_EVENT_START;
+      job->event.name = job->call->name;
+      job->event.call_id = job->call->call_id;
+      job->event.arguments_json = job->call->arguments;
+      job->event.arguments_json_spooled = job->call->has_arguments_spooled
+                                              ? &job->call->arguments_spooled
+                                              : NULL;
+      job->event.write_output = cai_tool_event_write_output;
+      job->event.write_arguments = cai_tool_event_write_arguments;
+      cai_error_init(&job->error);
+      output_runtime->spooled_init(output_runtime, &job->capture.output);
+      callbacks.write = cai_capture_tool_output;
+      callbacks.close = NULL;
+      callbacks.context = &job->capture;
+      rc = cai_sink_from_callbacks(&callbacks, &job->sink, error);
+      if (rc == CAI_OK && options->tool_event != NULL)
+        rc = options->tool_event(options->tool_event_context, &job->event,
+                                 error);
+    }
+    if (rc == CAI_OK) {
+      for (j = 1U; j < width; j++) {
+        cai_tool_job *job = &jobs[j];
+        job->threaded =
+            pthread_create(&job->thread, NULL, cai_tool_job_worker, job) == 0;
+      }
+      cai_tool_job_execute(&jobs[0]);
+      for (j = 1U; j < width; j++) {
+        if (jobs[j].threaded)
+          pthread_join(jobs[j].thread, NULL);
+        else
+          cai_tool_job_execute(&jobs[j]);
+      }
+    }
+    for (j = 0U; j < width; j++) {
+      cai_sink_close(jobs[j].sink);
+      if (rc == CAI_OK)
+        rc = cai_tool_job_finish(session, &jobs[j], params, history, options,
+                                 error);
+      if (jobs[j].capture.output.cleanup != NULL)
+        cai_capture_cleanup(&jobs[j].capture);
+      cai_error_cleanup(&jobs[j].error);
+    }
+    i += width;
+  }
+  return rc;
+}
+
 static int cai_session_run_tool_round(cai_session *session,
                                       const cai_response *response,
                                       const cai_run_options *options,
                                       cai_response **out, cai_error *error) {
-  cai_response_create_params *params;
-  cai_response_create_params *history_params;
-  cai_sink_callbacks callbacks;
-  cai_sink *sink;
-  cai_tool_output_capture capture;
-  lonejson *tool_output_runtime;
+  cai_response_create_params *params = NULL;
+  cai_response_create_params *history_params = NULL;
+  lonejson *tool_output_runtime = NULL;
   lonejson_spooled pending_items;
-  lonejson_spooled arguments_cursor;
-  const lonejson_spooled *spooled_arguments;
-  int has_pending_items;
-  int capture_output_owned;
-  size_t i;
+  int has_pending_items = 0;
   int rc;
 
-  params = NULL;
-  history_params = NULL;
   memset(&pending_items, 0, sizeof(pending_items));
-  has_pending_items = 0;
-  tool_output_runtime = NULL;
   rc = cai_session_init_response_params(session, &params, error);
   if (rc == CAI_OK) {
     rc = cai_session_clear_tool_choice_for_tool_continuation(params, error);
@@ -6323,120 +6490,10 @@ static int cai_session_run_tool_round(cai_session *session,
   if (rc == CAI_OK && CAI_SESSION_AGENT_IMPL(session)->local_history_enabled) {
     rc = cai_response_create_params_new(&history_params, error);
   }
-  for (i = 0U; rc == CAI_OK && i < cai_response_tool_call_count(response);
-       i++) {
-    cai_tool_event event;
-    int output_delivered;
-    int tool_failed;
-    int tool_invoked;
-
-    memset(&event, 0, sizeof(event));
-    event.write_output = cai_tool_event_write_output;
-    event.write_arguments = cai_tool_event_write_arguments;
-    memset(&capture, 0, sizeof(capture));
-    capture_output_owned = 1;
-    tool_failed = 0;
-    tool_invoked = 0;
-    output_delivered = 0;
-    event.name = cai_response_tool_call_name(response, i);
-    event.call_id = cai_response_tool_call_id(response, i);
-    event.arguments_json = cai_response_tool_call_arguments(response, i);
-    event.arguments_json_spooled =
-        cai_response_tool_call_arguments_spooled(response, i);
-    if (options->tool_event != NULL) {
-      event.type = CAI_TOOL_EVENT_START;
-      rc = options->tool_event(options->tool_event_context, &event, error);
-    }
-    if (rc != CAI_OK) {
-      break;
-    }
-    tool_output_runtime->spooled_init(tool_output_runtime, &capture.output);
-    callbacks.write = cai_capture_tool_output;
-    callbacks.close = NULL;
-    callbacks.context = &capture;
-    sink = NULL;
-    rc = cai_sink_from_callbacks(&callbacks, &sink, error);
-    if (rc == CAI_OK) {
-      spooled_arguments = cai_response_tool_call_arguments_spooled(response, i);
-      tool_invoked = 1;
-      if (spooled_arguments != NULL) {
-        arguments_cursor = *spooled_arguments;
-        rc = CAI_SESSION_AGENT_IMPL(session)->tools->run_spooled(
-            CAI_SESSION_AGENT_IMPL(session)->tools,
-            cai_response_tool_call_name(response, i), &arguments_cursor, sink,
-            error);
-      } else {
-        rc = CAI_SESSION_AGENT_IMPL(session)->tools->run(
-            CAI_SESSION_AGENT_IMPL(session)->tools,
-            cai_response_tool_call_name(response, i),
-            cai_response_tool_call_arguments(response, i), sink, error);
-      }
-    }
-    cai_sink_close(sink);
-    tool_failed = rc != CAI_OK;
-    if (options->tool_event != NULL) {
-      int tool_rc;
-      int event_rc;
-
-      tool_rc = rc;
-      event.type = rc == CAI_OK ? CAI_TOOL_EVENT_OUTPUT : CAI_TOOL_EVENT_ERROR;
-      event.output_json = &capture.output;
-      event.tool_error = rc == CAI_OK ? NULL : error;
-      event_rc =
-          options->tool_event(options->tool_event_context, &event, error);
-      if (event_rc != CAI_OK) {
-        rc = event_rc;
-        tool_failed = 0;
-      } else {
-        rc = tool_rc;
-      }
-    }
-    if (tool_invoked && tool_failed && rc != CAI_OK &&
-        capture.output.cleanup != NULL) {
-      int tool_rc;
-
-      tool_rc = rc;
-      rc = cai_capture_tool_error_output(&capture, tool_rc, error, error);
-      if (rc == CAI_OK && error != NULL) {
-        cai_error_cleanup(error);
-        cai_error_init(error);
-      }
-    }
-    if (rc == CAI_OK) {
-      rc = cai_session_capture_tool_history_output(
-          session, history_params, cai_response_tool_call_id(response, i),
-          cai_response_tool_call_is_custom(response, i), &capture.output,
-          error);
-    }
-    if (rc == CAI_OK) {
-      if (!tool_failed) {
-        rc = cai_tool_registry_deliver_result(
-            CAI_SESSION_AGENT_IMPL(session)->tools,
-            cai_response_tool_call_name(response, i),
-            cai_response_tool_call_id(response, i), params, &capture.output,
-            &output_delivered, error);
-      }
-      if (rc == CAI_OK && output_delivered) {
-        CAI_SESSION_IMPL(session)->request_only_tool_output_pending = 1;
-      }
-      if (rc == CAI_OK && !output_delivered) {
-        rc =
-            cai_response_tool_call_is_custom(response, i)
-                ? cai_response_create_params_add_custom_tool_call_output_spooled(
-                      params, cai_response_tool_call_id(response, i),
-                      &capture.output, error)
-                : cai_response_create_params_add_function_call_output_spooled(
-                      params, cai_response_tool_call_id(response, i),
-                      &capture.output, error);
-        if (rc == CAI_OK) {
-          memset(&capture.output, 0, sizeof(capture.output));
-          capture_output_owned = 0;
-        }
-      }
-    }
-    if (capture_output_owned) {
-      cai_capture_cleanup(&capture);
-    }
+  if (rc == CAI_OK) {
+    rc = cai_session_execute_tool_calls(
+        session, response->tool_calls, cai_response_tool_call_count(response),
+        params, history_params, tool_output_runtime, options, error);
   }
   if (rc == CAI_OK && CAI_SESSION_AGENT_IMPL(session)->session_continuity ==
                           CAI_SESSION_CONTINUITY_CLIENT_HISTORY) {
@@ -6522,6 +6579,41 @@ static int cai_session_run_tool_round(cai_session *session,
   return rc;
 }
 
+/* A rejected response is already in provider or local history. Pair every
+ * call with a skipped result so the next explicit prompt can continue. */
+static int cai_session_reject_tool_calls(cai_session *session,
+                                         const cai_response_tool_call *calls,
+                                         size_t count, int diagnostic,
+                                         cai_error *error) {
+  const char *output =
+      diagnostic
+          ? "{\"error\":\"Source inspection limit reached; this tool was "
+            "not executed.\"}"
+          : "{\"error\":\"Calls-per-round limit reached; this tool was "
+            "not executed.\"}";
+  size_t retained = CAI_SESSION_IMPL(session)->input_count;
+  size_t i;
+  int rc = CAI_OK;
+
+  for (i = 0U; rc == CAI_OK && i < count; i++)
+    rc = cai_session_add_input(
+        session,
+        calls[i].is_custom ? CAI_SESSION_INPUT_CUSTOM_TOOL_CALL_OUTPUT
+                           : CAI_SESSION_INPUT_FUNCTION_CALL_OUTPUT,
+        NULL, NULL, NULL, NULL, calls[i].call_id, output, error);
+  if (rc == CAI_OK && CAI_SESSION_AGENT_IMPL(session)->session_continuity ==
+                          CAI_SESSION_CONTINUITY_CLIENT_HISTORY)
+    rc = cai_session_commit_pending_inputs(session, error);
+  if (rc != CAI_OK) {
+    cai_session_clear_inputs_after(session, retained);
+    return rc;
+  }
+  return cai_set_error(error, CAI_ERR_LIMIT,
+                       diagnostic
+                           ? "policy diagnostic exceeded calls-per-round limit"
+                           : "tool response exceeded calls-per-round limit");
+}
+
 int cai_session_run_auto(cai_session *session, const cai_run_options *options,
                          cai_response **out, cai_error *error) {
   cai_run_options defaults;
@@ -6557,9 +6649,11 @@ int cai_session_run_auto(cai_session *session, const cai_run_options *options,
     if (effective->max_tool_calls_per_round > 0 &&
         cai_response_tool_call_count(current) >
             (size_t)effective->max_tool_calls_per_round) {
+      rc = cai_session_reject_tool_calls(session, current->tool_calls,
+                                         cai_response_tool_call_count(current),
+                                         0, error);
       cai_response_destroy(current);
-      return cai_set_error(error, CAI_ERR_CANCELLED,
-                           "tool response exceeded calls-per-round limit");
+      return rc;
     }
     next = NULL;
     rc = cai_session_run_tool_round(session, current, effective, &next, error);
@@ -6641,6 +6735,14 @@ static int cai_session_retain_partial_stream(
 
 /** Retry only the provider request. Tool execution and its durable outputs are
  * outside this loop. Discard incomplete attempt captures before resampling. */
+static int cai_stream_compare_call_output_index(const void *lhs,
+                                                const void *rhs) {
+  const cai_response_tool_call *left = lhs;
+  const cai_response_tool_call *right = rhs;
+  return (left->output_index > right->output_index) -
+         (left->output_index < right->output_index);
+}
+
 static int cai_session_stream_request(
     cai_session *session, cai_response_create_params *params,
     const cai_stream_sinks *sinks, cai_stream_tool_capture *capture,
@@ -6652,6 +6754,11 @@ static int cai_session_stream_request(
     cai_error control;
     rc = cai_client_stream_response_internal_with_id(
         CAI_SESSION_CLIENT(session), params, sinks, response_id, usage, error);
+    if (rc == CAI_OK && capture->tool_calls != NULL &&
+        capture->tool_calls->count > 1U)
+      qsort(capture->tool_calls->items, capture->tool_calls->count,
+            sizeof(*capture->tool_calls->items),
+            cai_stream_compare_call_output_index);
     if (rc == CAI_OK || impl->retry_request == NULL || error == NULL ||
         error->server_code == NULL ||
         strcmp(error->server_code, "server_is_overloaded") != 0)
@@ -6889,152 +6996,17 @@ static int cai_session_stream_auto_mode(cai_session *session,
                                         const cai_stream_sinks *sinks,
                                         int diagnostic, cai_error *error);
 
-enum { CAI_POLICY_DIAGNOSTIC_MAX_CALLS = 8 };
-
 /** Same session and tool loop, restricted to source inspection. */
 int cai_session_stream_policy_diagnostic(cai_session *session,
                                          const cai_run_options *options,
                                          const cai_stream_sinks *sinks,
                                          cai_error *error) {
-  cai_run_options bounded = *options;
   cai_stream_sinks diagnostic = *sinks;
   diagnostic.output_item_done = cai_policy_diagnostic_item;
   diagnostic.output_item_context = NULL;
   diagnostic.function_call_arguments_done = cai_policy_diagnostic_tool;
   diagnostic.function_call_context = NULL;
-  bounded.max_tool_rounds = CAI_POLICY_DIAGNOSTIC_MAX_CALLS;
-  bounded.max_tool_calls_per_round = 0;
-  return cai_session_stream_auto_mode(session, &bounded, &diagnostic, 1, error);
-}
-
-static int cai_session_add_stream_tool_outputs(
-    cai_session *session, cai_response_create_params *params,
-    cai_response_create_params *history_params,
-    const cai_stream_tool_call_list *calls, const cai_run_options *options,
-    cai_error *error) {
-  cai_sink_callbacks callbacks;
-  cai_sink *sink;
-  cai_tool_output_capture capture;
-  lonejson *tool_output_runtime;
-  size_t i;
-  int capture_output_owned;
-  int rc;
-
-  if (calls == NULL) {
-    return CAI_OK;
-  }
-  tool_output_runtime = NULL;
-  rc = cai_run_options_open_tool_output_runtime(options, &tool_output_runtime,
-                                                error);
-  for (i = 0U; rc == CAI_OK && i < calls->count; i++) {
-    cai_tool_event event;
-    int output_delivered;
-    int tool_failed;
-    int tool_invoked;
-
-    memset(&event, 0, sizeof(event));
-    event.write_output = cai_tool_event_write_output;
-    event.write_arguments = cai_tool_event_write_arguments;
-    memset(&capture, 0, sizeof(capture));
-    capture_output_owned = 1;
-    tool_failed = 0;
-    tool_invoked = 0;
-    output_delivered = 0;
-    event.name = calls->items[i].name;
-    event.call_id = calls->items[i].call_id;
-    event.arguments_json = calls->items[i].arguments;
-    event.arguments_json_spooled = calls->items[i].has_arguments_spooled
-                                       ? &calls->items[i].arguments_spooled
-                                       : NULL;
-    if (options->tool_event != NULL) {
-      event.type = CAI_TOOL_EVENT_START;
-      rc = options->tool_event(options->tool_event_context, &event, error);
-    }
-    if (rc != CAI_OK) {
-      break;
-    }
-    tool_output_runtime->spooled_init(tool_output_runtime, &capture.output);
-    callbacks.write = cai_capture_tool_output;
-    callbacks.close = NULL;
-    callbacks.context = &capture;
-    sink = NULL;
-    rc = cai_sink_from_callbacks(&callbacks, &sink, error);
-    if (rc == CAI_OK) {
-      tool_invoked = 1;
-      if (calls->items[i].has_arguments_spooled) {
-        rc = CAI_SESSION_AGENT_IMPL(session)->tools->run_spooled(
-            CAI_SESSION_AGENT_IMPL(session)->tools, calls->items[i].name,
-            &calls->items[i].arguments_spooled, sink, error);
-      } else {
-        rc = CAI_SESSION_AGENT_IMPL(session)->tools->run(
-            CAI_SESSION_AGENT_IMPL(session)->tools, calls->items[i].name,
-            calls->items[i].arguments, sink, error);
-      }
-    }
-    cai_sink_close(sink);
-    tool_failed = rc != CAI_OK;
-    if (options->tool_event != NULL) {
-      int tool_rc;
-      int event_rc;
-
-      tool_rc = rc;
-      event.type = rc == CAI_OK ? CAI_TOOL_EVENT_OUTPUT : CAI_TOOL_EVENT_ERROR;
-      event.output_json = &capture.output;
-      event.tool_error = rc == CAI_OK ? NULL : error;
-      event_rc =
-          options->tool_event(options->tool_event_context, &event, error);
-      if (event_rc != CAI_OK) {
-        rc = event_rc;
-        tool_failed = 0;
-      } else {
-        rc = tool_rc;
-      }
-    }
-    if (tool_invoked && tool_failed && rc != CAI_OK &&
-        capture.output.cleanup != NULL) {
-      int tool_rc;
-
-      tool_rc = rc;
-      rc = cai_capture_tool_error_output(&capture, tool_rc, error, error);
-      if (rc == CAI_OK && error != NULL) {
-        cai_error_cleanup(error);
-        cai_error_init(error);
-      }
-    }
-    if (rc == CAI_OK) {
-      rc = cai_session_capture_tool_history_output(
-          session, history_params, calls->items[i].call_id,
-          calls->items[i].is_custom, &capture.output, error);
-    }
-    if (rc == CAI_OK) {
-      if (!tool_failed) {
-        rc = cai_tool_registry_deliver_result(
-            CAI_SESSION_AGENT_IMPL(session)->tools, calls->items[i].name,
-            calls->items[i].call_id, params, &capture.output, &output_delivered,
-            error);
-      }
-      if (rc == CAI_OK && output_delivered) {
-        CAI_SESSION_IMPL(session)->request_only_tool_output_pending = 1;
-      }
-      if (rc == CAI_OK && !output_delivered) {
-        rc =
-            calls->items[i].is_custom
-                ? cai_response_create_params_add_custom_tool_call_output_spooled(
-                      params, calls->items[i].call_id, &capture.output, error)
-                : cai_response_create_params_add_function_call_output_spooled(
-                      params, calls->items[i].call_id, &capture.output, error);
-        if (rc == CAI_OK) {
-          memset(&capture.output, 0, sizeof(capture.output));
-          capture_output_owned = 0;
-        }
-      }
-    }
-    if (capture_output_owned) {
-      cai_capture_cleanup(&capture);
-    }
-  }
-  cai_lonejson_runtime_close(&tool_output_runtime);
-  return rc;
+  return cai_session_stream_auto_mode(session, options, &diagnostic, 1, error);
 }
 
 static int cai_session_stream_tool_round(
@@ -7043,6 +7015,7 @@ static int cai_session_stream_tool_round(
     cai_stream_tool_call_list *output_calls, int diagnostic, cai_error *error) {
   cai_response_create_params *params;
   cai_response_create_params *history_params;
+  lonejson *tool_output_runtime = NULL;
   cai_stream_tool_capture capture;
   cai_stream_sinks effective_sinks;
   char *response_id;
@@ -7094,10 +7067,13 @@ static int cai_session_stream_tool_round(
   if (rc == CAI_OK) {
     rc = cai_session_check_usage_available(session, error);
   }
-  if (rc == CAI_OK) {
-    rc = cai_session_add_stream_tool_outputs(session, params, history_params,
-                                             input_calls, options, error);
-  }
+  if (rc == CAI_OK)
+    rc = cai_run_options_open_tool_output_runtime(options, &tool_output_runtime,
+                                                  error);
+  if (rc == CAI_OK)
+    rc = cai_session_execute_tool_calls(
+        session, input_calls->items, input_calls->count, params, history_params,
+        tool_output_runtime, options, error);
   if (rc == CAI_OK && CAI_SESSION_AGENT_IMPL(session)->session_continuity ==
                           CAI_SESSION_CONTINUITY_CLIENT_HISTORY) {
     rc = cai_session_replay_history_with_params_input(
@@ -7212,6 +7188,7 @@ static int cai_session_stream_tool_round(
   }
   cai_response_create_params_destroy(params);
   cai_response_create_params_destroy(history_params);
+  cai_lonejson_runtime_close(&tool_output_runtime);
   CAI_SESSION_IMPL(session)->request_only_tool_output_pending = 0;
   cai_free_mem(NULL, response_id);
   if (has_pending_items) {
@@ -7234,7 +7211,6 @@ static int cai_session_stream_auto_mode(cai_session *session,
   const cai_run_options *effective;
   cai_stream_tool_call_list current_calls;
   cai_stream_tool_call_list next_calls;
-  size_t diagnostic_remaining = CAI_POLICY_DIAGNOSTIC_MAX_CALLS;
   int rounds;
   int rc;
 
@@ -7259,15 +7235,10 @@ static int cai_session_stream_auto_mode(cai_session *session,
   rounds = 0;
   while (rc == CAI_OK && current_calls.count > 0U &&
          cai_run_options_allows_tool_round(effective, rounds)) {
-    if (diagnostic) {
-      if (current_calls.count > diagnostic_remaining)
-        break;
-      diagnostic_remaining -= current_calls.count;
-    }
     if (effective->max_tool_calls_per_round > 0 &&
         current_calls.count > (size_t)effective->max_tool_calls_per_round) {
-      rc = cai_set_error(error, CAI_ERR_CANCELLED,
-                         "tool response exceeded calls-per-round limit");
+      rc = cai_session_reject_tool_calls(
+          session, current_calls.items, current_calls.count, diagnostic, error);
       break;
     }
     cai_stream_tool_call_list_cleanup(&next_calls);
@@ -7280,27 +7251,9 @@ static int cai_session_stream_auto_mode(cai_session *session,
     memset(&next_calls, 0, sizeof(next_calls));
     rounds++;
   }
-  if (rc == CAI_OK && current_calls.count > 0U) {
-    if (diagnostic) {
-      size_t i;
-      /* A capped diagnostic must leave resumable history, with a result for
-       * each requested call, even though no further source read executes. */
-      for (i = 0U; rc == CAI_OK && i < current_calls.count; i++)
-        rc = cai_session_add_function_call_output(
-            session, current_calls.items[i].call_id,
-            "{\"error\":\"Source inspection limit reached; this tool was not "
-            "executed.\"}",
-            error);
-      if (rc == CAI_OK)
-        rc = cai_session_commit_pending_inputs(session, error);
-    }
-    if (rc == CAI_OK)
-      rc =
-          cai_set_error(error, CAI_ERR_CANCELLED,
-                        diagnostic ? "policy diagnostic exhausted the source "
-                                     "inspection limit"
-                                   : "tool auto-run exhausted max tool rounds");
-  }
+  if (rc == CAI_OK && current_calls.count > 0U)
+    rc = cai_set_error(error, CAI_ERR_CANCELLED,
+                       "tool auto-run exhausted max tool rounds");
   cai_stream_tool_call_list_cleanup(&current_calls);
   cai_stream_tool_call_list_cleanup(&next_calls);
   return rc;

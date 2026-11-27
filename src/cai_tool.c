@@ -19,6 +19,7 @@ typedef struct cai_tool_entry {
   int strict;
   int ignore_arguments;
   int deferred;
+  int parallel;
   cai_tool_kind kind;
   const lonejson_map *params_map;
   const lonejson_map *result_map;
@@ -1375,6 +1376,19 @@ static cai_tool_entry *cai_tool_registry_find(cai_tool_registry *registry,
     }
   }
   return NULL;
+}
+
+void cai_tool_registry_mark_parallel(cai_tool_registry *registry,
+                                     const char *name) {
+  cai_tool_entry *entry = cai_tool_registry_find(registry, name);
+  if (entry != NULL)
+    entry->parallel = 1;
+}
+
+int cai_tool_registry_allows_parallel(cai_tool_registry *registry,
+                                      const char *name) {
+  const cai_tool_entry *entry = cai_tool_registry_find(registry, name);
+  return entry != NULL && entry->parallel;
 }
 
 static int cai_tool_registry_grow(cai_tool_registry *registry,

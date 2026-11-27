@@ -938,6 +938,12 @@ int cai_tool_registry_deliver_result(cai_tool_registry *registry,
 int cai_tool_registry_run_spooled(cai_tool_registry *registry, const char *name,
                                   lonejson_spooled *arguments_json,
                                   cai_sink *output, cai_error *error);
+/** Mark a registered callback as safe to run concurrently with other marked
+ * callbacks. Unmarked tools run on the session thread with exclusive access. */
+void cai_tool_registry_mark_parallel(cai_tool_registry *registry,
+                                     const char *name);
+int cai_tool_registry_allows_parallel(cai_tool_registry *registry,
+                                      const char *name);
 /** Count currently registered tool definitions. */
 size_t cai_tool_registry_count(const cai_tool_registry *registry);
 /** Add one named registered definition to a request's advertised tool list. */

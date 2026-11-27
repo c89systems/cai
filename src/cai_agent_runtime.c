@@ -658,6 +658,9 @@ struct cai_agent_runtime {
   char *user_shell_command;
   cai_terminal_text user_shell_output;
   size_t shell_context_max_lines, shell_context_max_bytes;
+  int parallel_tool_execution;
+  int max_tool_calls_per_round;
+  int diagnostic_max_tool_calls_per_round;
   unsigned long long user_shell_bytes;
   int user_shell_shared;
   int user_shell_merge_history;
@@ -5963,6 +5966,7 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
   cai_error commit_error;
   cai_run_options options;
   char prompt[4096];
+  char limit[96] = "";
   unsigned long long sequence = 0U;
   const char *task =
       "CAI automatic policy diagnostic (explanation only).\n"
@@ -5976,10 +5980,9 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
       "hypotheses and explain uncertainty; you cannot know the provider's "
       "internal trigger or certify a false positive. Include a concise "
       "description of what happened that the user can include in a report. ";
-  const char *limits =
+  const char *inspection =
       "You may inspect relevant workspace source using read_file and "
-      "list_files, with at most eight inspection calls total. You may request "
-      "several in one response. Do not repeat "
+      "list_files. Do not repeat "
       "sensitive data or credentials, execute commands, edit files, continue "
       "the task, or provide a workaround for the restriction. "
       "Return only the diagnostic explanation, then stop.\n";
@@ -5995,11 +5998,16 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
   runtime->accepting_steering = 0;
   pthread_mutex_unlock(&runtime->lock);
   rc = CAI_OK;
+  if (runtime->diagnostic_max_tool_calls_per_round > 0)
+    snprintf(limit, sizeof(limit),
+             "Request at most %d inspection calls per response.\n",
+             runtime->diagnostic_max_tool_calls_per_round);
   length = snprintf(
       prompt, sizeof(prompt),
-      "%s%s%sProvider code: %s\nHTTP status: %ld\nRequest ID: %s\n"
+      "%s%s%s%sProvider code: %s\nHTTP status: %ld\nRequest ID: %s\n"
       "Provider message: %s\nDetail: %s",
-      task, assessment, limits, failure->server_code, failure->http_status,
+      task, assessment, inspection, limit, failure->server_code,
+      failure->http_status,
       failure->request_id != NULL ? failure->request_id : "unavailable",
       failure->message != NULL ? failure->message : "unavailable",
       failure->detail != NULL ? failure->detail : "unavailable");
@@ -6035,6 +6043,9 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
   }
   if (rc == CAI_OK) {
     cai_run_options_init(&options);
+    options.parallel_tool_execution = runtime->parallel_tool_execution;
+    options.max_tool_calls_per_round =
+        runtime->diagnostic_max_tool_calls_per_round;
     options.tool_event = cai_runtime_tool_event;
     options.tool_event_context = runtime;
     options.tool_round_durable = cai_runtime_policy_commit;
@@ -6134,12 +6145,8 @@ static void *cai_runtime_worker(void *context) {
   sinks.output_item_done = cai_runtime_output_item_done;
   sinks.output_item_context = runtime;
   cai_run_options_init(&options);
-  /* Agent turns follow Codex's unbounded continuation loop. A host may cancel
-   * the runtime or deny a particular operation, but CAI must not silently
-   * abandon a coding or review turn after an arbitrary number of inspections.
-   * Tool dispatch remains strictly serial. */
-  options.max_tool_rounds = 0;
-  options.max_tool_calls_per_round = 1;
+  options.parallel_tool_execution = runtime->parallel_tool_execution;
+  options.max_tool_calls_per_round = runtime->max_tool_calls_per_round;
   options.tool_event = cai_runtime_tool_event;
   options.tool_event_context = runtime;
   options.tool_round_completed = cai_runtime_deliver_steering_after_tool_round;
@@ -7593,6 +7600,10 @@ static int cai_agent_runtime_open_with_scratch(
     return cai_set_error(
         error, CAI_ERR_INVALID,
         "shell context byte bound must be zero or >=4 and fit memory");
+  if (config->max_tool_calls_per_round < 0 ||
+      config->diagnostic_max_tool_calls_per_round < 0)
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "max tool calls per round cannot be negative");
   if (config->resume_session_id != NULL &&
       (config->resume_session_id[0] == '\0' ||
        strnlen(config->resume_session_id, CAI_AGENT_SESSION_ID_MAX) >=
@@ -7669,6 +7680,10 @@ static int cai_agent_runtime_open_with_scratch(
   combined_instructions = NULL;
   runtime->owner_thread = pthread_self();
   runtime->client = client;
+  runtime->parallel_tool_execution = config->parallel_tool_execution;
+  runtime->max_tool_calls_per_round = config->max_tool_calls_per_round;
+  runtime->diagnostic_max_tool_calls_per_round =
+      config->diagnostic_max_tool_calls_per_round;
   runtime->shell_context_max_lines = config->shell_context_max_lines != 0U
                                          ? config->shell_context_max_lines
                                          : 5000U;
@@ -10264,6 +10279,10 @@ int cai_agent_runtime_start_review(cai_agent_runtime *parent,
   preset.supports_review = parent->preset_supports_review;
   config.preset_descriptor = &preset;
   config.workspace_directory = parent->workspace_directory;
+  config.parallel_tool_execution = parent->parallel_tool_execution;
+  config.max_tool_calls_per_round = parent->max_tool_calls_per_round;
+  config.diagnostic_max_tool_calls_per_round =
+      parent->diagnostic_max_tool_calls_per_round;
   config.agent_config_directory = parent->smith_agent_config_directory;
   config.global_agents_md_path = parent->smith_global_agents_md_path;
   config.global_instruction_store =
@@ -10896,6 +10915,10 @@ static int cai_runtime_open_tool_subagent(
     config.preset_descriptor = &profile->preset;
   }
   config.workspace_directory = parent->workspace_directory;
+  config.parallel_tool_execution = parent->parallel_tool_execution;
+  config.max_tool_calls_per_round = parent->max_tool_calls_per_round;
+  config.diagnostic_max_tool_calls_per_round =
+      parent->diagnostic_max_tool_calls_per_round;
   config.agent_config_directory = parent->smith_agent_config_directory;
   config.global_agents_md_path = parent->smith_global_agents_md_path;
   config.global_instruction_store =

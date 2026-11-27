@@ -1253,7 +1253,6 @@ int cai_client_new_preset_agent(cai_client *client,
                  ? preset->default_reasoning_summary
                  : CAI_REASONING_SUMMARY_AUTO);
   agent_config.tool_choice = CAI_TOOL_CHOICE_AUTO;
-  agent_config.disable_parallel_tool_calls = 1;
   agent_config.session_continuity = CAI_SESSION_CONTINUITY_CLIENT_HISTORY;
   agent_config.enable_local_history = 1;
   agent_config.disable_auto_compaction = 1;
@@ -1713,7 +1712,6 @@ review_instructions_ready:
     agent_config.text_format_schema_json = review_schema;
   }
   agent_config.tool_choice = CAI_TOOL_CHOICE_AUTO;
-  agent_config.disable_parallel_tool_calls = 1;
   agent_config.session_continuity = CAI_SESSION_CONTINUITY_CLIENT_HISTORY;
   agent_config.enable_local_history = 1;
   agent_config.disable_auto_compaction = 1;

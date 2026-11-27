@@ -1463,7 +1463,9 @@ int cai_tool_registry_register_read_tool(cai_tool_registry *registry,
       registry, name, description, cai_read_schema_json, 0, &cai_read_args_map,
       &cai_read_result_map, cai_read_callback, ctx, cai_read_context_cleanup,
       error);
-  if (rc != CAI_OK) {
+  if (rc == CAI_OK) {
+    cai_tool_registry_mark_parallel(registry, name);
+  } else {
     cai_read_context_cleanup(ctx);
   }
   return rc;
@@ -1495,7 +1497,9 @@ int cai_tool_registry_register_list_files_tool(
       registry, name, description, cai_list_files_schema_json, 0,
       &cai_list_files_args_map, &cai_list_files_result_map,
       cai_list_files_callback, ctx, cai_read_context_cleanup, error);
-  if (rc != CAI_OK) {
+  if (rc == CAI_OK) {
+    cai_tool_registry_mark_parallel(registry, name);
+  } else {
     cai_read_context_cleanup(ctx);
   }
   return rc;
