@@ -30,12 +30,16 @@ printf '%s\n' '---' 'name: ADDED_AFTER_OPEN' 'description: New package.' '---' >
 plan '{"plan":[{"pause":true,"pause_text":"SKILLS WAITING\n","text":"SKILLS DONE"}]}'
 send 'work\r'; expect 'SKILLS'
 before=$(requests)
-send '/skills\r'; expect 'Name a listed skill'; expect 'alpha-skill'; expect 'First loaded description.'
+send '/skills\r'; expect 'Q 1. /skills'
+tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/busy-inventory"
+absent "$root/busy-inventory" 'Name a listed skill'
+release
+expect 'SKILLS DONE'; expect 'Name a listed skill'; expect 'alpha-skill'; expect 'First loaded description.'
 tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/busy-inventory"
 absent "$root/busy-inventory" CHANGED_AFTER_OPEN
 absent "$root/busy-inventory" ADDED_AFTER_OPEN
 [[ $(requests) == "$before" ]]
-release; expect_turn "$send_offset" 'SKILLS DONE'
+expect_turn "$send_offset" 'SKILLS DONE'
 terminal_close
 before=$(requests)
 terminal_start -N --no-skills

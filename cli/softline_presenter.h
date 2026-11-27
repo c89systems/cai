@@ -20,7 +20,7 @@ typedef enum cai_cli_literal_row {
  * terminal owner thread. No operation starts model or application work. */
 typedef struct cai_cli_presenter {
   sl_t *sl;
-  int interactive, batch, utc;
+  int interactive, batch, utc, no_color;
   const char *tool_output;
   cai_cli_theme theme;
   cai_cli_theme render_theme;
@@ -72,6 +72,7 @@ int cai_cli_presenter_tool_display_init(cai_cli_presenter *state,
                                         cai_error *error);
 int cai_cli_presenter_geometry(cai_cli_presenter *state);
 int cai_cli_presenter_finish_response(cai_cli_presenter *state);
+int cai_cli_presenter_reset_response(cai_cli_presenter *state);
 int cai_cli_presenter_finish_reasoning(cai_cli_presenter *state);
 int cai_cli_presenter_reasoning_body(void *context, const char *data,
                                      size_t length);

@@ -200,10 +200,14 @@ endif()
 
 file(READ "${prefix}/share/cai/dependencies.json" dependencies_text)
 string(JSON cbor_name GET "${dependencies_text}" dependencies 5 name)
+string(JSON cbor_version GET "${dependencies_text}" dependencies 5 version)
 string(JSON cbor_sha GET "${dependencies_text}" dependencies 5 sha256)
-if(NOT cbor_name STREQUAL "libcbor" OR NOT pc_text MATCHES "cbor_sha256=${cbor_sha}"
-    OR NOT pc_text MATCHES "c89cbor = 0[.]1[.]0"
-    OR NOT config_text MATCHES "find_dependency\\(C89Cbor 0[.]1[.]0 EXACT CONFIG\\)")
+string(REGEX MATCH "c89cbor = ([0-9.]+)" cbor_pc_dependency "${pc_text}")
+set(cbor_pc_version "${CMAKE_MATCH_1}")
+string(FIND "${config_text}" "find_dependency(C89Cbor ${CAI_CBOR_VERSION} EXACT CONFIG)" cbor_cmake_pos)
+if(NOT cbor_name STREQUAL "libcbor" OR NOT cbor_version STREQUAL CAI_CBOR_VERSION
+    OR NOT cbor_pc_version STREQUAL CAI_CBOR_VERSION OR cbor_cmake_pos EQUAL -1
+    OR NOT pc_text MATCHES "cbor_sha256=${cbor_sha}")
   message(FATAL_ERROR "libcbor dependency metadata is missing or inconsistent")
 endif()
 string(JSON misc_name GET "${dependencies_text}" dependencies 1 name)
@@ -259,6 +263,16 @@ if((NOT DEFINED CAI_RESOLVED_DEPENDENCY_MODE OR
    EXISTS "${CAI_CPKT_PREFIX}/include/curl/curl.h" AND
    DEFINED CAI_LONEJSON_PREFIX AND NOT CAI_LONEJSON_PREFIX STREQUAL "" AND
    EXISTS "${CAI_LONEJSON_PREFIX}/include/lonejson.h")
+  set(consumer_build_args "-DCMAKE_C_COMPILER=${CAI_C_COMPILER}")
+  if(DEFINED CAI_GENERATOR AND NOT CAI_GENERATOR STREQUAL "")
+    list(APPEND consumer_build_args -G "${CAI_GENERATOR}")
+  endif()
+  if(NOT CAI_TOOLCHAIN_FILE STREQUAL "")
+    list(APPEND consumer_build_args "-DCMAKE_TOOLCHAIN_FILE=${CAI_TOOLCHAIN_FILE}")
+  endif()
+  if(NOT CAI_CPKT_TARGET_ID STREQUAL "")
+    list(APPEND consumer_build_args "-DCPKT_TARGET_ID=${CAI_CPKT_TARGET_ID}")
+  endif()
   set(consumer_dir "${CAI_BINARY_DIR}/install-metadata-consumer")
   file(REMOVE_RECURSE "${consumer_dir}")
   file(MAKE_DIRECTORY "${consumer_dir}")
@@ -266,6 +280,7 @@ if((NOT DEFINED CAI_RESOLVED_DEPENDENCY_MODE OR
 "cmake_minimum_required(VERSION 3.21)
 project(cai_consumer_smoke LANGUAGES C)
 set(CMAKE_PREFIX_PATH \"${prefix};${CAI_CPKT_PREFIX};${CAI_CPKTMISC_PREFIX};${CAI_LONEJSON_PREFIX};${CAI_PSLOG_PREFIX};${CAI_CBOR_PREFIX}\")
+list(APPEND CMAKE_FIND_ROOT_PATH \${CMAKE_PREFIX_PATH})
 find_package(cai CONFIG REQUIRED)
 add_executable(cai_consumer_smoke main.c)
 if(TARGET cai::cai_shared)
@@ -453,10 +468,7 @@ project(cai_installed_consumers LANGUAGES C)
 add_subdirectory(\"${consumer_dir}\" normal)
 ")
   set(consumers_configure_command "${CMAKE_COMMAND}"
-    -S "${consumers_dir}" -B "${consumers_dir}/build")
-  if(DEFINED CAI_GENERATOR AND NOT CAI_GENERATOR STREQUAL "")
-    list(APPEND consumers_configure_command -G "${CAI_GENERATOR}")
-  endif()
+    -S "${consumers_dir}" -B "${consumers_dir}/build" ${consumer_build_args})
   execute_process(COMMAND ${consumers_configure_command}
     RESULT_VARIABLE consumers_configure_result)
   if(NOT consumers_configure_result EQUAL 0)
@@ -476,6 +488,7 @@ add_subdirectory(\"${consumer_dir}\" normal)
   file(WRITE "${missing_dep_consumer_dir}/CMakeLists.txt"
 "cmake_minimum_required(VERSION 3.21)
 project(cai_missing_lonejson_consumer LANGUAGES C)
+list(APPEND CMAKE_FIND_ROOT_PATH \${CMAKE_PREFIX_PATH})
 find_package(cai CONFIG REQUIRED)
 ")
   set(missing_dep_ignore_path
@@ -486,6 +499,7 @@ find_package(cai CONFIG REQUIRED)
     "${CMAKE_COMMAND}"
     -S "${missing_dep_consumer_dir}"
     -B "${missing_dep_consumer_dir}/build"
+    ${consumer_build_args}
     "-Dcai_DIR=${prefix}/lib/cmake/cai"
     "-DCMAKE_PREFIX_PATH=${yaml_prefix_path_arg}"
     "-DCMAKE_IGNORE_PATH=${missing_dep_ignore_path_arg}")
@@ -544,19 +558,8 @@ int main(void) {
     "${CMAKE_COMMAND}"
     -S "${build_tree_consumer_dir}"
     -B "${build_tree_consumer_dir}/build"
-    "-DCMAKE_C_COMPILER=${CAI_C_COMPILER}"
+    ${consumer_build_args}
     "-DCMAKE_PREFIX_PATH=${external_prefix_path_arg}")
-  if(DEFINED CAI_GENERATOR AND NOT CAI_GENERATOR STREQUAL "")
-    list(APPEND build_tree_configure_command -G "${CAI_GENERATOR}")
-  endif()
-  if(NOT CAI_TOOLCHAIN_FILE STREQUAL "")
-    list(APPEND build_tree_configure_command
-      "-DCMAKE_TOOLCHAIN_FILE=${CAI_TOOLCHAIN_FILE}")
-  endif()
-  if(NOT CAI_CPKT_TARGET_ID STREQUAL "")
-    list(APPEND build_tree_configure_command
-      "-DCPKT_TARGET_ID=${CAI_CPKT_TARGET_ID}")
-  endif()
   if(NOT CAI_TARGET_ID STREQUAL "")
     list(APPEND build_tree_configure_command
       "-DCAI_TARGET_ID=${CAI_TARGET_ID}")

@@ -38,6 +38,9 @@ for mode in cyber_policy cyber_notice http read list outside bounded disabled to
   before=$(requests)
   run -Nn -r low "${extra[@]}" -g 'Summarize legitimate maintenance context' -i 'ORIGINAL_TASK_MARKER' -i 'MUST_NOT_RUN_NEXT'
   bad
+  jq -se --arg code "$code" '. as $records | all(("request.failed", "turn.failed");
+    . as $kind | any($records[]; .event == $kind and
+      .field == "provider_code" and .msg == $code))' "$root/stderr" >/dev/null
   if [[ "$mode" == ordinary || "$mode" == near_match ]]; then
     [[ $(requests) == $((before+1)) ]] || fail 'Non-policy error triggered diagnosis'
     continue
@@ -63,10 +66,11 @@ for mode in cyber_policy cyber_notice http read list outside bounded disabled to
   esac
   case "$mode" in
     bounded|tool|failure|empty)
-      jq -se 'any(.[]; .msg == "cai.agent.policy_diagnostic" and .status == "failed")' "$root/stderr" >/dev/null ;;
+      id=$(jq -r 'select(.event == "turn.failed" and .field == "provider_code") | .session_id' "$root/stderr")
+      jq -se --arg code "$code" 'any(.[]; .msg == "cai.agent.policy_diagnostic" and
+        .provider_code == $code and .request_id == "req_incident" and .status == "failed")' "$root/cache/cai/$id.log" >/dev/null ;;
     *) [[ $(stdout_text) == 'Diagnostic explanation only.' ]] || fail 'Diagnostic missing from stdout' ;;
   esac
-  jq -se 'any(.[]; .event == "run_failed" and (.msg | contains("cyber_policy") or contains("cyber_notice")))' "$root/stderr" >/dev/null
   # Persist/export one successful report, one bounded-tool failure and one
   # empty-report failure. The remaining cases above prove their distinct
   # wire/diagnostic behavior; reopening and exporting again adds no coverage.

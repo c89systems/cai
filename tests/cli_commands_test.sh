@@ -25,7 +25,8 @@ for colors in yes no; do
     esac
     tail -c +$((offset+1)) "$term/raw" >"$root/command"
     if [[ "$colors" == yes ]]; then
-      contains "$root/command" $'\033[0;92m$\033[0m \033[0;1m\033[34m'
+      contains "$root/command" $'\033[0;92m$\033[0m '
+      grep -aEq $'\033\\[(0;)?1;34m/' "$root/command"
     else
       absent "$root/command" $'\033[0;92m$'
       absent "$root/command" $'\033[0;1m\033[34m'
@@ -61,7 +62,8 @@ for colors in yes no; do
     send "$command\r"; expect "\$ $command"; expect '* ERROR:'
     tail -c +$((offset+1)) "$term/raw" >"$root/command"
     if [[ "$colors" == yes ]]; then
-      contains "$root/command" $'\033[0;92m$\033[0m \033[0;1m\033[34m'
+      contains "$root/command" $'\033[0;92m$\033[0m '
+      grep -aEq $'\033\\[(0;)?1;34m/' "$root/command"
       contains "$root/command" $'\033[91m*\033[0m'
     else
       absent "$root/command" $'\033[0;92m$'

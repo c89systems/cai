@@ -25,6 +25,38 @@ static void acknowledged(void *context, unsigned long long id, int status,
   assert(status == CAI_OK && id != 0U);
   ++acknowledgements;
 }
+static void frontend_startup_lifetime(void) {
+  cai_app_bridge *bridge = NULL;
+  cai_attachment_controller *owner = NULL;
+  cai_attachment_config lifetime;
+  cai_attachment_state state;
+  unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES] = {1};
+  uint64_t client;
+  assert(cai_app_bridge_open(&bridge, NULL, NULL) == CAI_OK);
+  cai_app_bridge_begin(bridge);
+  cai_attachment_config_init(&lifetime);
+  assert(cai_attachment_controller_open(&lifetime, &owner, NULL) == CAI_OK);
+  assert(cai_attachment_controller_ready(owner, 100U, NULL) == CAI_OK);
+  assert(cai_attachment_controller_get_state(owner, &state, NULL) == CAI_OK);
+  cai_app_bridge_server(bridge, &state, instance);
+  assert(!cai_app_bridge_stopping(bridge));
+  cai_app_bridge_frontend_done(bridge);
+  assert(cai_app_bridge_stopping(bridge));
+
+  cai_app_bridge_begin(bridge);
+  assert(cai_attachment_controller_attach(owner, 101U, &client, NULL) ==
+         CAI_OK);
+  assert(cai_attachment_controller_busy(owner, 1, NULL) == CAI_OK);
+  assert(cai_attachment_controller_detach(owner, client, NULL) == CAI_OK);
+  assert(cai_attachment_controller_get_state(owner, &state, NULL) == CAI_OK);
+  assert(state.stop_reason == CAI_ATTACHMENT_LAST_DETACHED);
+  cai_app_bridge_server(bridge, &state, instance);
+  cai_app_bridge_frontend_done(bridge);
+  assert(!cai_app_bridge_stopping(bridge));
+  cai_attachment_controller_close(owner);
+  cai_app_bridge_close(bridge);
+}
+
 int main(void) {
   cai_app_config config;
   cai_app_bridge *bridge;
@@ -32,6 +64,7 @@ int main(void) {
   cai_error error;
   unsigned long long id, stop, next = 0U;
   size_t count;
+  frontend_startup_lifetime();
   cai_app_config_init(&config);
   config.control_callback = acknowledged;
   cai_error_init(&error);

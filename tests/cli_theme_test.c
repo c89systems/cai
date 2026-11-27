@@ -321,7 +321,7 @@ int main(void) {
   }
   out.length = 0U;
   assert(cai_cli_theme_parse("riced:iosvkem", &theme) == NULL);
-  assert(cai_cli_theme_describe(&theme, sink, &error) == CAI_OK);
+  assert(cai_cli_theme_describe(&theme, 0, sink, &error) == CAI_OK);
   assert(strstr(out.bytes, "Current: `riced:iosvkem`") != NULL);
   for (i = 0U; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
     snprintf(pair, sizeof(pair), "`%s:%s`", pairs[i].alias, pairs[i].markdown);
@@ -333,11 +333,12 @@ int main(void) {
   }
   out.length = 0U;
   assert(cai_cli_theme_parse("dracula:ascii", &theme) == NULL);
-  assert(cai_cli_theme_describe(&theme, sink, &error) == CAI_OK);
+  assert(cai_cli_theme_describe(&theme, 1, sink, &error) == CAI_OK);
   assert(strstr(out.bytes, "Current: `dracula:ascii`") != NULL);
+  assert(strstr(out.bytes, "`NO_COLOR` is set") != NULL);
   out.fail = 1;
   assert(cai_cli_theme_list(sink, &error) == CAI_ERR_TRANSPORT);
-  assert(cai_cli_theme_describe(&theme, sink, &error) == CAI_ERR_TRANSPORT);
+  assert(cai_cli_theme_describe(&theme, 0, sink, &error) == CAI_ERR_TRANSPORT);
   out.fail = 0;
   test_tool_palettes(&out, sink, &error);
   cai_sink_close(sink);

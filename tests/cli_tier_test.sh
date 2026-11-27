@@ -16,10 +16,10 @@ for chat in false true; do
   send '/tier unknown\r'; expect 'tier is not advertised'
   send '/tier list\r'; expect 'Selected: flex'
   send '/tier default\r'; expect 'Service tier selected: default'
-  plan "{\"chat\":$chat,\"catalog\":$catalog,\"plan\":[{\"pause\":true,\"tool\":\"read_file\",\"arguments\":{\"path\":\"input\"}},\"CONTINUED\",\"FOLLOWUP DONE\"]}"
+  plan "{\"chat\":$chat,\"catalog\":$catalog,\"plan\":[{\"pause\":true,\"pause_text\":\"\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"input\"}},\"CONTINUED\",\"FOLLOWUP DONE\"]}"
   printf 'TIER_TOOL_RESULT\n' >"$work/input"
   before=$(requests)
-  send 'run tool\r'; expect 'STREAM in flight'
+  send 'run tool\r'; wait_for request_count_is "$((before+1))"
   send 'DEFERRED USER INPUT\r'; expect 'Q 1. DEFERRED USER INPUT'
   send '/fast\r'; expect 'Q 2. /fast'
   send '/tier list\r'; expect 'Selected: default'
@@ -31,9 +31,9 @@ for chat in false true; do
   json "$root/turn" 'length == 3 and .[0].service_tier == "default" and .[1].service_tier == "priority" and .[2].service_tier == "priority" and (.[1] | tostring | contains("DEFERRED USER INPUT") | not) and (.[2] | tostring | contains("DEFERRED USER INPUT"))'
   # Explicit selection and steering use the same next-request boundary.
   for key in enter cycle steer; do
-    plan "{\"chat\":$chat,\"catalog\":$catalog,\"plan\":[{\"pause\":true,\"tool\":\"read_file\",\"arguments\":{\"path\":\"input\"}},\"TIER $key CONTINUED\"]}"
+    plan "{\"chat\":$chat,\"catalog\":$catalog,\"plan\":[{\"pause\":true,\"pause_text\":\"\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"input\"}},\"TIER $key CONTINUED\"]}"
     before=$(requests)
-    send "routing $key\\r"; expect 'STREAM in flight'
+    send "routing $key\\r"; wait_for request_count_is "$((before+1))"
     if [[ "$key" == enter ]]; then
       send '/tier flex\r'; expect 'Q 1. /tier flex'
       expected=flex

@@ -4,6 +4,7 @@
 #include <cai/plugins.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -109,6 +110,34 @@ static int invoke(cai_plugins *p, cai_plugin_call *call, transfer *t) {
   cai_error_cleanup(&error);
   return rc;
 }
+static void closed_stdio(cai_plugins *p, cai_plugin_call *call) {
+  int mask, fd, saved[3], flags[3];
+  for (mask = 0; mask < 8; mask++) {
+    transfer t;
+    for (fd = 0; fd < 3; fd++) {
+      saved[fd] = -1;
+      flags[fd] = fcntl(fd, F_GETFD);
+      if (flags[fd] < 0)
+        assert(errno == EBADF);
+      else if ((mask & (1 << fd)) != 0) {
+        saved[fd] = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        assert(saved[fd] >= 3 && close(fd) == 0);
+      }
+    }
+    memset(&t, 0, sizeof(t));
+    assert(invoke(p, call, &t) == CAI_OK && t.read == PAYLOAD &&
+           t.written == PAYLOAD + 3U);
+    for (fd = 0; fd < 3; fd++) {
+      if (saved[fd] >= 0 || flags[fd] < 0)
+        assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
+      if (saved[fd] >= 0) {
+        assert(dup2(saved[fd], fd) == fd);
+        assert(fcntl(fd, F_SETFD, flags[fd]) == 0);
+        assert(close(saved[fd]) == 0);
+      }
+    }
+  }
+}
 static void package(const char *manifest, const char *executable,
                     const char *mode) {
   FILE *f = fopen(manifest, "wb");
@@ -163,9 +192,7 @@ static void *exercise(void *context) {
   assert(cai_plugins_open(&config, &p, &error) == CAI_OK);
   package(paths->manifest, w->binary, "echo");
   assert(cai_plugins_load(p, paths->root, &error) == CAI_OK);
-  memset(&t, 0, sizeof(t));
-  assert(invoke(p, &call, &t) == CAI_OK && t.read == PAYLOAD &&
-         t.written == PAYLOAD + 3U);
+  closed_stdio(p, &call);
   call.max_output_bytes = 1U;
   memset(&t, 0, sizeof(t));
   assert(invoke(p, &call, &t) == CAI_ERR_LIMIT);

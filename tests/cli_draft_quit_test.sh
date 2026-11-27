@@ -3,8 +3,7 @@ source "$(dirname "$0")/cli_test_common.sh"
 history_reader=$(realpath "$1")
 scope=${2:-mock}
 peer_start
-finish_alt_q() {
-  send '\033q'
+wait_alt_q() {
   wait_for test -s "$term/status"
   wait "$terminal_pid" || fail 'Alt-Q application failed'
   terminal_pid=
@@ -16,6 +15,7 @@ finish_alt_q() {
   terminal_events=
   unset CAI_TEST_TERMINAL_EVENT_FD
 }
+finish_alt_q() { send '\033q'; wait_alt_q; }
 terminal_start -N
 session=$(current_session_id)
 send '\033[200~draft å€\nsecond tail\033[201~'
@@ -62,8 +62,15 @@ session=$(current_session_id)
 plan '{"plan":[{"text":"BUSY DRAFT TEST","pause":true},"UNUSED"]}'
 send 'start a turn\r'; expect 'STREAM in flight'
 send 'busy unsent draft'
-finish_alt_q
+send '\033q'
+draft_saved() {
+  prompt_history_dump "$session" >"$root/prompts" &&
+    jq -se 'last.prompt == "busy unsent draft"' "$root/prompts" >/dev/null
+}
+wait_for draft_saved
+[[ ! -s "$term/status" ]]
 release
+wait_alt_q
 prompt_history_dump "$session" >"$root/prompts"
 [[ $(tail -1 "$root/prompts" | jq -r .prompt) == 'busy unsent draft' && $(requests) == 2 ]]
 absent "$root/peer/requests.jsonl" 'busy unsent draft'

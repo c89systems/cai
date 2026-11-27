@@ -91,7 +91,9 @@ PATCH
   run --export "$id"; ok
   jsonl=$(head -1 "$root/stdout")
   jq -s '[.[]|select(.type=="execution")|.data|fromjson]' "$jsonl" >"$root/review.json"
-  jq -e --arg id "$id" 'any(.[]; .kind=="tool.failed" and .tool_name=="read_file" and .subagent=="review" and .parent_call_id=="/review" and .parent_session_id==$id)' "$root/review.json" >/dev/null
+  call=$(jq -er '.[] | select(.kind=="command.input" and .data=="/review Inspect the execution fixture") | .call_id' "$root/review.json")
+  [[ $call == "command:$id:"* ]]
+  jq -e --arg id "$id" --arg call "$call" 'any(.[]; .kind=="tool.failed" and .tool_name=="read_file" and .subagent=="review" and .parent_call_id==$call and .parent_session_id==$id)' "$root/review.json" >/dev/null
   json "$root/review.json" 'any(.[]; .kind=="subagent.input" and (.data|contains("Inspect the execution fixture")))'
   terminal_start
   expect '* Failed read_file'
@@ -106,8 +108,9 @@ PATCH
   markdown=$(tail -1 "$root/stdout")
   contains "$markdown" 'could not be decoded'
   before=$(requests)
-  terminal_start
-  expect 'Historical warning'
+  terminal_start --resume "$id"
+  expect '* expected object key'
+  expect 'EXECUTION DONE'
   terminal_close
   [[ $(requests) == "$before" ]]
 

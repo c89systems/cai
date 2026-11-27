@@ -56,6 +56,7 @@ int main(void) {
   int turn, tick;
   assert(f != NULL && group != NULL && view != NULL && other != NULL);
   f->group = group;
+  f->wake[1] = -1;
   f->current = view;
   f->ui = &view->ui;
   f->ui->sl = sl_create();
@@ -184,7 +185,10 @@ int main(void) {
   assert(busy_calls == calls && spinner_calls == calls);
   assert(sl_set_buffer(f->ui->sl, "") == SL_OK);
   assert(eof_key(f->ui->sl, SL_KEY_CTRL_D, f, &action) == SL_OK &&
-         action == SL_KEY_ACTION_SUSPEND && f->quit);
+         action == SL_KEY_ACTION_HANDLED && !f->quit && f->quit_deadline != 0U);
+  assert(busy_calls == calls && spinner_calls == calls);
+  editor_idle(f->ui->sl, f);
+  assert(f->quit && !f->failed);
   assert(!busy_value && !spinner_value &&
          strcmp(status_message, "Goodbye.") == 0);
   ++calls;

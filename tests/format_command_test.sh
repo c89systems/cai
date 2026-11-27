@@ -4,7 +4,7 @@ repo=$1
 scratch=$(mktemp -d "${TMPDIR:-$repo/build}/format-command.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 checkout="$scratch/checkout with spaces"
-mkdir -p "$checkout/"{scripts,src,include,cli,lua,tests,examples/mike-mind} "$scratch/bin"
+mkdir -p "$checkout/"{scripts,src,include,cli,lua,tests,examples/mike-mind,bench} "$scratch/bin"
 cp "$repo/scripts/format.sh" "$checkout/scripts/"
 for file in 'src/file with spaces.c' include/api.h lua/binding.inc cli/main.c examples/mike-mind/mike_mind_prompt.h src/other.cpp; do
   printf 'fixture\n' >"$checkout/$file"

@@ -9,8 +9,8 @@ for command in '/goal new' '/goal new   ' '/goal nonsense' '/goal finish this pr
 send '/goal pause\r'; expect 'only an active goal can pause'
 send '/goal resume\r'; expect 'goal is not resumable'
 [[ $(requests) == 0 ]]
-plan '{"plan":[{"text":"FIRST pass","pause":true},{"tool":"update_goal","arguments":{"status":"complete"}},"REPLACEMENT done"]}'
-send '/goal new Initial objective\r'; expect 'STREAM in flight'
+plan '{"plan":[{"text":"FIRST pass","pause":true,"pause_text":""},{"tool":"update_goal","arguments":{"status":"complete"}},"REPLACEMENT done"]}'
+send '/goal new Initial objective\r'; wait_for request_count_is 1
 send '/goal status\r'; expect 'Initial objective'; expect 'unbounded'
 send '/goal new Replacement objective\033\r'; expect 'S 1. /goal new'
 [[ $(requests) == 1 ]]

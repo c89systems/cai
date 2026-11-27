@@ -82,7 +82,7 @@ send '\033'; expect 'journal projection cancelled'
 rm "$root/gate/entered"
 send '/export stopping\r'
 wait_for test -f "$root/gate/entered"
-terminal_close
+terminal_close '/quit now'
 no_candidates() { [[ -z $(find "$work" -name '.export-*' -print) ]]; }
 wait_for no_candidates
 [[ ! -e "$work/stopping.md" && ! -e "$work/stopping.jsonl" ]]

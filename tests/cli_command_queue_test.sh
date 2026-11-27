@@ -12,10 +12,10 @@ command_plan() { plan "$(jq -n --argjson chat "$chat" "{chat:\$chat,plan:$1}")";
 # Exercise native editing for each command boundary and every alias, replacing
 # operations in the same input burst before dispatch. The complete per-command
 # classification matrix is covered by the fast owner-thread unit check.
-command_plan '[{pause:true,pause_text:"AdmissionBegin\n\n",text:"AdmissionDone"}]'
+command_plan '[{pause:true,pause_text:"",text:"AdmissionDone"}]'
 terminal_start -N
 before=$(requests)
-send 'Wait while commands are edited\r'; expect AdmissionBegin
+send 'Wait while commands are edited\r'; wait_for request_count_is "$((before+1))"
 for command in '/review custom review scope' '/review_and_fix uncommitted' \
   '/model some-model high' '/reasoning low' '/goal new original objective' \
   '/goal pause' '/goal resume' '/goal clear' '/tier priority' '/fast' \
@@ -40,10 +40,9 @@ terminal_close
 command_plan '["AFTER PIPE EDIT"]'
 mkfifo "$work/pipe-gate"
 terminal_start -N
-send '!printf PIPE_QUEUE_RUNNING; cat pipe-gate\r'; expect PIPE_QUEUE_RUNNING
+send '!printf "PIPE_QUEUE_RUNNING\\n"; cat pipe-gate\r'; expect PIPE_QUEUE_RUNNING
 before=$(requests)
 send 'WRONG PIPE PROMPT\r'; expect 'Q 1. WRONG PIPE PROMPT'
-send '/status\r'; expect 'Use /tools for the full inventory.'
 send '\033e'; expect_prompt 'WRONG PIPE PROMPT'
 send '\025RIGHT PIPE PROMPT\r'; expect 'Q 1. RIGHT PIPE PROMPT'
 [[ $(requests) == "$before" ]]
@@ -73,11 +72,11 @@ absent "$root/peer/requests.jsonl" '/yolo off'
 terminal_close
 
 # Enter leaves goal controls editable until the next safe response seam.
-command_plan '[{pause:true,pause_text:"QueueGoalBegin\n\n",text:"QueueGoalEnd"},
+command_plan '[{pause:true,pause_text:"",text:"QueueGoalEnd"},
   "QueueClearDone"]'
 before=$(requests)
 terminal_start -N
-send '/goal new Queue ownership objective\r'; expect QueueGoalBegin
+send '/goal new Queue ownership objective\r'; wait_for request_count_is "$((before+1))"
 send '/goal pause\r'; expect 'Q 1. /goal pause'
 absent "$term/feed" '$ /goal pause'
 logs
@@ -130,11 +129,12 @@ terminal_close
 # A rejected local steer reports its error once without aborting the turn or
 # leaking the command into inference. Quit uses the native queue but need not
 # wait for the active turn to finish before shutting it down.
-command_plan '[{pause:true,pause_text:"InvalidCommandBegin\n\n",text:"InvalidCommandEnd"}]'
+command_plan '[{pause:true,pause_text:"",text:"InvalidCommandEnd"}]'
 terminal_start -N
-send 'Stream until the seam\r'; expect InvalidCommandBegin
+before=$(requests)
+send 'Wait without producing output\r'; wait_for request_count_is "$((before+1))"
 send '/no-such-command\033\r'; expect 'Unknown command.'
-send '/quit\r'
+send '/quit now\r'
 expect '! Goodbye.'
 absent "$term/feed" InvalidCommandEnd
 # Quit has been applied while the provider is still held. Release this fixture

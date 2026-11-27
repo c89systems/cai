@@ -45,6 +45,19 @@ static void process_stop(pid_t pid) {
   if (kill(-pid, SIGKILL) != 0 && errno == ESRCH)
     (void)kill(pid, SIGKILL);
 }
+
+static int configure_setup_fd(int *fd) {
+  int copy;
+  if (*fd > STDERR_FILENO)
+    return fcntl(*fd, F_SETFD, FD_CLOEXEC);
+  copy = fcntl(*fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+  if (copy < 0)
+    return -1;
+  close(*fd);
+  *fd = copy;
+  return 0;
+}
+
 static int process_run(void *context, cai_source *arguments, cai_sink *output,
                        const cai_plugin_call *call, cai_error *error) {
   plugin_process *process = context;
@@ -97,13 +110,15 @@ static int process_run(void *context, cai_source *arguments, cai_sink *output,
                      sizeof(enabled));
   }
 #endif
-  for (i = 0; i < 2; i++)
-    if (fcntl(in[i], F_SETFD, FD_CLOEXEC) != 0 ||
-        fcntl(out[i], F_SETFD, FD_CLOEXEC) != 0 ||
-        fcntl(err[i], F_SETFD, FD_CLOEXEC) != 0) {
-      rc = cai_set_error(error, CAI_ERR_TRANSPORT, "configure plugin pipes");
-      goto cleanup;
-    }
+  /* An embedding host may leave any standard descriptor closed. Move every
+   * setup descriptor clear of dup2 destinations before forking. */
+  if (configure_setup_fd(&workdir) != 0 || configure_setup_fd(&in[0]) != 0 ||
+      configure_setup_fd(&in[1]) != 0 || configure_setup_fd(&out[0]) != 0 ||
+      configure_setup_fd(&out[1]) != 0 || configure_setup_fd(&err[0]) != 0 ||
+      configure_setup_fd(&err[1]) != 0) {
+    rc = cai_set_error(error, CAI_ERR_TRANSPORT, "configure plugin pipes");
+    goto cleanup;
+  }
   if (getrlimit(RLIMIT_NOFILE, &descriptor_limit) == 0 &&
       descriptor_limit.rlim_cur < (rlim_t)INT_MAX)
     maxfd = (long)descriptor_limit.rlim_cur;

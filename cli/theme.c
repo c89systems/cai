@@ -219,8 +219,8 @@ const char *cai_cli_theme_prompt_name(const cai_cli_theme *theme) {
   return NULL;
 }
 
-int cai_cli_theme_describe(const cai_cli_theme *theme, cai_sink *sink,
-                           cai_error *error) {
+int cai_cli_theme_describe(const cai_cli_theme *theme, int no_color,
+                           cai_sink *sink, cai_error *error) {
   char row[256];
   const char *text;
   size_t i;
@@ -236,7 +236,7 @@ int cai_cli_theme_describe(const cai_cli_theme *theme, cai_sink *sink,
          "Changes affect future output in this app invocation.\n\n";
   if (rc == CAI_OK)
     rc = cai_sink_write(sink, text, strlen(text), error);
-  if (rc == CAI_OK && getenv("NO_COLOR") != NULL) {
+  if (rc == CAI_OK && no_color) {
     text = "`NO_COLOR` is set: the prompt stays plain and Markdown ANSI "
            "styling stays disabled.\n\n";
     rc = cai_sink_write(sink, text, strlen(text), error);

@@ -71,6 +71,7 @@ plan() {
   rm -f "$root/peer/release"
 }
 requests() { [[ -f "$root/peer/requests.jsonl" ]] && wc -l <"$root/peer/requests.jsonl" || printf '0\n'; }
+request_count_is() { [[ $(requests) == "$1" ]]; }
 current_session_id() { "${base[@]}" -R 2>"$root/list.err" | awk 'NR==1 {print $2}'; }
 prompt_history_dump() {
   "$history_reader" dump "${2:-$root/state/cai}" "$1"

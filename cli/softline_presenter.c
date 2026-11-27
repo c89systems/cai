@@ -117,7 +117,7 @@ int cai_cli_presenter_timestamp(cai_cli_presenter *state, char *out,
 
 static int cai_cli_presenter_timestamp_write(cai_cli_presenter *state,
                                              const char *stamp) {
-  int color = !state->theme.ascii && getenv("NO_COLOR") == NULL;
+  int color = !state->theme.ascii && !state->no_color;
   if (color && cai_cli_presenter_sink(state, "\033[0;90m", 7U) != 0)
     return -1;
   if (cai_cli_presenter_sink(state, stamp, strlen(stamp)) != 0)
@@ -144,8 +144,7 @@ static int cai_cli_presenter_timestamp_header(cai_cli_presenter *state) {
 }
 
 static int literal_color(const cai_cli_presenter *state) {
-  return state->interactive && !state->theme.ascii &&
-         getenv("NO_COLOR") == NULL;
+  return state->interactive && !state->theme.ascii && !state->no_color;
 }
 
 /* Prefix rendered rows before forwarding their text. Prompt rows also mark
@@ -254,7 +253,7 @@ int cai_cli_presenter_renderer_create(cai_cli_presenter *state,
   mdf_options_init(&options);
   cai_cli_theme_markdown(theme, &options);
   options.output_fd = STDOUT_FILENO;
-  if (getenv("NO_COLOR") != NULL)
+  if (state->no_color)
     options.ansi_mode = MDF_ANSI_OFF;
   options.width = width;
   options.margin_left = state->interactive && width >= 5 ? 2 : 0;
@@ -287,8 +286,7 @@ static int cai_cli_presenter_tool_display_create(cai_cli_presenter *state,
       state->tool_output != NULL && strcmp(state->tool_output, "full") == 0
           ? CAI_TOOL_OUTPUT_FULL
           : CAI_TOOL_OUTPUT_COMPACT;
-  config.color =
-      state->interactive && !theme->ascii && getenv("NO_COLOR") == NULL;
+  config.color = state->interactive && !theme->ascii && !state->no_color;
   config.begin_block = cai_cli_presenter_tool_begin_block;
   config.begin_block_context = state;
   config.timestamps = state->interactive;
@@ -375,6 +373,16 @@ int cai_cli_presenter_finish_response(cai_cli_presenter *state) {
   state->documents_rendered++;
   state->response_open = 0;
   state->block_spacing_pending = 1;
+  return 0;
+}
+
+int cai_cli_presenter_reset_response(cai_cli_presenter *state) {
+  if (cai_cli_presenter_mdf_status(state, mdf_reset(state->renderer)) != 0)
+    return -1;
+  state->documents_rendered = 0;
+  state->response_open = 0;
+  state->block_spacing_pending = 1;
+  state->renderer_error = MDF_OK;
   return 0;
 }
 
@@ -467,7 +475,7 @@ int cai_cli_presenter_introduction(cai_cli_presenter *state,
   mdf_options_init(&options);
   cai_cli_theme_markdown(&state->render_theme, &options);
   options.output_fd = STDOUT_FILENO;
-  if (getenv("NO_COLOR") != NULL)
+  if (state->no_color)
     options.ansi_mode = MDF_ANSI_OFF;
   options.width = cai_cli_presenter_render_width();
   options.margin_left = margin_left;
@@ -764,7 +772,7 @@ int cai_cli_presenter_set_theme(cai_cli_presenter *state,
        renderer->set_geometry(renderer, state->width,
                               state->interactive && state->width >= 5 ? 2 : 0,
                               0) != MDF_OK ||
-       sl_set_prompt_theme(state->sl, getenv("NO_COLOR") != NULL
+       sl_set_prompt_theme(state->sl, state->no_color
                                           ? SL_PROMPT_THEME_PLAIN
                                           : selected.prompt) != SL_OK))
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "apply terminal theme");
@@ -777,10 +785,9 @@ int cai_cli_presenter_set_theme(cai_cli_presenter *state,
    * output limit, UTF-8/control decoder and pending command state intact. */
   rc = cai_cli_theme_tools(&effective, state->tool_display, error);
   if (rc == CAI_OK)
-    rc = cai_tool_display_set_color(state->tool_display,
-                                    state->interactive && !selected.ascii &&
-                                        getenv("NO_COLOR") == NULL,
-                                    error);
+    rc = cai_tool_display_set_color(
+        state->tool_display,
+        state->interactive && !selected.ascii && !state->no_color, error);
   if (rc != CAI_OK) {
     renderer->destroy(renderer);
     return rc;

@@ -19,10 +19,13 @@ terminal_start -N --shell-context-max-bytes 4096
 send '!printf LIVE_; printf EARLY; while [ ! -f output-gate ]; do sleep .01; done; printf LIVE_; printf LATE\r'
 expect LIVE_EARLY
 absent "$term/feed" LIVE_LATE
-send '/status\r'; expect_table 1 'Session ID'
+send '/status\r'; expect 'Q 1. /status'
+tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/partial-shell-feed"
+absent "$root/partial-shell-feed" 'Session ID'
 [[ $(requests) == 0 ]]
 touch "$work/output-gate"
-expect 'Shell command exited 0'
+expect 'Shell command exited 0'; expect_table 1 'Session ID'
+contains "$term/feed" LIVE_EARLYLIVE_LATE
 [[ $(grep -o LIVE_EARLY "$term/feed" | wc -l) == 1 ]]
 [[ $(grep -o LIVE_LATE "$term/feed" | wc -l) == 1 ]]
 send '!printf "C1_LIVE: \\302"; sleep .05; printf "\\233 END_C1\\n"\r'

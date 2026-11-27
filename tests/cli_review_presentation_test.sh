@@ -18,6 +18,14 @@ palette() {
   { tail -c +$((offset+1)) "$term/raw" | LC_ALL=C grep -oE '38;5;[0-9]+' || :; } |
     LC_ALL=C sort -u >"$root/$label.palette"
 }
+span_palette() {
+  local label=$1 offset=$2 text=$3
+  tail -c +$((offset+1)) "$term/raw" |
+    LC_ALL=C grep -aoE $'\033\\[[0-9;]*38;5;[0-9]+m'"$text" |
+    LC_ALL=C grep -oE '38;5;[0-9]+' |
+    LC_ALL=C sort -u >"$root/$label.palette"
+  [[ -s "$root/$label.palette" ]]
+}
 review_plan() {
   plan "$(jq -nc --argjson chat "$chat" --arg report "$report" '{chat:$chat,plan:[{pause:true,pause_text:"",text:$report}]}')"
 }
@@ -64,9 +72,9 @@ grep -Eq $'\033\\[(0;)?38;5;141mStarting' "$term/raw"
 grep -Eq $'\033\\[(0;)?1;38;5;219mrun_review' "$term/raw"
 grep -Eq $'\033\\[(0;)?38;5;108mRead' "$term/raw"
 grep -Eq $'\033\\[(0;)?1;38;5;143mreview.txt' "$term/raw"
-palette reviewer
-if cmp -s "$root/parent.palette" "$root/reviewer.palette"; then fail 'review kept parent palette'; fi
+review_offset=$(wc -c <"$term/raw")
 release; expect 'REVIEW TOOL DONE'; expect 'Worked for'
+span_palette reviewer "$review_offset" handoff
 grep -Eq $'\033\\[(0;)?38;5;141mCompleted' "$term/raw"
 palette restored
 cmp "$root/parent.palette" "$root/restored.palette"
@@ -88,12 +96,15 @@ for outcome in complete cancel; do
   expected_requests=$(( $(requests)+1 ))
   send '/review custom Inspect the fixture\r'
   expect 'Review started'; wait_for ready
-  palette manual
-  cmp "$root/reviewer.palette" "$root/manual.palette"
+  review_offset=$(wc -c <"$term/raw")
   if [[ "$outcome" == cancel ]]; then
     send '\033'; expect 'Review stopped.'
   fi
   release; expect 'Review finished'
+  if [[ "$outcome" == complete ]]; then
+    span_palette manual "$review_offset" handoff
+    cmp "$root/reviewer.palette" "$root/manual.palette"
+  fi
   palette after_manual
   cmp "$root/parent.palette" "$root/after_manual.palette"
 done
@@ -102,29 +113,34 @@ for offset in 0 1234; do
   send "/subagent_theme_offset $offset\r"; expect "Subagent theme offset: $offset."
   plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:[
     {tool:"run_worker",arguments:{instructions:"Inspect the fixture"}},
-    {pause:true,pause_text:"",text:"WORKER BODY"},"WORKER DONE"]}')"
+    {pause:true,pause_text:"",text:"**WORKER-PROBE**"},"**PARENT-PROBE** WORKER DONE"]}')"
   expected_requests=$(( $(requests)+2 ))
   send 'delegate once\r'; expect '* Starting run_worker'; wait_for ready
-  palette worker
-  if [[ "$offset" == 0 ]]; then cmp "$root/parent.palette" "$root/worker.palette";
-  elif cmp -s "$root/parent.palette" "$root/worker.palette"; then fail 'child offset had no effect'; fi
+  worker_offset=$(wc -c <"$term/raw")
   release; expect 'WORKER DONE'; expect 'Worked for'
+  span_palette worker "$worker_offset" WORKER-PROBE
+  span_palette worker_parent "$worker_offset" PARENT-PROBE
+  if [[ "$offset" == 0 ]]; then cmp "$root/worker_parent.palette" "$root/worker.palette";
+  elif cmp -s "$root/worker_parent.palette" "$root/worker.palette"; then fail 'child offset had no effect'; fi
 done
 send '/theme_offset 2\r'; expect 'Parent theme offset: 2.'
-palette parent_two 2
+plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:["# Review handoff"]}')"
+review_offset=$(wc -c <"$term/raw")
+prompt 'Render a parent heading' 'Review handoff'
+span_palette parent_two "$review_offset" handoff
 send '/theme_offset 1\r'; expect 'Parent theme offset: 1.'
 palette parent_one 1
-cmp "$root/reviewer.palette" "$root/parent_one.palette"
 review_plan
 expected_requests=$(( $(requests)+1 ))
 send '/review custom Check relative offsets\r'; expect 'Review started'; wait_for ready
-palette nested 1
-cmp "$root/parent_two.palette" "$root/nested.palette"
+review_offset=$(wc -c <"$term/raw")
 release; expect 'Review finished'
+span_palette nested "$review_offset" handoff
+cmp "$root/parent_two.palette" "$root/nested.palette"
 palette after_nested 1
 cmp "$root/parent_one.palette" "$root/after_nested.palette"
 send '/theme_offset 0\r'; expect 'Parent theme offset: 0.'
-for setting in theme-offset subagent-theme-offset review-theme-offset; do
+for setting in theme_offset subagent_theme_offset review_theme_offset; do
   send "/$setting -300\r"; expect 'theme offset: -300.'
   send "/$setting 9223372036854775808\r"; expect 'signed 64-bit integer'
   send "/$setting\r"; expect 'theme offset: -300.'

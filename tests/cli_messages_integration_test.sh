@@ -77,8 +77,9 @@ run --list-all; ok
 [[ $(awk 'NF {print $1; exit}' "$root/stdout") == "$receiver" ]]
 # An approved message waits for the current turn, then precedes automatic
 # goal continuation. It must not wait for the entire goal to finish.
-plan '{"plan":[{"pause":true,"text":"BUSY TURN DONE"}]}'
-send '/goal new coordinate with the sender\r'; expect 'STREAM in flight'
+plan '{"plan":[{"pause":true,"pause_text":"","text":"BUSY TURN DONE"}]}'
+count=$(requests)
+send '/goal new coordinate with the sender\r'; wait_for request_count_is "$((count+1))"
 send '/queue not-between-turns\033\r'; expect 'Q 1. /queue not-between-turns'
 send '/queue off\033\r'; expect 'Q 2. /queue off'
 send '/queue\r'; expect 'Message queue: receiver-workspace'

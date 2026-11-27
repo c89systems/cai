@@ -133,7 +133,7 @@ static int prompt_cases(void) {
   captured = 0U;
   capture[0] = '\0';
   CHECK(cai_cli_presenter_prompt(state, text) == 0);
-  CHECK(strstr(capture, "  > Literal **stars** _path_ `code` [name](url)") !=
+  CHECK(strstr(capture, "> Literal **stars** _path_ `code` [name](url)") !=
         NULL);
   CHECK(strstr(capture, "café λ 🚀") != NULL &&
         strchr(capture, '\033') == NULL);
@@ -150,7 +150,7 @@ static int prompt_cases(void) {
   CHECK(cai_cli_presenter_prompt(state, "failed write") == -1);
   write_error = 0;
   CHECK(cai_cli_presenter_prompt(state, "recovered") == 0);
-  CHECK(strstr(capture, "  > recovered") != NULL);
+  CHECK(strstr(capture, "> recovered") != NULL);
   /* Native accepted input is already available as a complete string. This
    * checks long literal rendering, not bounded remote streaming: libmdf
    * currently retains this whole word before rendering it. */

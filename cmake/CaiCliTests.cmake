@@ -669,6 +669,7 @@
     add_test(NAME cai_cli_log COMMAND cai_cli_log_test "${CMAKE_CURRENT_BINARY_DIR}")
     add_executable(cai_cli_startup_fixture tests/cli_startup_fixture.c)
     target_link_libraries(cai_cli_startup_fixture PRIVATE cai_cli_support cai_app_static)
+    target_link_options(cai_cli_startup_fixture PRIVATE "-Wl,--wrap=cai_cli_presenter_introduction")
     cai_configure_cli_target(cai_cli_startup_fixture)
     target_compile_options(cai_cli_startup_fixture PRIVATE -UNDEBUG)
     cai_cli_use_storage_fixture(cai_cli_startup_fixture)

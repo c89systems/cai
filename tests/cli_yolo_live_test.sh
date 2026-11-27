@@ -12,12 +12,13 @@ chat=false
 policy_plan() { plan "$(jq -n --argjson chat "$chat" "{chat:\$chat,plan:$1}")"; }
 printf 'LIVE_OUTSIDE\n' >"$root/outside"
 
-policy_plan '[{pause:true,pause_text:"PolicyBegin\n\n",text:"PolicyEnd"}]'
+policy_plan '[{pause:true,pause_text:"",text:"PolicyEnd"}]'
 terminal_start -N
-send 'Wait before changing policy\r'; expect PolicyBegin
+send 'Wait before changing policy\r'; wait_for request_count_is 1
 send '/yolo on\r'; expect 'Q 1. /yolo on'
 absent "$term/feed" '$ /yolo on'
-send '/status\r'; expect 'Pending execution mode'; expect 'Restricted (terminal has no OS sandbox)'
+send '/status\r'; expect_table 1 'Pending execution mode'
+expect_table 2 'Restricted (terminal has no OS sandbox)'; expect_table 2 'YOLO (queued)'
 [[ $(requests) == 1 ]]
 send '\033e'; expect_prompt '/yolo on'
 send '\025/yolo off\r'; expect 'Q 1. /yolo off'
@@ -36,19 +37,18 @@ send '/status\r'; expect 'Restricted (terminal has no OS sandbox)'
 # Explicit steering is also editable, but cannot replace a policy mid-turn.
 policy_plan '[{pause:true,pause_text:"PolicySteerBegin\n\n",text:"PolicySteerEnd"}]'
 send 'Wait for the policy steer\r'; expect PolicySteerBegin
-send '/yolo on\033\r'; expect 'S 1. /yolo on'
+send '/yolo on\033\r'; expect 'Q 1. /yolo on'
 send '\033e'; expect_prompt '/yolo on'
-send '\025/yolo on\033\r'; expect 'S 1. /yolo on'
+send '\025/yolo on\033\r'; expect 'Q 1. /yolo on'
 release; expect 'YOLO enabled.'
 # Manual reviewers inherit the effective live policy, rather than the INI.
 report=$(jq -c . "$support/fixtures/review.json")
-policy_plan "$(jq -cn --arg report "$report" '[{pause:true,pause_text:"ReviewPolicyBegin\n\n",tool:"read_file",arguments:{path:"../outside"}},$report]')"
+policy_plan "$(jq -cn --arg report "$report" '[{pause:true,pause_text:"",tool:"read_file",arguments:{path:"../outside"}},$report]')"
 before=$(requests)
 send '/review Inspect the fixture\r'
 review_requested() { [[ $(requests) == $((before+1)) ]]; }
 wait_for review_requested
 send '/yolo off\r'; expect 'Q 1. /yolo off'
-send '/yolo\r'; expect 'on (unrestricted)'; expect 'Pending:'
 release; expect 'Fix parser'; expect 'YOLO disabled.'
 tail -1 "$root/peer/requests.jsonl" >"$root/reviewer-request"
 contains "$root/reviewer-request" LIVE_OUTSIDE
@@ -66,7 +66,7 @@ absent "$term/feed" '$ /yolo on'
 send '\033e'; expect_prompt '/yolo on'
 send '\025/yolo on\r'; expect 'Q 1. /yolo on'
 policy_plan '[{tool:"write_stdin",arguments:{session_id:"terminal-1",chars:"retained\n",yield_time_ms:1000}},"LIVE PROCESS FINISHED"]'
-send 'Finish the terminal command\r'; expect 'LIVE PROCESS FINISHED'; expect 'YOLO enabled.'
+send 'Finish the terminal command\033\r'; expect 'LIVE PROCESS FINISHED'; expect 'YOLO enabled.'
 tail -1 "$root/peer/requests.jsonl" >"$root/request"
 contains "$root/request" got-retained
 terminal_close

@@ -26,15 +26,19 @@ prompt 'explain the command failure' 'FAILURE EXPLAINED'
 contains "$root/peer/requests.jsonl" 'Exit code: 7'; contains "$root/peer/requests.jsonl" nonzero-error
 send '!printf EARLY-shell; while [ ! -f gate ]; do sleep .01; done; printf LATE-shell\r'; expect EARLY-shell
 count=$(requests)
-send '/shell_context off\r'; expect 'stay out of model context'
+send '/shell_context off\r'; expect 'Q 1. /shell_context off'
+tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/partial-shell-feed"
+absent "$root/partial-shell-feed" 'stay out of model context'
 queued_offset=$(wc -c <"$term/text")
 send 'queued behind the shell\r'; expect 'queued behind the shell'; [[ $(requests) == "$count" ]]
-send '!touch never-started\r'; expect 'Q 2. !touch never-started'
+send '!touch never-started\r'; expect 'Q 3. !touch never-started'
 send '\033e'; expect_prompt '!touch never-started'
-send '\025/output compact\r'; expect 'applies from the next tool call'
-[[ ! -e "$work/never-started" ]]
+send '\025/output compact\r'; expect 'Q 3. /output compact'
 plan '{"plan":["QUEUED DONE"]}'
-touch "$work/gate"; expect_turn "$queued_offset" 'QUEUED DONE'
+touch "$work/gate"
+expect 'stay out of model context'; expect 'applies from the next tool call'
+expect_turn "$queued_offset" 'QUEUED DONE'
+[[ ! -e "$work/never-started" ]]
 contains "$root/peer/requests.jsonl" EARLY-shellLATE-shell
 send '/shell_context on\r'; expect 'shared with the model'
 send '!printf CANCELLABLE; sleep 60\r'; expect CANCELLABLE

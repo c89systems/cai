@@ -98,23 +98,23 @@ review_plan
 send '/review uncommitted\r'; expect 'Fix parser'
 last_request; contains "$root/request" 'staged, unstaged, and untracked'
 # Queued input waits for the isolated review's durable handoff.
-plan "$(jq -n --arg report "$report" '{plan:[{pause:true,pause_text:"",reasoning:["REVIEW QUEUE BARRIER"],text:$report},"QUEUED AFTER REVIEW"]}')"
+plan "$(jq -n --arg report "$report" '{plan:[{pause:true,pause_text:"",text:$report},"QUEUED AFTER REVIEW"]}')"
 before=$(requests)
-send '/review\r'; expect 'REVIEW QUEUE BARRIER'
+send '/review\r'; expect 'Review started'; wait_for request_count_is "$((before+1))"
 send '/review uncommitted\033\r'; expect 'Q 1. /review uncommitted'
 send '/review_and_fix\033\r'; expect 'Q 2. /review_and_fix'
 send '/shell\r'; expect 'Q 3. /shell'
-# These cannot run during a reviewer. Edit them before delivery rather than
-# expecting the old behavior which popped and rejected every command.
-for pending in '/shell' '/review_and_fix' '/review uncommitted'; do
-  send '\033e'; expect_prompt "$pending"
-  send '\025/output compact\r'; expect 'applies from the next tool call'
-done
-send '/status\r'; expect 'Metric'
-send 'Use the queued review findings\r'
+# Recover the pending inputs in reverse order. Keep only the edited follow-up.
+send '\033e'; expect_prompt '/shell'
+send '\033n\033e'; expect_prompt '/review_and_fix'
+send '\033n\033e'; expect_prompt '/review uncommitted'
+send '\025Use the queued review findings\r'; expect 'Q 1. Use the queued review findings'
+absent "$term/feed" '> Use the queued review findings'
 [[ $(requests) == $((before+1)) ]]
 release
-expect 'QUEUED AFTER REVIEW'
+expect_turn "$send_offset" 'QUEUED AFTER REVIEW'
+send '/status\r'; expect 'Metric'
+[[ $(requests) == $((before+2)) ]]
 absent "$term/feed" 'finish the active review'
 last_request; contains "$root/request" 'Fix parser'
 # Cancelling an active child releases its parent for subsequent normal work.
@@ -135,8 +135,8 @@ send '/review\r'; expect 'required JSON report schema'
 plan '{"plan":["AFTER FAILED REVIEW"]}'
 prompt 'Continue after the failed review' 'AFTER FAILED REVIEW'
 terminal_close
-# Closing with an active child cancels and closes it before the parent.
+# Explicit immediate quit cancels the active child and closes its parent.
 plan "$(jq -n --arg report "$report" '{plan:[{pause:true,pause_text:"",reasoning:["REVIEW QUIT BARRIER"],text:$report}]}')"
 terminal_start -N
 send '/review\r'; expect 'REVIEW QUIT BARRIER'
-terminal_close '\033q'
+terminal_close '/quit now'

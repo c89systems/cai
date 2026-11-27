@@ -4,6 +4,7 @@
 #include "softline_presenter.h"
 #include "tool_result.h"
 #include "transcript_presenter.h"
+#include <cai/environment.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ int cai_cli_plain_feed_open(const cai_cli_options *o, cai_cli_plain_feed **out,
   f->ui.width = 80;
   f->ui.tool_output = o->tool_output;
   f->ui.utc = o->utc;
+  f->ui.no_color = cai_environment_get(o->environment, "NO_COLOR") != NULL;
   f->mode = o->tool_output != NULL && strcmp(o->tool_output, "full") == 0
                 ? CAI_TOOL_OUTPUT_FULL
                 : CAI_TOOL_OUTPUT_COMPACT;

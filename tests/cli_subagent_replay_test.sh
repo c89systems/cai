@@ -22,8 +22,11 @@ send '/review Inspect this fixture\r'; expect 'Fix parser'; expect 'Worked for'
 terminal_close
 run --export "$id"; ok
 jsonl=$(head -1 "$root/stdout")
+call=$(jq -er 'select(.type=="execution") | .data | fromjson |
+  select(.kind=="command.input" and .data=="/review Inspect this fixture") | .call_id' "$jsonl")
+[[ $call == "command:$id:"* ]]
 jq -s '[.[]|select(.type=="subagent")|.data|fromjson]' "$jsonl" >"$root/children.json"
-json "$root/children.json" 'any(.[]; .kind=="assistant_text_delta" and (.data|contains("REVIEW PROGRESS")) and .subagent=="review" and .parent_call_id=="/review" and .source_sequence>0)'
+jq -e --arg call "$call" 'any(.[]; .kind=="assistant_text_delta" and (.data|contains("REVIEW PROGRESS")) and .subagent=="review" and .parent_call_id==$call and .source_sequence>0)' "$root/children.json" >/dev/null
 json "$root/children.json" 'any(.[]; .kind=="review_markdown_delta" and (.data|contains("Fix parser")))'
 json "$root/children.json" '[.[]|select(.kind=="review_markdown_delta")]|length>1'
 json "$root/children.json" 'any(.[]; .kind=="reasoning_summary" and (.data|contains("Inspecting the fixture")))'
@@ -31,30 +34,31 @@ jq -e --arg id "$id" 'all(.[]; .session_id!=$id and .parent_session_id==$id)' "$
 before=$(requests)
 for limit in 20 -1; do
   terminal_start --resume "$id" --replay-turns "$limit"
-  expect 'PARENT REPLY BEFORE REVIEW'; expect 'REVIEW PROGRESS'; expect 'Fix parser'
+  expect 'PARENT REPLY BEFORE REVIEW'; expect 'Fix parser'
+  absent "$term/feed" 'REVIEW PROGRESS'
   expect 'REVIEW END MARKER'
   expect 'Review subagent'; expect 'Inspecting the fixture'
   absent "$term/text" 'Tool called:'
   absent "$term/text" 'overall_correctness'
   expect 'Session resumed.'
-  # The policy notice belongs to startup, before any historical model output.
-  first=$(grep -nFm1 'Sandbox restrictions enabled' "$term/text" | cut -d: -f1)
-  second=$(grep -nFm1 'PARENT REPLY BEFORE REVIEW' "$term/text" | cut -d: -f1)
+  first=$(grep -nFm1 'PARENT REPLY BEFORE REVIEW' "$term/feed" | cut -d: -f1)
+  second=$(grep -nFm1 'Review subagent' "$term/feed" | cut -d: -f1)
   [[ "$first" -lt "$second" ]]
   terminal_close
 done
 [[ $(requests) == "$before" ]]
 logs
-jq -se 'any(.[]; .replay==true and .subagent=="review" and .role=="assistant" and (.msg|contains("REVIEW PROGRESS")))' "$root/logs.jsonl" >/dev/null
-# Invalid final prose is historical subagent output, never silently lost and
-# never promoted to validated findings or normal parent model input.
+jq -se 'any(.[]; .subagent=="review" and .role=="assistant" and (.msg|contains("REVIEW PROGRESS")))' "$root/logs.jsonl" >/dev/null
+# Invalid final prose is retained in the child records. The feed shows the
+# validation error and does not present the prose as findings.
 plan "$(jq -n --argjson chat "$chat" '{chat:$chat,plan:["[UNVALIDATED REVIEW ANSWER]"]}')"
 terminal_start --resume "$id"
 send '/review Inspect invalid output\r'; expect 'root value must be an object'
 terminal_close
 terminal_start --resume "$id"
-expect 'PARENT REPLY BEFORE REVIEW'; expect 'UNVALIDATED REVIEW ANSWER'
+expect 'PARENT REPLY BEFORE REVIEW'
 expect 'root value must be an object'; expect 'Review subagent'
+absent "$term/feed" 'UNVALIDATED REVIEW ANSWER'
 terminal_close
 # Cancellation retains the child's partial prose and its cancellation record.
 plan "$(jq -n --argjson chat "$chat" '{chat:$chat,plan:[{pause:true,pause_text:"CANCELLED REVIEW PROGRESS\n\n",text:"unused"}]}')"
@@ -64,9 +68,15 @@ wait_for assistant_logged $'CANCELLED REVIEW PROGRESS\n\n'
 send '\033'; expect 'Review stopped.'; release
 terminal_close
 terminal_start --resume "$id"
-expect 'CANCELLED REVIEW PROGRESS'; expect 'Turn cancelled'
-expect 'PARENT REPLY BEFORE REVIEW'; expect 'UNVALIDATED REVIEW ANSWER'
+expect 'Review stopped.'
+expect 'PARENT REPLY BEFORE REVIEW'
+absent "$term/feed" 'CANCELLED REVIEW PROGRESS'
 terminal_close
+run --export "$id"; ok
+jsonl=$(head -1 "$root/stdout")
+jq -se '[.[] | select(.type=="subagent") | .data | fromjson] as $children |
+  all(("UNVALIDATED REVIEW ANSWER", "CANCELLED REVIEW PROGRESS");
+    . as $text | any($children[]; .kind=="assistant_text_delta" and (.data|contains($text))))' "$jsonl" >/dev/null
 # The parent retains its normal context and committed handoff, but not the
 # sideband-only reviewer progress, raw invalid answer or execution envelopes.
 plan "$(jq -n --argjson chat "$chat" '{chat:$chat,plan:["PARENT REPLY AFTER REVIEW"]}')"

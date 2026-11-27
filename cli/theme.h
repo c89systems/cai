@@ -45,7 +45,7 @@ int cai_cli_theme_tools(const cai_cli_theme *theme, cai_tool_display *display,
 void cai_cli_theme_offset(const cai_cli_theme *base, long long offset,
                           cai_cli_theme *out);
 int cai_cli_theme_list(cai_sink *sink, cai_error *error);
-int cai_cli_theme_describe(const cai_cli_theme *theme, cai_sink *sink,
-                           cai_error *error);
+int cai_cli_theme_describe(const cai_cli_theme *theme, int no_color,
+                           cai_sink *sink, cai_error *error);
 
 #endif

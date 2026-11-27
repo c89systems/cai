@@ -114,10 +114,10 @@ tui_themes() {
   contains "$root/colored-runtime" $'\033[1m'
   grep -Eq $'\033\\[(0;)?38;5;141mRead' "$root/colored-runtime"
   grep -Eq $'\033\\[(0;)?1;38;5;219mtheme.txt' "$root/colored-runtime"
-  plan '{"plan":[{"pause":true,"tool":"read_file","arguments":{"path":"theme.txt"}},"THEME BOUNDARY DONE"]}'
+  plan '{"plan":[{"pause":true,"pause_text":"","tool":"read_file","arguments":{"path":"theme.txt"}},"THEME BOUNDARY DONE"]}'
   offset=$(wc -c <"$term/text")
-  send 'read while checking theme guard\r'; expect 'STREAM in flight'
-  count=$(requests)
+  count=$(( $(requests)+1 ))
+  send 'read while checking theme guard\r'; wait_for request_count_is "$count"
   send '/theme synthwave\033\r'; expect 'S 1. /theme synthwave'
   send '/theme\r'; expect 'Current: dracula:dracula'
   [[ $(requests) == "$count" ]]

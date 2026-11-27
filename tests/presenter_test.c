@@ -291,8 +291,8 @@ static int test_literal_tokens(void) {
       "invalid \xff**stars** \xc3[_path_]",
       "control \033[2J **stars**",
       "first\nsecond\n\nlast",
-      "foo_bar_baz a\xc2\xa0"
-      "b",
+      ("foo_bar_baz a\xc2\xa0"
+       "b"),
       ""};
   static const char *expected[] = {
       "**stars** _path_ `tick` [name](url) <tag> {value} a+b-1.! \\path &amp;",
@@ -300,8 +300,8 @@ static int test_literal_tokens(void) {
       "invalid ?**stars** ?[_path_]",
       "control [2J **stars**",
       "first\nsecond\n\nlast",
-      "foo_bar_baz a\xc2\xa0"
-      "b",
+      ("foo_bar_baz a\xc2\xa0"
+       "b"),
       ""};
   struct literal_fixture {
     event_log_capture capture;
@@ -686,8 +686,11 @@ done:
   return rc;
 }
 
-static int test_timestamps(void) {
+static int test_timestamps(int no_color) {
   cai_cli_presenter *state = calloc(1U, sizeof(*state));
+  const char *marker = no_color ? "$ " : "\033[0;92m$\033[0m ";
+  const char *stamp_start = no_color ? "" : "\033[0;90m";
+  const char *stamp_end = no_color ? "" : "\033[0m";
   cai_error error;
   char output[4096], stamp[CAI_DTG_CAPACITY], expected[128];
   int pipes[2], saved, rc = 0;
@@ -702,6 +705,7 @@ static int test_timestamps(void) {
   state->interactive = 1;
   state->width = 80;
   state->utc = 1;
+  state->no_color = no_color;
   state->presentation_event = 1;
   state->presentation_timestamp_ns = 1793622600123456789ULL;
   cai_error_init(&error);
@@ -738,14 +742,15 @@ static int test_timestamps(void) {
     rc = 1;
   else {
     output[count] = '\0';
-    snprintf(expected, sizeof(expected), "$ %s /status", stamp);
+    snprintf(expected, sizeof(expected), "%s%s%s%s ", marker, stamp_start,
+             stamp, stamp_end);
     if (memchr(output, '\0', (size_t)count) != NULL ||
+        (no_color && strchr(output, '\033') != NULL) ||
         strstr(output, expected) == NULL || strstr(output, "/status") == NULL ||
         strstr(output, "Visible answer.") == NULL)
       rc = 1;
-    snprintf(expected, sizeof(expected), "  %s%s%s\n",
-             getenv("NO_COLOR") == NULL ? "\033[0;90m" : "", stamp,
-             getenv("NO_COLOR") == NULL ? "\033[0m" : "");
+    snprintf(expected, sizeof(expected), "  %s%s%s\n", stamp_start, stamp,
+             stamp_end);
     if (strstr(output, expected) == NULL ||
         strstr(strstr(output, expected) + strlen(expected), expected) != NULL ||
         strstr(output, "Tool result body.") == NULL ||
@@ -864,7 +869,7 @@ static void *verify(void *context) {
             test_reasoning_quotes() || test_literal_tokens() ||
             test_markdown_identifiers() || test_literal_fragments() ||
             test_reasoning_replay() || test_deferred_command_spacing() ||
-            test_timestamps();
+            test_timestamps(0) || test_timestamps(1);
   return NULL;
 }
 

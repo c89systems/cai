@@ -77,17 +77,21 @@ plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:["REOPENED CHART POLICY"
 run -ni 'continue' -m gpt-6-astra; ok
 tail -1 "$root/peer/requests.jsonl" | request_instructions >"$root/reopened"
 guide "$root/reopened"
+enabled_id=$(current_session_id)
 plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:["GUIDE DISABLED"]}')"
 run --no-chart-instructions -Nni 'ordinary numbers'; ok
 tail -1 "$root/peer/requests.jsonl" | request_instructions >"$root/without-guide"
 absent "$root/without-guide" "$marker"
 
-# Export reconstructs the same optional addition without provider traffic.
-id=$(current_session_id)
+# Exports report the stored activation even when export-time flags differ.
+disabled_id=$(current_session_id)
 before=$(requests)
-run --export "$id" --export-out "$root/export.md"; ok
-guide "$root/export.md"
-run --no-chart-instructions --export "$id" --export-out "$root/export-off.md"; ok
+run --no-chart-instructions --export "$enabled_id" --export-out "$root/export.md"; ok
+# The document may contain multiple stored instruction snapshots. The
+# top-level activation is distinct from the indented execution history.
+grep -Fx "$marker" "$root/export.md" >/dev/null
+contains "$root/export.md" 'mdf-horizontal-bar-chart'
+run --chart-instructions --export "$disabled_id" --export-out "$root/export-off.md"; ok
 absent "$root/export-off.md" "$marker"
 [[ $(requests) == "$before" ]]
 

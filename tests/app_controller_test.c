@@ -334,8 +334,9 @@ static void independent_controllers(int argc, char **argv) {
   cai_environment *base = NULL, *first = NULL, *second = NULL;
   cai_environment_change change;
   cai_app_status sa, sb;
-  const char **arguments = calloc((size_t)argc + 3U, sizeof(*arguments));
+  const char **arguments = calloc((size_t)argc + 5U, sizeof(*arguments));
   const char *work = getenv("CAI_TEST_CONTROLLER_WORK");
+  char first_log[4096], second_log[4096];
   int i, count = 0, code;
   unsigned int opens = cai_test_storage_open_count();
   assert(arguments != NULL && work != NULL);
@@ -350,11 +351,17 @@ static void independent_controllers(int argc, char **argv) {
   arguments[count++] = "--no-config";
   arguments[count++] = "-C";
   arguments[count++] = ".";
+  arguments[count++] = "--model";
+  arguments[count++] = "gpt-6-luna";
+  assert(snprintf(first_log, sizeof(first_log), "%s/controller-a.log", work) <
+         (int)sizeof(first_log));
+  assert(snprintf(second_log, sizeof(second_log), "%s/controller-b.log", work) <
+         (int)sizeof(second_log));
   assert(cai_environment_open(NULL, &base, NULL) == CAI_OK);
-  change.name = "CAI_MODEL";
-  change.value = "gpt-6-luna";
+  change.name = "LOG_OUTPUT";
+  change.value = first_log;
   assert(cai_environment_derive(base, &change, 1U, &first, NULL) == CAI_OK);
-  change.value = "gpt-6.1-sol";
+  change.value = second_log;
   assert(cai_environment_derive(base, &change, 1U, &second, NULL) == CAI_OK);
   cai_environment_close(base);
   open_host(&a, "contexts");
@@ -362,7 +369,8 @@ static void independent_controllers(int argc, char **argv) {
   context.directory = work;
   context.environment = first;
   assert(cai_app_start(a.app, &context, count, arguments, NULL) == CAI_OK);
-  arguments[count - 1] = "child";
+  arguments[count - 3] = "child";
+  arguments[count - 1] = "gpt-6.1-sol";
   context.environment = second;
   assert(cai_app_start(b.app, &context, count, arguments, NULL) == CAI_OK);
   free(arguments);
@@ -377,6 +385,7 @@ static void independent_controllers(int argc, char **argv) {
   assert(strcmp(sa.effective.model, "gpt-6-luna") == 0);
   assert(strcmp(sb.effective.model, "gpt-6.1-sol") == 0);
   assert(strcmp(sa.session_id, sb.session_id) != 0);
+  assert(access(first_log, F_OK) == 0 && access(second_log, F_OK) == 0);
   assert(cai_test_storage_open_count() == opens + 1U);
   control(&a, CAI_APP_STOP, NULL);
   assert(cai_app_join(a.app, &code, NULL) == CAI_OK && code == 0);

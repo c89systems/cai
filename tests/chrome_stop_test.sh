@@ -80,6 +80,7 @@ done
 mkdir -p "$root/config/cai"
 directory="$root/custom-chrome"
 printf '[chrome]\nsocket_directory = %s\n' "$directory" >"$root/config/cai/config.ini"
+export XDG_STATE_HOME="$root/custom-chrome-state"
 for scenario in void stop-cleanup-fail; do
   run --chrome-setup; ok
   start_host "$cli" "$root/$scenario" "$scenario"

@@ -28,7 +28,9 @@ In the TUI, `/theme` shows the current pair, all softline pairings, and all libm
 `/theme synthwave` or `/theme riced:iosvkem` changes future output at the next safe response/tool boundary with either submission key.
 The selection survives `/new` and `/resume` within the app invocation; it does not rewrite `config.ini` or session history.
 `ascii` is a libmdf output mode, not a theme: it disables Markdown ANSI styling while retaining UTF-8 text.
-`NO_COLOR` selects the plain prompt and disables Markdown styling regardless of the selected theme.
+`NO_COLOR` in the effective application environment selects the plain prompt
+and disables Markdown styling regardless of the selected theme. This includes
+a value supplied through `[env]` or an embedding environment snapshot.
 The gray reasoning message remains plain text styled by softline, and pslog retains its separate `LOG_` configuration.
 Host-supplied raw banners are printed verbatim.
 

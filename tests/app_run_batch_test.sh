@@ -28,11 +28,11 @@ contains "$root/peer/requests.jsonl" 'NATIVE BATCH REPLY'
 # Temporary batch output stays machine-readable. No UI cleanup question may
 # consume noninteractive input; --force removes the complete private tree.
 plan '{"plan":["TEMP NATIVE BATCH REPLY"]}'
-run --temp --force -ni 'temporary native batch'; ok
+CAI_RUN_TEMP=1 run --temp --force -ni 'temporary native batch'; ok
 [[ $(cat "$root/stdout") == 'TEMP NATIVE BATCH REPLY' && $(requests) == 4 ]]
 [[ -z $(find "$root/cache/cai/temp" -name private -o -name workspace) ]]
 plan '{"plan":["KEPT TEMP NATIVE BATCH REPLY"]}'
-run --temp -ni 'keep temporary native batch' </dev/null; ok
+CAI_RUN_TEMP=1 run --temp -ni 'keep temporary native batch' </dev/null; ok
 [[ $(cat "$root/stdout") == 'KEPT TEMP NATIVE BATCH REPLY' && $(requests) == 5 ]]
 kept=$(jq -sr '[.[] | select(.event == "temp_workspace_kept") | .workspace] | last' "$root/stderr")
 [[ -d "$kept" && ! -d "${kept%/workspace}/private" ]]

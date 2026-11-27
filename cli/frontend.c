@@ -63,6 +63,7 @@ typedef struct frontend_view {
   sl_transcript_id_t commands;
   int socket_fd, boot_fd;
   int activity_known, activity_busy;
+  int discard_markdown;
   int history_loaded;
   unsigned int history_limit;
   recall_pending *recall_first, *recall_last;
@@ -1077,9 +1078,26 @@ static int execution_body(void *context, const cai_app_execution_event *event,
     }
   } else if (strcmp(r->kind, "command.markdown") == 0 ||
              strcmp(r->kind, "application.markdown") == 0) {
-    rc = markdown(f, r->data, length);
-    if (rc == 0 && r->final)
-      rc = cai_cli_presenter_finish_response(f->ui);
+    if (r->offset == 0U)
+      f->current->discard_markdown = 0;
+    if (!f->current->discard_markdown) {
+      f->ui->renderer_error = MDF_OK;
+      rc = markdown(f, r->data, length);
+      if (rc == 0 && r->final)
+        rc = cai_cli_presenter_finish_response(f->ui);
+      if (rc != 0 && f->ui->renderer_error == MDF_ERROR_PARSE) {
+        /* A document can exceed the renderer's bounded row or chart state.
+         * Keep the attachment and discard the rest of this document. */
+        if (cai_cli_presenter_reset_response(f->ui) != 0)
+          return CAI_ERR_TRANSPORT;
+        f->current->discard_markdown = 1;
+        rc =
+            diagnostic_notice(f, CAI_CLI_ERROR,
+                              strcmp(r->kind, "command.markdown") == 0
+                                  ? "ERROR: Cannot render command output."
+                                  : "ERROR: Cannot render application output.");
+      }
+    }
   } else if (strcmp(r->kind, "command.frontend") == 0)
     return action_chunk(f, r, event->replay, error);
   else if (event->subagent && strcmp(r->kind, "review_markdown_delta") == 0)
@@ -1310,7 +1328,7 @@ static int actions(frontend *f) {
       snprintf(message, sizeof(message), "Theme changed to %s:%s.\n%s",
                cai_cli_theme_prompt_name(&selected),
                selected.ascii ? "ascii" : selected.markdown,
-               cai_environment_get(f->options->environment, "NO_COLOR") != NULL
+               f->ui->no_color
                    ? "\n`NO_COLOR` keeps the prompt plain and Markdown ANSI "
                      "colors disabled.\n"
                    : "");
@@ -1327,7 +1345,7 @@ static int actions(frontend *f) {
     callbacks.context = f;
     rc = cai_sink_from_callbacks(&callbacks, &sink, &f->error);
     if (rc == CAI_OK)
-      rc = cai_cli_theme_describe(&f->theme, sink, &f->error);
+      rc = cai_cli_theme_describe(&f->theme, f->ui->no_color, sink, &f->error);
     cai_sink_close(sink);
   } else if (cai_cli_command_is_theme(line)) {
     const char *argument = line + strcspn(line, " \t");
@@ -2057,6 +2075,8 @@ static int select_view(frontend *f, const char *session) {
      * Requiring two newlines from zero added two blank rows before replay. */
     f->ui->feed_breaks = 1;
     f->ui->utc = f->options->utc;
+    f->ui->no_color =
+        cai_environment_get(f->options->environment, "NO_COLOR") != NULL;
     f->ui->tool_output = f->full_output ? "full" : "compact";
     memcpy(f->ui->theme_offsets, f->theme_offsets, sizeof(f->theme_offsets));
     f->ui->theme = f->theme;
@@ -2075,7 +2095,7 @@ static int select_view(frontend *f, const char *session) {
                                        ? (size_t)f->options->image_max_bytes
                                        : (size_t)INT_MAX;
     config.prompt_theme =
-        getenv("NO_COLOR") != NULL ? SL_PROMPT_THEME_PLAIN : f->theme.prompt;
+        f->ui->no_color ? SL_PROMPT_THEME_PLAIN : f->theme.prompt;
     config.line_max_len = CAI_CLI_INPUT_TEXT_MAX;
     cai_cli_input_adapter_configure(cai_cli_input_socket_adapter(f->queue),
                                     &config);
@@ -2861,7 +2881,7 @@ static int native_pager(frontend *f, const char *log, int help) {
   control.should_cancel = pager_cancel;
   mdf_options_init(&options);
   cai_cli_theme_markdown(&f->ui->render_theme, &options);
-  if (cai_environment_get(f->options->environment, "NO_COLOR") != NULL)
+  if (f->ui->no_color)
     options.ansi_mode = MDF_ANSI_OFF;
   source.userdata = reader;
   source.read = cai_cli_help_reader_read;

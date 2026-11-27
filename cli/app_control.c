@@ -238,10 +238,13 @@ int cai_app_bridge_stopping(cai_app_bridge *b) {
   if (b == NULL)
     return 0;
   pthread_mutex_lock(&b->lock);
+  /* A live first-attachment deadline means no lifetime-owning client has
+   * claimed this owner. After a claim, the attachment controller drains it. */
   stopping =
       b->stop_requested ||
       (b->frontend_done && (!b->status.has_server || b->status.server.persist ||
-                            b->status.server.phase != CAI_ATTACHMENT_READY));
+                            b->status.server.phase != CAI_ATTACHMENT_READY ||
+                            b->status.server.deadline_ms != 0U));
   pthread_mutex_unlock(&b->lock);
   return stopping;
 }

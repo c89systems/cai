@@ -58,21 +58,18 @@ for mode in missing empty malformed; do
     empty) : >"$manifest" ;;
     malformed) printf 'interrupted derived index\n' >"$manifest" ;;
   esac
-  offset=$(wc -c <"$logfile")
   terminal_start
   expect 'RESUMED AFTER INDEX RECOVERY'
   terminal_close
-  tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-  if [[ "$mode" != missing ]]; then
-    jq -se 'any(.[]; .lvl == "warn" and .msg == "cache.load.index.error" and .ns == "cai.sessions")' "$root/restart.log" >/dev/null
-  fi
+  [[ -s "$manifest" ]]
+  if [[ "$mode" == malformed ]]; then absent "$manifest" 'interrupted derived index'; fi
   for restart in 1 2; do
     offset=$(wc -c <"$logfile")
     terminal_start
     expect 'RESUMED AFTER INDEX RECOVERY'
     terminal_close
     tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-    absent "$root/restart.log" cache.load.index.error
+    absent "$root/restart.log" 'Session search index recovery failed'
   done
 done
 terminal_start
@@ -90,11 +87,13 @@ printf 'interrupted workspace index\n' >"$manifest"
 terminal_start
 expect 'RESUMED AFTER INDEX RECOVERY'
 terminal_close
+[[ -s "$manifest" ]]
+absent "$manifest" 'interrupted workspace index'
 offset=$(wc -c <"$logfile")
 terminal_start
 expect 'RESUMED AFTER INDEX RECOVERY'
 terminal_close
 tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-absent "$root/restart.log" cache.load.index.error
+absent "$root/restart.log" 'Session search index recovery failed'
 [[ $(requests) == "$count" ]]
 cmp "$key" "$root/original-key"

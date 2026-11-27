@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #include "../cli/log.h"
+#include "../cli/softline_presenter.h"
 #include "../src/cai_chrome_host.h"
 #include "../src/cai_internal.h"
 #include <assert.h>
@@ -9,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Replace quota/catalog transport and optionally inject a pslog warning. The
+/* Replace quota/catalog transport and optionally present a startup warning. The
  * application, encrypted storage, runtime, prompt, watch dispatch and renderer
  * are the production implementations. */
 static int blocked_quota(cai_client *client, cai_chatgpt_quota *out,
@@ -63,22 +64,26 @@ int cai_test_list_models(cai_client *client,
   return CAI_ERR_TRANSPORT;
 }
 
-static int fixture_log_file(cai_cli_log *log, const char *directory,
-                            int capture_notices, cai_error *error) {
-  int rc = cai_cli_log_file_at(log, directory, capture_notices, error);
+int __real_cai_cli_presenter_introduction(cai_cli_presenter *, const char *,
+                                          int, int);
+int __wrap_cai_cli_presenter_introduction(cai_cli_presenter *, const char *,
+                                          int, int);
+int __wrap_cai_cli_presenter_introduction(cai_cli_presenter *presenter,
+                                          const char *markdown, int left,
+                                          int right) {
   const char *message = getenv("CAI_TEST_NOTICE_MESSAGE");
-  if (rc == CAI_OK && message != NULL)
-    log->logger->warn(log->logger, message, NULL, 0U);
-  return rc;
+  if (message != NULL &&
+      cai_cli_presenter_diagnostic(presenter, CAI_CLI_WARNING, message) != 0)
+    return -1;
+  return __real_cai_cli_presenter_introduction(presenter, markdown, left,
+                                               right);
 }
 
-#define cai_cli_log_file_at fixture_log_file
 #define cai_client_list_models cai_test_list_models
 #define cai_client_chatgpt_quota blocked_quota
 #include "../cli/app_run.c"
 #undef cai_client_chatgpt_quota
 #undef cai_client_list_models
-#undef cai_cli_log_file_at
 
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--test-chrome-system") == 0) {
