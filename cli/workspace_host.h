@@ -30,6 +30,12 @@ void cai_cli_workspace_host_typing(cai_cli_workspace_host *,
 /** Offer one prompt to a ready browser, if one is attached. */
 int cai_cli_workspace_host_type(cai_cli_workspace_host *, const char *,
                                 int *offered, cai_error *);
+/** Check a bound editor with request=0, or privately settle its revert
+ * command. NULL text only reports that there is no restored draft. */
+int cai_cli_workspace_host_draft(cai_cli_workspace_host *,
+                                 unsigned long long producer,
+                                 unsigned long long request, const char *text,
+                                 cai_error *);
 void cai_cli_workspace_host_pty(cai_cli_workspace_host *, cai_environment *,
                                 int tui_disabled, int browser_enabled);
 void cai_cli_workspace_host_browser_shell(cai_cli_workspace_host *,

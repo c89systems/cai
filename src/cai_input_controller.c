@@ -672,7 +672,8 @@ int cai_input_connection_request(cai_input_connection *connection,
   if (connection == NULL || scope == NULL || request == NULL ||
       request->request_id == 0U || request->operation < CAI_INPUT_OFFER ||
       (request->operation > CAI_INPUT_RESOLVE &&
-       request->operation != CAI_INPUT_REPLACE))
+       request->operation != CAI_INPUT_REPLACE &&
+       request->operation != CAI_INPUT_OFFER_FIRST))
     return cai_set_error(error, CAI_ERR_INVALID,
                          "input request identity and operation are required");
   if (request->text != NULL) {

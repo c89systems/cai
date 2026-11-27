@@ -309,6 +309,10 @@ static int text_valid(cai_input_queue *queue, const char *text) {
   }
   return text[n] == '\0';
 }
+static int writes_input_text(cai_input_operation operation) {
+  return operation == CAI_INPUT_OFFER || operation == CAI_INPUT_OFFER_FIRST ||
+         operation == CAI_INPUT_END_EDIT || operation == CAI_INPUT_REPLACE;
+}
 static int reserve_input_event(input_node *node, cai_error *error) {
   unsigned long long *events;
   size_t capacity;
@@ -368,7 +372,7 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
   record->request.enabled = request->enabled != 0;
   result_set(&record->result, request->request_id, CAI_INPUT_REJECTED,
              CAI_ERR_INVALID, "invalid input queue request");
-  if ((unsigned int)request->operation > (unsigned int)CAI_INPUT_REPLACE ||
+  if ((unsigned int)request->operation > (unsigned int)CAI_INPUT_OFFER_FIRST ||
       memchr(request->origin, '\0', sizeof(request->origin)) == NULL)
     return CAI_OK;
   prepared->node =
@@ -424,6 +428,12 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
   }
   switch (request->operation) {
   case CAI_INPUT_OFFER:
+  case CAI_INPUT_OFFER_FIRST:
+    if (request->operation == CAI_INPUT_OFFER_FIRST &&
+        (!queue->stopped || request->enabled || request->origin[0] != '\0')) {
+      deny(prepared, CAI_ERR_INVALID, "replacement requires a stopped queue");
+      return CAI_OK;
+    }
     before = find_origin(queue, request->origin);
     if (before != NULL) {
       record->entry = before->value;
@@ -452,6 +462,14 @@ static int prepare_request(cai_input_queue *queue, unsigned long long client,
                     error);
     if (rc != CAI_OK)
       return rc;
+    if (request->operation == CAI_INPUT_OFFER_FIRST) {
+      if (record->policy.action) {
+        deny(prepared, CAI_ERR_INVALID, "replacement must be a prompt");
+        return CAI_OK;
+      }
+      record->policy.intent = CAI_INPUT_QUEUED;
+      record->policy.resume_backlog = 1;
+    }
     prepared->append = cai_alloc(NULL, sizeof(*prepared->append));
     if (prepared->append == NULL)
       return cai_set_error(error, CAI_ERR_NOMEM, "allocate pending input");
@@ -636,14 +654,21 @@ static void apply_request(cai_input_queue *queue, input_prepared *prepared,
   queue->revision = record->after_revision;
   switch (record->request.operation) {
   case CAI_INPUT_OFFER:
+  case CAI_INPUT_OFFER_FIRST:
     node = prepared->append;
     prepared->append = NULL;
     node->value = record->entry;
-    if (queue->tail == NULL)
+    if (record->request.operation == CAI_INPUT_OFFER_FIRST) {
+      node->next = queue->head;
+      queue->head = node;
+      if (queue->tail == NULL)
+        queue->tail = node;
+    } else if (queue->tail == NULL)
       queue->head = node;
     else
       queue->tail->next = node;
-    queue->tail = node;
+    if (record->request.operation == CAI_INPUT_OFFER)
+      queue->tail = node;
     ++queue->count;
     if (node->value.origin[0] != '\0')
       ++queue->origin_count;
@@ -653,7 +678,11 @@ static void apply_request(cai_input_queue *queue, input_prepared *prepared,
       backlog = 0;
     }
     already_changed = node;
-    emit_change(queue, CAI_INPUT_UPSERT, queue->count - 1U, node, record, live);
+    emit_change(queue, CAI_INPUT_UPSERT,
+                record->request.operation == CAI_INPUT_OFFER_FIRST
+                    ? 0U
+                    : queue->count - 1U,
+                node, record, live);
     break;
   case CAI_INPUT_BEGIN_EDIT:
   case CAI_INPUT_REPLACE:
@@ -719,6 +748,15 @@ static void apply_request(cai_input_queue *queue, input_prepared *prepared,
     for (node = queue->head, index = 0U; node != NULL;
          node = node->next, ++index)
       if (node != already_changed) {
+        /* A paused steer belonged to the removed turn. When the replacement
+         * resumes the queue, deliver those prompts in their original order. */
+        if (record->request.operation == CAI_INPUT_OFFER_FIRST &&
+            node->value.stopped && !node->value.action &&
+            node->value.intent == CAI_INPUT_STEERING) {
+          node->value.intent = CAI_INPUT_QUEUED;
+          node->value.ready = 0;
+          node->value.revision = queue->revision;
+        }
         node->value.stopped = backlog;
         emit_change(queue, CAI_INPUT_UPSERT, index, node, record, live);
       }
@@ -1061,7 +1099,7 @@ int cai_input_queue_admit(cai_input_queue_client *client,
   if (client == NULL || !client->attached || request == NULL ||
       result == NULL || request->request_id == 0U ||
       request->operation < CAI_INPUT_OFFER ||
-      request->operation > CAI_INPUT_REPLACE ||
+      request->operation > CAI_INPUT_OFFER_FIRST ||
       memchr(request->origin, '\0', sizeof(request->origin)) == NULL)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "input queue request is incomplete");
@@ -1132,9 +1170,7 @@ int cai_input_queue_admit(cai_input_queue_client *client,
     rc = prepare_request(queue, client->id, request, NULL, &prepared, &local);
     if (rc == CAI_OK && prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
         prepared.record.request.text != NULL &&
-        (request->operation == CAI_INPUT_OFFER ||
-         request->operation == CAI_INPUT_END_EDIT ||
-         request->operation == CAI_INPUT_REPLACE))
+        writes_input_text(request->operation))
       rc = reserve_input_event(
           prepared.append != NULL ? prepared.append : prepared.node, &local);
     if (rc != CAI_OK) {
@@ -1168,9 +1204,7 @@ int cai_input_queue_admit(cai_input_queue_client *client,
     if (position != 0U &&
         prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
         prepared.record.request.text != NULL &&
-        (request->operation == CAI_INPUT_OFFER ||
-         request->operation == CAI_INPUT_END_EDIT ||
-         request->operation == CAI_INPUT_REPLACE)) {
+        writes_input_text(request->operation)) {
       input_node *node = find_node(queue, prepared.record.entry.id, NULL, NULL);
       node->input_events[node->input_event_count++] = position;
     }
@@ -1332,9 +1366,7 @@ int cai_input_queue_restore(cai_input_queue *queue,
       if (rc == CAI_OK &&
           prepared.record.result.outcome == CAI_INPUT_ACCEPTED &&
           prepared.record.request.text != NULL &&
-          (record->request.operation == CAI_INPUT_OFFER ||
-           record->request.operation == CAI_INPUT_END_EDIT ||
-           record->request.operation == CAI_INPUT_REPLACE))
+          writes_input_text(record->request.operation))
         rc = reserve_input_event(
             prepared.append != NULL ? prepared.append : prepared.node, error);
       if (rc != CAI_OK) {
@@ -1354,9 +1386,7 @@ int cai_input_queue_restore(cai_input_queue *queue,
       }
       apply_request(queue, &prepared, 0);
       if (position != 0U && prepared.record.request.text != NULL &&
-          (record->request.operation == CAI_INPUT_OFFER ||
-           record->request.operation == CAI_INPUT_END_EDIT ||
-           record->request.operation == CAI_INPUT_REPLACE)) {
+          writes_input_text(record->request.operation)) {
         node = find_node(queue, prepared.record.entry.id, NULL, NULL);
         node->input_events[node->input_event_count++] = position;
       }

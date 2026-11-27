@@ -892,6 +892,55 @@ static void disconnect_release(queue_fixture *fixture) {
   cai_input_controller_close(controller);
   clear(fixture);
 }
+static void replacement_order_after_replay(queue_fixture *fixture) {
+  static const char *const prompts[] = {"replacement", "queued", "steer"};
+  cai_input_claim claim;
+  cai_input_entry item;
+  size_t i;
+  open_queue(fixture, 0U, 0U);
+  clients(fixture);
+  assert(send(fixture, 0U, CAI_INPUT_OFFER_FIRST, prompts[0], NULL,
+              CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_REJECTED);
+  assert(
+      send(fixture, 0U, CAI_INPUT_OFFER, prompts[1], NULL, CAI_INPUT_QUEUED, 0)
+          .outcome == CAI_INPUT_ACCEPTED);
+  assert(send(fixture, 1U, CAI_INPUT_OFFER, prompts[2], NULL,
+              CAI_INPUT_STEERING, 0)
+             .outcome == CAI_INPUT_ACCEPTED);
+  assert(send(fixture, 0U, CAI_INPUT_STOP, NULL, NULL, CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_ACCEPTED);
+  assert(send(fixture, 0U, CAI_INPUT_OFFER_FIRST, "/status", NULL,
+              CAI_INPUT_QUEUED, 0)
+             .outcome == CAI_INPUT_REJECTED);
+  assert(state(fixture).stopped && state(fixture).count == 2U);
+  assert(send(fixture, 0U, CAI_INPUT_OFFER_FIRST, prompts[0], NULL,
+              CAI_INPUT_STEERING, 0)
+             .outcome == CAI_INPUT_ACCEPTED);
+  close_queue(fixture);
+
+  open_queue(fixture, 0U, 0U);
+  for (i = 0U; i < fixture->count; ++i)
+    assert(cai_input_queue_restore(fixture->queue, fixture->records + i, i + 1U,
+                                   NULL) == CAI_OK);
+  clients(fixture);
+  assert(!state(fixture).stopped && state(fixture).count == 3U);
+  for (i = 0U; i < 3U; ++i) {
+    item = entry(fixture, 0U, i);
+    assert(item.intent == CAI_INPUT_QUEUED && !item.stopped);
+    assert(cai_input_queue_set_ready(fixture->queue, item.id, 1, NULL) ==
+           CAI_OK);
+  }
+  for (i = 0U; i < 3U; ++i) {
+    item = entry(fixture, 0U, 0U);
+    assert(cai_input_queue_claim(fixture->queue, item.id, item.revision, &claim,
+                                 NULL) == CAI_OK);
+    assert(strcmp(claim.text, prompts[i]) == 0 &&
+           claim.input_event_count == 1U);
+    cai_input_claim_cleanup(&claim);
+  }
+  clear(fixture);
+}
 static void delivery_projection(void) {
   cai_agent_session_event event, projected;
   cai_input_delivery delivery;
@@ -951,6 +1000,7 @@ int main(void) {
   uncertain_appends(fixture);
   lanes_and_stop(fixture);
   disconnect_release(fixture);
+  replacement_order_after_replay(fixture);
   free(fixture);
   return 0;
 }

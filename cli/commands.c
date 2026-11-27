@@ -52,6 +52,7 @@ static const struct cli_command_definition {
     {"/queue", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/todo", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/trim", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
+    {"/revert_last", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/export", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/compact", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/shell", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
@@ -121,6 +122,14 @@ int cai_cli_command_quit(const char *line) {
       cli_word_is(tokens.arguments, tokens.arguments_length, "--force"))
     return 2;
   return -1;
+}
+
+int cai_cli_command_revert_last(const char *line) {
+  cai_cli_command_tokens tokens;
+  cai_cli_command_parse(line, &tokens);
+  return !cli_word_is(tokens.name, tokens.name_length, "/revert_last") ? 0
+         : tokens.arguments_length == 0U                               ? 1
+                                                                       : -1;
 }
 
 int cai_cli_command_pager(const char *line) {

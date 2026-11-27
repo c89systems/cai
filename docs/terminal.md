@@ -23,6 +23,12 @@ boundary. The terminal shows queued input and supports editing it with Alt-E.
 Escape stops active work and pauses an active goal. Alt-Q saves an unsent
 draft before detaching when prompt recall is available. [Queue ownership](remote-input-queue.md)
 
+`/revert_last` stops an active turn and removes the newest editable prompt
+and its turn from session history. The original prompt returns to the editor
+that issued the command. Submit the draft to run it ahead of later queued
+prompts. Clearing the draft leaves the queue paused. Files and other actions
+already changed by tools stay as they are.
+
 ## Shell commands and handoff
 
 Use `!COMMAND` for a user-entered command or `/shell` to hand the terminal to a

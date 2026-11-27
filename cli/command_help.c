@@ -51,6 +51,9 @@ static const char *const help[] = {
     "newest entries; 0 removes nothing. |\n"
     "| `/trim list [LIMIT]` | List a different number of entries; "
     "compaction is indivisible. |\n"
+    "| `/revert_last` | Stop the current turn, trim the last prompt and its "
+    "turn, and restore the prompt as an editable draft. Submitting the draft "
+    "runs it before later queued prompts. |\n",
     "| `/compact` | Compact session context between turns; Escape "
     "cancels. The command remains editable in the queue until ready. |\n"
     "| `/goal [COMMAND]` | Show a goal; new TEXT replaces it, pause/resume "

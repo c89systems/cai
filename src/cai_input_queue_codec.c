@@ -109,6 +109,7 @@ int cai_input_record_json(const cai_input_record *record, char **out,
   doc.request_text = record->request.text != NULL &&
                      record->type == CAI_INPUT_RECORD_REQUEST &&
                      (record->request.operation == CAI_INPUT_OFFER ||
+                      record->request.operation == CAI_INPUT_OFFER_FIRST ||
                       record->request.operation == CAI_INPUT_END_EDIT ||
                       record->request.operation == CAI_INPUT_REPLACE);
   /* Claims refer to an immutable pending revision. Do not rewrite its input
@@ -116,6 +117,7 @@ int cai_input_record_json(const cai_input_record *record, char **out,
   doc.entry_text = record->entry.text != NULL &&
                    record->type == CAI_INPUT_RECORD_REQUEST &&
                    (record->request.operation == CAI_INPUT_OFFER ||
+                    record->request.operation == CAI_INPUT_OFFER_FIRST ||
                     record->request.operation == CAI_INPUT_END_EDIT ||
                     record->request.operation == CAI_INPUT_REPLACE);
   /* Only the temporary serialization view borrows this const string. */
@@ -173,7 +175,7 @@ int cai_input_record_parse(const char *json, cai_input_record *out,
   }
   if (doc.type < CAI_INPUT_RECORD_CLIENT ||
       doc.type > CAI_INPUT_RECORD_RELEASE || doc.operation < CAI_INPUT_OFFER ||
-      doc.operation > CAI_INPUT_REPLACE || doc.intent < CAI_INPUT_QUEUED ||
+      doc.operation > CAI_INPUT_OFFER_FIRST || doc.intent < CAI_INPUT_QUEUED ||
       doc.intent > CAI_INPUT_STEERING || doc.policy_intent < CAI_INPUT_QUEUED ||
       doc.policy_intent > CAI_INPUT_STEERING ||
       doc.entry_intent < CAI_INPUT_QUEUED ||

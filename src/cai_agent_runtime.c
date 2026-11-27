@@ -618,6 +618,7 @@ struct cai_agent_runtime {
   /** Worker-owned turn provenance, observed only under lock by execution
    * writers. Steering cannot replace the queued turn's original identity. */
   char active_input_call[256];
+  unsigned long long active_input_sequence;
   unsigned long long input_checkpoint_after;
   unsigned long long input_checkpoint_through;
   cai_input_checkpoint_restore *input_checkpoint_reader;
@@ -6258,6 +6259,7 @@ static void *cai_runtime_worker(void *context) {
     if (input != NULL) {
       memcpy(runtime->active_input_call, input->call_id,
              sizeof(runtime->active_input_call));
+      runtime->active_input_sequence = input->journal_sequence;
       runtime->goal_turn_automatic = input->goal_continuation;
       runtime->goal_turn_has_activity = 0;
       runtime->goal_utf8_remaining = 0;
@@ -6295,6 +6297,7 @@ static void *cai_runtime_worker(void *context) {
       cai_runtime_input_node_free(input);
       pthread_mutex_lock(&runtime->lock);
       runtime->active_input_call[0] = '\0';
+      runtime->active_input_sequence = 0U;
       runtime->turn_cancel_requested = 0;
       runtime->turn_cancel_armed = 0;
       pthread_mutex_unlock(&runtime->lock);
@@ -6377,6 +6380,7 @@ static void *cai_runtime_worker(void *context) {
         runtime->terminal_event_pending = 1;
       }
       runtime->active_input_call[0] = '\0';
+      runtime->active_input_sequence = 0U;
       pthread_cond_broadcast(&runtime->condition);
       pthread_mutex_unlock(&runtime->lock);
       cai_runtime_input_node_free(input);
@@ -6814,6 +6818,7 @@ static void *cai_runtime_worker(void *context) {
      * exist, so an owner cannot close the child midway through publication. */
     runtime->state = final_state;
     runtime->active_input_call[0] = '\0';
+    runtime->active_input_sequence = 0U;
     if (runtime->event_callback != NULL)
       cai_runtime_wakeup_notify_locked(runtime);
     pthread_cond_broadcast(&runtime->condition);
@@ -9478,10 +9483,13 @@ int cai_agent_runtime_update_settings(
   return rc;
 }
 
-int cai_agent_runtime_cancel_turn(cai_agent_runtime *runtime,
-                                  cai_error *error) {
+int cai_agent_runtime_cancel_turn_input(cai_agent_runtime *runtime,
+                                        unsigned long long *input_sequence,
+                                        cai_error *error) {
   int rc;
 
+  if (input_sequence != NULL)
+    *input_sequence = 0U;
   rc = cai_runtime_owner(runtime, error);
   if (rc != CAI_OK) {
     return rc;
@@ -9494,6 +9502,11 @@ int cai_agent_runtime_cancel_turn(cai_agent_runtime *runtime,
                          "cancel_turn requires an active agent turn");
   }
   runtime->turn_cancel_requested = 1;
+  if (input_sequence != NULL)
+    *input_sequence =
+        runtime->active_input_sequence != 0U || runtime->turn_head == NULL
+            ? runtime->active_input_sequence
+            : runtime->turn_head->journal_sequence;
   {
     cai_agent_runtime *child = runtime->active_subagent != NULL
                                    ? runtime->active_subagent
@@ -9518,6 +9531,11 @@ int cai_agent_runtime_cancel_turn(cai_agent_runtime *runtime,
           parent, CAI_RUNTIME_GOAL_CANCEL_PAUSE, NULL, 0, 0LL, error);
   }
   return CAI_OK;
+}
+
+int cai_agent_runtime_cancel_turn(cai_agent_runtime *runtime,
+                                  cai_error *error) {
+  return cai_agent_runtime_cancel_turn_input(runtime, NULL, error);
 }
 
 int cai_agent_runtime_submit(cai_agent_runtime *runtime, const char *text,

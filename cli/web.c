@@ -106,7 +106,9 @@ struct web_peer {
    * of that descriptor until cancelled, so it cannot outlive the watched fd. */
   int watch_fd;
   int binding, subscribing, ready, closing;
-  uint64_t binding_epoch, request_high, browser_high, control;
+  uint64_t binding_epoch, request_high, browser_high, control,
+      transcript_stream;
+  uint64_t revert_request;
   web_request pending[WEB_REQUESTS];
   web_queue_row queue[WEB_QUEUE];
   size_t queue_count, queue_sent, queue_offset;
@@ -457,6 +459,36 @@ static int feed_reasoning(void *context, const char *data, size_t length) {
 
 static int reasoning_status(web_peer *peer, cai_cli_reasoning *reasoning,
                             cai_error *error);
+static int open_feed(web_peer *peer);
+static int open_commands(web_peer *peer, cai_error *error);
+
+static int replay_changed_history(web_peer *peer, cai_error *error) {
+  peer->subscribing = 0;
+  peer->document = WEB_FEED_NONE;
+  peer->diff_kind = NULL;
+  peer->feed_chunk_length = 0U;
+  peer->tool_message_command = 0U;
+  peer->review_open = peer->review_header = 0;
+  peer->replay_child[0] = '\0';
+  peer->status_reasoning = NULL;
+  cai_cli_reasoning_reset(&peer->reasoning);
+  cai_cli_reasoning_reset(&peer->child_reasoning);
+  memset(&peer->shell, 0, sizeof(peer->shell));
+  peer->shell_anchor = 0U;
+  peer->shell_echo = 0;
+  cai_cli_replay_tools_close(peer->tools);
+  peer->tools = NULL;
+  cai_tool_display_close(peer->tool_display);
+  peer->tool_display = NULL;
+  cai_sink_close(peer->tool_sink);
+  peer->tool_sink = NULL;
+  peer->queue_dirty = 1;
+  if (open_feed(peer) != CAI_OK ||
+      emit(peer, "replay_begin", NULL, 0U) != SL_OK ||
+      emit(peer, "reset", NULL, 0U) != SL_OK)
+    return output_failure(error);
+  return open_commands(peer, error);
+}
 
 static int feed_note(web_peer *peer, const char *markdown) {
   int rc = feed_end(peer);
@@ -477,9 +509,12 @@ static int transcript(void *context, const cai_transcript_event *event,
                       cai_error *error) {
   web_peer *peer = context;
   int rc = SL_OK;
-  if (event->kind == CAI_TRANSCRIPT_ERROR)
-    return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "browser replay invalidated");
+  if (event->kind == CAI_TRANSCRIPT_ERROR) {
+    if (event->failure != CAI_TRANSCRIPT_HISTORY_CHANGED)
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "browser replay invalidated");
+    return replay_changed_history(peer, error);
+  }
   if (event->kind == CAI_TRANSCRIPT_REPLAY_BEGIN)
     peer->replaying = 1;
   else if (event->kind == CAI_TRANSCRIPT_REPLAY_END) {
@@ -788,6 +823,18 @@ static int commands_output(void *context, int reset, const void *data,
   return rc == SL_OK ? CAI_OK : output_failure(error);
 }
 
+static int open_commands(web_peer *peer, cai_error *error) {
+  static const sl_www_field_t commands[] = {{"id", "commands", 0U},
+                                            {"title", "Commands", 0U},
+                                            {"rows", "32", 0U},
+                                            {"columns", "120", 0U}};
+  if (emit(peer, "transcript_open", commands,
+           sizeof(commands) / sizeof(commands[0])) != SL_OK)
+    return output_failure(error);
+  return cai_cli_app_client_commands(peer->client, commands_output, peer,
+                                     error);
+}
+
 static void clear_queue(web_peer *peer) {
   while (peer->queue_count != 0U)
     free(peer->queue[--peer->queue_count].text);
@@ -961,6 +1008,13 @@ static int observe(void *context, const cai_app_client_event *event,
                              "active session changed");
       clear_queue(peer);
     } else if (input->type == CAI_INPUT_OBSERVATION_RESULT) {
+      if (input->result.request_id == peer->revert_request &&
+          input->result.outcome != CAI_INPUT_ACCEPTED) {
+        peer->revert_request = 0U;
+        if (emit_values(peer, "prompt_state", "disabled", "0", NULL, NULL) !=
+            SL_OK)
+          return output_failure(error);
+      }
       for (i = 0U; i < WEB_REQUESTS; ++i)
         if (peer->pending[i].sequence != 0U &&
             peer->pending[i].sequence == input->result.request_id) {
@@ -1292,6 +1346,14 @@ static int track_request(web_peer *peer, const cai_input_scope *scope,
     peer->pending[i].sequence = request->request_id;
     strcpy(peer->pending[i].id, id);
   }
+  if (rc == CAI_OK && request->operation == CAI_INPUT_OFFER &&
+      request->text != NULL &&
+      cai_cli_command_revert_last(request->text) == 1) {
+    peer->revert_request = request->request_id;
+    if (emit_values(peer, "prompt_state", "disabled", "1", "text",
+                    "Restoring the last prompt") != SL_OK)
+      return output_failure(error);
+  }
   return rc;
 }
 
@@ -1415,10 +1477,6 @@ static int synchronize(web_peer *peer, cai_error *error) {
   if (!peer->binding) {
     char epoch[CAI_WORKSPACE_INSTANCE_BYTES * 2U + 32U];
     size_t i;
-    static const sl_www_field_t commands[] = {{"id", "commands", 0U},
-                                              {"title", "Commands", 0U},
-                                              {"rows", "32", 0U},
-                                              {"columns", "120", 0U}};
     for (i = 0U; i < sizeof(state.transport.instance); ++i)
       snprintf(epoch + i * 2U, sizeof(epoch) - i * 2U, "%02x",
                (unsigned int)state.transport.instance[i]);
@@ -1431,13 +1489,10 @@ static int synchronize(web_peer *peer, cai_error *error) {
         emit_values(peer, "prompt_trim", "enabled",
                     sl_get_prompt_trim(NULL) ? "1" : "0", NULL,
                     NULL) != SL_OK ||
-        emit(peer, "transcript_open", commands,
-             sizeof(commands) / sizeof(commands[0])) != SL_OK ||
         emit_values(peer, "prompt_state", "disabled", "1", "text",
                     "Synchronizing workspace") != SL_OK)
       return output_failure(error);
-    rc =
-        cai_cli_app_client_commands(peer->client, commands_output, peer, error);
+    rc = open_commands(peer, error);
     if (rc != CAI_OK)
       return rc;
     peer->binding = 1;
@@ -1448,9 +1503,9 @@ static int synchronize(web_peer *peer, cai_error *error) {
     return cai_cli_error(error, CAI_ERR_TRANSPORT, "active session changed");
   if (state.ready && !peer->subscribing) {
     peer->subscribing = 1;
-    rc = cai_app_client_subscribe(peer->client, 1U, state.conversation,
-                                  state.session, NULL, 0U, 0U,
-                                  peer->owner->replay_turns, error);
+    rc = cai_app_client_subscribe(peer->client, ++peer->transcript_stream,
+                                  state.conversation, state.session, NULL, 0U,
+                                  0U, peer->owner->replay_turns, error);
   }
   if (rc == CAI_OK && state.ready && !peer->ready) {
     peer->ready = 1;
@@ -1511,6 +1566,20 @@ static int typing_event(void *context, const cai_cli_typing *typing,
   if (text != NULL && prompt_scope(peer, &state))
     (void)browser_type(peer, text);
   return CAI_OK;
+}
+
+static int restore_draft(void *context, uint64_t request, const char *text,
+                         cai_error *error) {
+  web_peer *peer = context;
+  if (request == peer->revert_request) {
+    peer->revert_request = 0U;
+    if (emit_values(peer, "prompt_state", "disabled", "0", NULL, NULL) != SL_OK)
+      return output_failure(error);
+  }
+  return text == NULL ||
+                 emit_values(peer, "draft", "text", text, NULL, NULL) == SL_OK
+             ? CAI_OK
+             : output_failure(error);
 }
 
 static void finish_receipt(web_owner *owner, const char *reason) {
@@ -1841,8 +1910,10 @@ static knurl_status open_peer(knurl_websocket *ws, void *context,
     return KNURL_IO;
   if (terminal)
     cai_cli_app_client_pty_receiver(peer->client, terminal_receive, peer);
-  else
+  else {
     cai_cli_app_client_image_receiver(peer->client, image_result, peer);
+    cai_cli_app_client_draft(peer->client, restore_draft, peer);
+  }
   step(peer, 0);
   return KNURL_OK;
 }

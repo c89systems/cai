@@ -33,7 +33,10 @@ typedef enum cai_input_operation {
   CAI_INPUT_FORGET_ORIGIN,
   /** Atomically replace an unlocked entry at its current revision. A browser
    * can edit its draft locally without holding the queue item open. */
-  CAI_INPUT_REPLACE
+  CAI_INPUT_REPLACE,
+  /** Restore the first delivery slot of a stopped queue. Frontend transports
+   * authorize this against an outstanding draft handoff. */
+  CAI_INPUT_OFFER_FIRST
 } cai_input_operation;
 typedef enum cai_input_outcome {
   CAI_INPUT_ACCEPTED = 0,
@@ -51,6 +54,7 @@ typedef struct cai_input_request {
   /** OFFER: require approval. AUTO_APPROVAL: enable automatic approval.
    * Otherwise unused. A fresh host action does not restart stopped backlog. */
   int enabled;
+  /** RESOLVE looks up this request. OFFER_FIRST names its draft handoff. */
   unsigned long long target_request_id;
   /** Optional producer idempotency key, for example an incoming message ID.
    * Empty for human input. Retained through claim until producer

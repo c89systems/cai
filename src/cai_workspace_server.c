@@ -486,6 +486,7 @@ static int receive(void *context, const cai_protocol_event *event,
       header->kind != CAI_PROTOCOL_COMMANDS &&
       header->kind != CAI_PROTOCOL_IMAGE &&
       header->kind != CAI_PROTOCOL_TYPING &&
+      header->kind != CAI_PROTOCOL_DRAFT &&
       header->kind != CAI_PROTOCOL_NETWORK)
     return cai_set_error(error, CAI_ERR_PROTOCOL,
                          "unsupported client message kind");

@@ -67,4 +67,9 @@ typedef int (*cai_cli_typing_fn)(void *, const cai_cli_typing *, const char *,
 /** Subscribe to the owner's settings and browser composer handoffs. */
 int cai_cli_app_client_typing(cai_app_client *, cai_cli_typing_fn, void *,
                               cai_error *);
+typedef int (*cai_cli_draft_fn)(void *, uint64_t request, const char *,
+                                cai_error *);
+/** Install the receiver for private replacement drafts. NULL text settles a
+ * command that could not produce a draft. */
+void cai_cli_app_client_draft(cai_app_client *, cai_cli_draft_fn, void *);
 #endif

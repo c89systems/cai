@@ -22,6 +22,8 @@ typedef struct cai_agent_history_entry {
   cai_agent_history_kind kind;
   /** Bounded, plain, single-line assistant summary; falls back to the input. */
   const char *summary;
+  /** Original journal input identity, or zero when unavailable. */
+  unsigned long long input_sequence;
 } cai_agent_history_entry;
 
 /** Return CAI_OK to continue visiting, or an error to stop. Do not mutate the

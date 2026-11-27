@@ -36,6 +36,7 @@ static const char *format(cai_protocol_kind kind) {
   case CAI_PROTOCOL_TYPING:
     return "uuubt";
   case CAI_PROTOCOL_HISTORY_APPEND:
+  case CAI_PROTOCOL_DRAFT:
     return "t";
   case CAI_PROTOCOL_REQUEST:
     return "uuuuuubut";
@@ -121,6 +122,7 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
   const cai_input_state *s = &o->state;
   switch (m->header.kind) {
   case CAI_PROTOCOL_HISTORY_APPEND:
+  case CAI_PROTOCOL_DRAFT:
     f[0].text = r->text;
     break;
   case CAI_PROTOCOL_SYNCHRONIZE:
@@ -190,7 +192,8 @@ static int pack(const cai_cli_input_wire_message *m, field *f,
   case CAI_PROTOCOL_REQUEST:
     if (r->operation < CAI_INPUT_OFFER ||
         (r->operation > CAI_INPUT_RESOLVE &&
-         r->operation != CAI_INPUT_REPLACE) ||
+         r->operation != CAI_INPUT_REPLACE &&
+         r->operation != CAI_INPUT_OFFER_FIRST) ||
         r->intent < CAI_INPUT_QUEUED || r->intent > CAI_INPUT_STEERING ||
         r->origin[0] != '\0')
       return invalid(error);
@@ -261,6 +264,15 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
   o->conversation = m->header.conversation;
   o->state.view_revision = m->header.sequence;
   switch (m->header.kind) {
+  case CAI_PROTOCOL_DRAFT:
+    if (m->header.sequence != 0U ||
+        (m->header.request == 0U
+             ? m->header.conversation != 0U || f[0].text != NULL
+             : m->header.conversation == 0U ||
+                   (f[0].text != NULL && f[0].length == 0U)))
+      return invalid(error);
+    r->text = f[0].text;
+    break;
   case CAI_PROTOCOL_HISTORY_APPEND:
     r->text = f[0].text;
     if (r->text == NULL)
@@ -350,7 +362,8 @@ static int unpack(cai_cli_input_wire_decoder *d, cai_error *error) {
     m->shell.length = f[5].length;
     break;
   case CAI_PROTOCOL_REQUEST:
-    if ((f[0].number > CAI_INPUT_RESOLVE && f[0].number != CAI_INPUT_REPLACE) ||
+    if ((f[0].number > CAI_INPUT_RESOLVE && f[0].number != CAI_INPUT_REPLACE &&
+         f[0].number != CAI_INPUT_OFFER_FIRST) ||
         f[5].number > CAI_INPUT_STEERING)
       return invalid(error);
     r->request_id = m->header.request;

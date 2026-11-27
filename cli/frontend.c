@@ -1259,6 +1259,20 @@ static int capture_image(void *context, const sl_image_paste_event_t *event) {
   return rc == CAI_OK ? SL_OK : SL_ERROR_IO;
 }
 
+static int restore_draft(void *context, uint64_t request, const char *text,
+                         cai_error *error) {
+  frontend *f = context;
+  (void)request;
+  if (text == NULL)
+    return CAI_OK;
+  if (sl_buffer(f->ui->sl)[0] != '\0' &&
+      sl_history_add(f->ui->sl, sl_buffer(f->ui->sl)) != SL_OK)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT, "retain the current draft");
+  return sl_set_buffer(f->ui->sl, text) == SL_OK
+             ? CAI_OK
+             : cai_cli_error(error, CAI_ERR_TRANSPORT, "restore prompt draft");
+}
+
 static int connect_target(frontend *f) {
   int rc;
   cai_app_client_config config = f->target;
@@ -1274,8 +1288,10 @@ static int connect_target(frontend *f) {
   config.catalog_context = f;
   f->commands_view = NULL;
   rc = cai_app_client_open(&config, clock_ms(), &f->client, &f->error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK) {
     cai_cli_app_client_image_receiver(f->client, image_result, f);
+    cai_cli_app_client_draft(f->client, restore_draft, f);
+  }
   if (rc == CAI_OK)
     rc = cai_app_client_network_handler(f->client, network_event, f, &f->error);
   if (rc == CAI_OK)

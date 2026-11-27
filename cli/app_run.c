@@ -17,6 +17,7 @@
 #include "documents.h"
 #include "export_job.h"
 #include "identity.h"
+#include "input_wire.h"
 #include "instructions.h"
 #include "log.h"
 #include "mcp.h"
@@ -145,6 +146,9 @@ typedef struct cli_state {
   cai_input_queue *input;
   cai_input_queue_client *input_admin;
   unsigned long long input_request;
+  cai_input_claim revert_claim;
+  unsigned long long revert_input, revert_editor;
+  int revert_cancelled;
   cai_cli_log *log;
   int frontend_startup;
   char generated_goal[4096];
@@ -208,7 +212,6 @@ static int cli_continue_goal(cli_state *state, cai_error *error);
 static int cli_host_process(cli_state *state, cai_error *error);
 static int cli_pump(cli_state *state, long timeout, cai_error *error);
 static int cli_export_pump(cli_state *, cai_error *);
-static int cli_sync_queue(cli_state *state, int at_boundary, cai_error *error);
 static int cli_review_pump(void *);
 static int cli_sync_status(cli_state *state, cai_error *error);
 static int cli_select_startup(void *, const char *, const char *, cai_error *);
@@ -648,6 +651,10 @@ static int cli_prompt_ready(cli_state *state, const char *text,
                             cai_error *error) {
   int rc;
   *ready = 0;
+  if (cai_cli_command_revert_last(text) == 1) {
+    *ready = state->runtime != NULL;
+    return CAI_OK;
+  }
   if (cli_command_at_feed_boundary(text)) {
     if (strcmp(text, "/tools") == 0 && state->services->mcp_initialized &&
         !cai_cli_mcp_ready(&state->services->mcp))
@@ -746,15 +753,20 @@ static int cli_prompt_classify(void *context, const char *text,
       mode == CAI_INPUT_STEERING ? CAI_INPUT_STEERING : CAI_INPUT_QUEUED;
   policy->action = text[0] == '/' || text[0] == '!';
   policy->independent = cli_command_at_feed_boundary(text) ||
-                        cli_command_at_request_boundary(text);
-  policy->resume_backlog = !policy->action;
+                        cli_command_at_request_boundary(text) ||
+                        cai_cli_command_revert_last(text) == 1;
+  policy->resume_backlog = !policy->action && state->revert_editor == 0U &&
+                           state->revert_claim.text == NULL;
   return CAI_OK;
 }
-static int cli_sync_queue(cli_state *state, int at_boundary, cai_error *error) {
+static int cli_sync_queue(cli_state *state, int at_boundary, size_t *revert,
+                          cai_error *error) {
   cai_input_entry entry;
   cai_input_state pending;
   size_t i;
   int ready, rc;
+  if (revert != NULL)
+    *revert = (size_t)-1;
   if (state->input_admin == NULL)
     return CAI_OK;
   rc = cai_input_queue_get_state(state->input, &pending, error);
@@ -791,6 +803,10 @@ static int cli_sync_queue(cli_state *state, int at_boundary, cai_error *error) {
     }
     if (rc == CAI_OK)
       rc = cai_input_queue_set_ready(state->input, entry.id, ready, error);
+    if (rc == CAI_OK && revert != NULL && *revert == (size_t)-1 && ready &&
+        !entry.held && !entry.edit_held && !entry.stopped && entry.action &&
+        cai_cli_command_revert_last(entry.text) == 1)
+      *revert = i;
   }
   return rc;
 }
@@ -1194,6 +1210,162 @@ static int cli_sync_status(cli_state *state, cai_error *error) {
   return cli_publish_status(state, state->runtime, error);
 }
 
+static int cli_revert_start(cli_state *state, cai_input_claim *claim,
+                            cai_error *error) {
+  int rc;
+  if (state->batch_frontend || state->review_runtime != NULL ||
+      state->shell.pid > 0 || cai_cli_export_job_active(state->export_job))
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "/revert_last needs an editor and an ordinary turn");
+  else if (state->revert_editor != 0U &&
+           state->revert_editor != claim->entry.client_id)
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "Another editor is holding a restored draft.");
+  else
+    rc = cai_cli_workspace_host_draft(state->workspace_host,
+                                      claim->entry.client_id, 0U, NULL, error);
+  if (rc == CAI_OK) {
+    rc = cai_agent_runtime_cancel_turn_input(state->runtime,
+                                             &state->revert_input, error);
+    state->revert_cancelled = rc == CAI_OK;
+    if (rc == CAI_ERR_INVALID) {
+      cai_error_cleanup(error);
+      rc = CAI_OK;
+    } else if (rc == CAI_OK) {
+      rc = cli_input_request(state, CAI_INPUT_STOP, NULL, CAI_INPUT_QUEUED, 0,
+                             NULL, NULL, error);
+    }
+  }
+  if (rc == CAI_OK) {
+    state->revert_claim = *claim;
+    memset(claim, 0, sizeof(*claim));
+  } else {
+    (void)cai_cli_workspace_host_draft(state->workspace_host,
+                                       claim->entry.client_id,
+                                       claim->entry.request_id, NULL, NULL);
+  }
+  return rc;
+}
+
+static int cli_revert_newest(void *context,
+                             const cai_agent_history_entry *entry,
+                             cai_error *error) {
+  unsigned long long *input = context;
+  if (entry->kind != CAI_AGENT_HISTORY_TURN || entry->input_sequence == 0U)
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "The newest history entry is not an editable prompt.");
+  *input = entry->input_sequence;
+  return CAI_OK;
+}
+
+static int cli_revert_read_prompt(void *context,
+                                  const cai_agent_session_event *source,
+                                  cai_error *error) {
+  char **out = context;
+  cai_agent_session_event event;
+  int rc = cai_agent_session_event_project_input(source, &event, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (event.data == NULL || (strcmp(event.type, "turn_submitted") != 0 &&
+                             strcmp(event.type, "turn_queued") != 0))
+    return CAI_OK;
+  if (strnlen(event.data, CAI_CLI_INPUT_TEXT_MAX + 1U) > CAI_CLI_INPUT_TEXT_MAX)
+    return cai_cli_error(error, CAI_ERR_LIMIT,
+                         "saved prompt exceeds editor limit");
+  *out = strdup(event.data);
+  return *out != NULL
+             ? CAI_OK
+             : cai_cli_error(error, CAI_ERR_NOMEM, "copy saved prompt");
+}
+
+static int cli_revert_apply(cli_state *state, char **prompt, cai_error *error) {
+  unsigned long long input = 0U;
+  const char *session = cai_agent_runtime_session_id(state->runtime);
+  int rc = cai_agent_runtime_visit_history(state->runtime, 1U,
+                                           cli_revert_newest, &input, error);
+  if (rc == CAI_OK && (input == 0U || (state->revert_cancelled &&
+                                       input != state->revert_input)))
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "No editable last prompt to revert.");
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_replay(&state->pouch, state->workspace, session,
+                              input - 1U, input, NULL, cli_revert_read_prompt,
+                              prompt, error);
+  if (rc == CAI_OK && (*prompt == NULL || (*prompt)[0] == '\0'))
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "Original prompt is unavailable.");
+  if (rc == CAI_OK)
+    rc = cai_cli_workspace_host_draft(state->workspace_host,
+                                      state->revert_claim.entry.client_id, 0U,
+                                      NULL, error);
+  if (rc == CAI_OK && state->pouch.prompt_history != NULL) {
+    char identity[CAI_AGENT_SESSION_ID_MAX + 32U];
+    snprintf(identity, sizeof(identity), "reverted-%s-%llu", session, input);
+    rc = cai_cli_pouch_prompt_save(&state->pouch, identity, *prompt, NULL,
+                                   error);
+  }
+  if (rc == CAI_OK && !state->revert_cancelled)
+    rc = cli_input_request(state, CAI_INPUT_STOP, NULL, CAI_INPUT_QUEUED, 0,
+                           NULL, NULL, error);
+  if (rc == CAI_OK)
+    rc = cai_agent_runtime_trim_history(state->runtime, 1U, error);
+  return rc;
+}
+
+static int cli_revert_settle(cli_state *state, cai_error *error) {
+  const cai_input_claim *claim = &state->revert_claim;
+  cai_error outcome;
+  char *prompt = NULL;
+  int ready, result, rc;
+  rc = cli_command_turn_ready(state, &ready, error);
+  if (rc != CAI_OK || !ready)
+    return rc;
+  cai_error_init(&outcome);
+  result = cli_revert_apply(state, &prompt, &outcome);
+  if (result == CAI_OK) {
+    cai_agent_goal_snapshot goal;
+    cai_error pause_error;
+    result = cai_cli_workspace_host_draft(
+        state->workspace_host, claim->entry.client_id, claim->entry.request_id,
+        prompt, &outcome);
+    if (result == CAI_OK)
+      state->revert_editor = claim->entry.client_id;
+    state->automation_done = state->automation_failed = 1;
+    /* Trimming can restore the goal projection from before cancellation. */
+    cai_error_init(&pause_error);
+    rc = cai_agent_runtime_get_goal(state->runtime, &goal, &pause_error);
+    if (rc == CAI_OK && goal.has_goal && strcmp(goal.status, "active") == 0)
+      rc = cai_agent_runtime_pause_goal(state->runtime, &pause_error);
+    if (rc != CAI_OK)
+      cli_print_error(state, "pause reverted goal", &pause_error);
+    cai_error_cleanup(&pause_error);
+  } else {
+    (void)cai_cli_workspace_host_draft(state->workspace_host,
+                                       claim->entry.client_id,
+                                       claim->entry.request_id, NULL, NULL);
+  }
+  free(prompt);
+  rc = cai_cli_documents_begin(&state->documents, claim, 1, error);
+  if (rc == CAI_OK)
+    rc = cli_command_input(state, claim->text);
+  if (rc == CAI_OK && result == CAI_OK &&
+      cli_markdown(
+          state,
+          "Reverted the last turn. Edit and submit the restored draft.") != 0)
+    rc = CAI_ERR_TRANSPORT;
+  if (state->documents.active)
+    (void)cai_cli_documents_complete(&state->documents,
+                                     rc == CAI_OK ? result : rc,
+                                     rc == CAI_OK ? &outcome : error);
+  if (rc == CAI_OK && state->documents.error.code != CAI_OK)
+    rc = cai_cli_error(error, state->documents.error.code,
+                       "record revert command result");
+  cai_error_cleanup(&outcome);
+  cai_input_claim_cleanup(&state->revert_claim);
+  state->settlement_pending = 1;
+  return rc == CAI_OK ? cli_sync_status(state, error) : rc;
+}
+
 /* Deliver only backend-ready entries. Producer readiness preserves frontend
  * edits; request boundaries admit steers and feed commands without a turn. */
 static int cli_messages_process(cli_state *state, int at_boundary,
@@ -1201,17 +1373,29 @@ static int cli_messages_process(cli_state *state, int at_boundary,
   cai_input_state pending;
   cai_input_entry entry;
   cai_input_claim claim;
-  size_t index = 0U, applied = 0U;
+  size_t index = 0U, applied = 0U, revert;
   int rc;
   if (state->exit_requested || state->input_admin == NULL ||
       (cai_cli_workspace_host_draining(state->workspace_host) &&
        !state->awaiting_turn))
     return CAI_OK;
   rc = cai_input_controller_pump(state->input_controller, 32U, error);
+  if (rc == CAI_OK && state->revert_claim.text != NULL)
+    return at_boundary ? CAI_OK : cli_revert_settle(state, error);
+  if (rc == CAI_OK && state->revert_editor != 0U) {
+    rc = cai_input_queue_get_state(state->input, &pending, error);
+    if (rc == CAI_OK &&
+        (!pending.stopped || cai_cli_workspace_host_draft(
+                                 state->workspace_host, state->revert_editor,
+                                 0U, NULL, NULL) == CAI_ERR_INVALID))
+      state->revert_editor = 0U;
+  }
   if (rc == CAI_OK)
     rc = cai_cli_messages_sync(state->messages, state->input, error);
   if (rc == CAI_OK)
-    rc = cli_sync_queue(state, at_boundary, error);
+    rc = cli_sync_queue(state, at_boundary, &revert, error);
+  if (rc == CAI_OK && revert != (size_t)-1)
+    index = revert;
   /* Producer readiness is published by the frontend after its native editor
    * has resolved buffered keys, edits and admission receipts. */
   while (rc == CAI_OK && applied < 32U) {
@@ -1259,7 +1443,12 @@ static int cli_messages_process(cli_state *state, int at_boundary,
       break;
     ++applied;
     rc = cai_cli_messages_consumed(state->messages, claim.entry.id, error);
-    if (rc == CAI_OK && claim.entry.action) {
+    if (rc == CAI_OK && claim.entry.action &&
+        cai_cli_command_revert_last(claim.text) == 1) {
+      rc = cli_revert_start(state, &claim, error);
+      if (rc == CAI_OK)
+        return at_boundary ? CAI_OK : cli_revert_settle(state, error);
+    } else if (rc == CAI_OK && claim.entry.action) {
       int handled;
       rc = cli_dispatch_command(state, claim.text, &claim, echo, error,
                                 &handled);
@@ -1279,10 +1468,10 @@ static int cli_messages_process(cli_state *state, int at_boundary,
     }
     if (state->exit_requested)
       return CAI_OK;
-    index = 0U;
-    rc = cli_sync_queue(state, at_boundary, error);
+    rc = cli_sync_queue(state, at_boundary, &revert, error);
+    index = revert == (size_t)-1 ? 0U : revert;
   }
-  return rc == CAI_OK ? cli_sync_queue(state, 0, error) : rc;
+  return rc == CAI_OK ? cli_sync_queue(state, 0, NULL, error) : rc;
 }
 /** Restore the workspace Commands view and log source provenance as the
  * runtime reads its journal. This path owns no attachment renderer. */
@@ -2065,6 +2254,8 @@ static int cli_prepare_clipboard(cli_state *state, cai_error *error) {
 
 static int cli_close_runtime(cli_state *state, cai_error *error) {
   int rc, output = CAI_OK;
+  cai_input_claim_cleanup(&state->revert_claim);
+  state->revert_editor = 0U;
   cai_cli_workspace_host_network_cancel(state->workspace_host);
   output = cai_cli_documents_bind(&state->documents, NULL, error);
   cai_app_bridge_bind_input(state->bridge, NULL);
@@ -4124,6 +4315,8 @@ static int cli_handle_command(cli_state *state, const char *line,
   if (strcmp(line, "/trim") == 0 || strncmp(line, "/trim ", 6U) == 0 ||
       strncmp(line, "/trim\t", 6U) == 0)
     return cli_trim_command(state, line + 5U, error);
+  if (cai_cli_command_revert_last(line) != 0)
+    return cai_cli_error(error, CAI_ERR_INVALID, "Usage: /revert_last");
   if (strcmp(line, "/tier") == 0 || strncmp(line, "/tier ", 6U) == 0 ||
       strncmp(line, "/tier\t", 6U) == 0)
     return cli_tier_command(state, line + 5U, 0, error);
@@ -4604,6 +4797,7 @@ static int cli_advance_automation(cli_state *state, cai_error *error) {
 
   if (cai_cli_workspace_host_draining(state->workspace_host) ||
       cai_cli_export_job_active(state->export_job) || state->awaiting_turn ||
+      state->revert_claim.text != NULL || state->revert_editor != 0U ||
       state->batch_pending_turns > 0U || state->exit_requested ||
       state->review_runtime != NULL || state->shell.pid > 0)
     return CAI_OK;

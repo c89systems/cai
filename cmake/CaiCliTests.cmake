@@ -470,6 +470,12 @@
         "$<TARGET_FILE:cai_cli_mock_fixture>" "$<TARGET_FILE:cai_cli_shell_fixture>"
         "$<TARGET_FILE:cai_cli_pouch_startup_test>")
     set_tests_properties(cai_cli_trim PROPERTIES TIMEOUT 45)
+    foreach(_protocol responses chat_completions)
+      add_test(NAME cai_cli_revert_last_${_protocol}
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_revert_last_test.sh"
+          "$<TARGET_FILE:cai_cli_mock_fixture>" "${_protocol}")
+      set_tests_properties(cai_cli_revert_last_${_protocol} PROPERTIES TIMEOUT 40)
+    endforeach()
     add_executable(cai_cli_settings_fixture tests/cli_settings_fixture.c)
     target_link_libraries(cai_cli_settings_fixture PRIVATE cai_cli_support cai_app_static)
     cai_configure_cli_target(cai_cli_settings_fixture)

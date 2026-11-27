@@ -383,3 +383,43 @@ send_browser '/compact'
 wait_for satisfied 'const cards = [...document.querySelectorAll("#messages .feed-card[data-tone=info]")];
   return ["Compacting context", "Context compacted"].every(label =>
     cards.some(card => card.querySelector(".feed-label")?.textContent === label));'
+
+before=$(requests)
+plan '{"plan":["Browser old answer","Browser replacement answer"]}'
+send_browser $'Old browser prompt €\nsecond line'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser old answer");'
+send_browser '/revert_last'
+wait_for satisfied 'const prompt = document.getElementById("prompt");
+  const feed = document.getElementById("messages").textContent;
+  return !prompt.readOnly && prompt.value === "Old browser prompt €\nsecond line" &&
+    !feed.includes("Browser old answer") && feed.includes("restored draft");'
+[[ $(requests) == $((before+1)) ]]
+send_browser 'Edited browser prompt'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser replacement answer");'
+[[ $(requests) == $((before+2)) ]]
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+contains "$root/request" 'Edited browser prompt'
+absent "$root/request" 'Old browser prompt'
+absent "$root/request" 'Browser old answer'
+
+before=$(requests)
+plan '{"plan":[{"pause":true,"pause_text":"In-flight browser answer\n\n"},"Browser edited active answer","Browser queued answer"]}'
+send_browser 'In-flight browser prompt'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("In-flight browser answer");'
+send_browser 'Later browser prompt'
+wait_for satisfied 'return document.getElementById("queue").textContent.includes("Later browser prompt");'
+send_browser '/revert_last'
+wait_for satisfied 'const prompt = document.getElementById("prompt");
+  const feed = document.getElementById("messages").textContent;
+  return !prompt.readOnly && prompt.value === "In-flight browser prompt" &&
+    !feed.includes("In-flight browser answer") &&
+    document.getElementById("queue").textContent.includes("Later browser prompt");'
+[[ $(requests) == $((before+1)) ]]
+release
+send_browser 'Second edited browser prompt'
+wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser queued answer");'
+[[ $(requests) == $((before+3)) ]]
+tail -2 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+contains "$root/request" 'Second edited browser prompt'
+absent "$root/request" 'Later browser prompt'
+absent "$root/request" 'In-flight browser prompt'

@@ -309,6 +309,8 @@ int cai_session_history_visit(cai_session *session, size_t limit,
     entry.remove_count = i + 1U;
     entry.kind = (cai_agent_history_kind)blocks[count - 1U - i].kind;
     entry.summary = blocks[count - 1U - i].summary;
+    entry.input_sequence =
+        (unsigned long long)blocks[count - 1U - i].input_sequence;
     rc = visit(context, &entry, error);
     if (rc != CAI_OK)
       return rc;

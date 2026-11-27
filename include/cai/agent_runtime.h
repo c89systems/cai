@@ -1055,6 +1055,11 @@ int cai_agent_runtime_set_terminal_yield_time(cai_agent_runtime *runtime,
  * run while the goal is paused. A non-cooperative host tool may delay it.
  */
 int cai_agent_runtime_cancel_turn(cai_agent_runtime *runtime, cai_error *error);
+/** Cancel and identify the active turn's original journal input in the same
+ * owner operation. A zero identity indicates maintenance or volatile work. */
+int cai_agent_runtime_cancel_turn_input(cai_agent_runtime *runtime,
+                                        unsigned long long *input_sequence,
+                                        cai_error *error);
 /**
  * Submit an immediate user turn while an ordinary runtime is idle or
  * completed. With durable storage the accepted input is journaled before this

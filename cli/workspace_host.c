@@ -37,6 +37,8 @@ typedef struct host_peer {
   cai_cli_network_decoder *network_decoder;
   cai_cli_transcript_decoder *transcript_decoder;
   cai_input_connection *input;
+  unsigned long long producer, draft_ticket, draft_offer;
+  int draft_subscribed;
   unsigned long long binding_request, snapshot_request;
   uint64_t stream, stream_high, status_revision;
   uint64_t prompt_stream, prompt_request, prompt_generation,
@@ -45,7 +47,7 @@ typedef struct host_peer {
   int prompt_code;
   unsigned long long prompt_position;
   char prompt_reason[192];
-  int detached, binding, managed_delivery;
+  int detached, binding, managed_delivery, queue_stopped;
   int shared;
   uint64_t cancel_request, cancel_generation, cancel_conversation;
   int cancel_code;
@@ -176,6 +178,53 @@ int cai_cli_workspace_host_type(cai_cli_workspace_host *host, const char *text,
     }
   }
   return CAI_OK;
+}
+
+int cai_cli_workspace_host_draft(cai_cli_workspace_host *host,
+                                 unsigned long long producer,
+                                 unsigned long long request, const char *text,
+                                 cai_error *error) {
+  cai_attachment_state state;
+  size_t i;
+  int rc;
+  if (host == NULL || host->input == NULL || producer == 0U)
+    return cai_cli_error(error, CAI_ERR_INVALID, "draft editor is unavailable");
+  rc = cai_workspace_server_get_state(host->server, &state, error);
+  if (rc != CAI_OK)
+    return rc;
+  for (i = 0U; state.phase == CAI_ATTACHMENT_READY && i < CAI_ATTACHMENT_LIMIT;
+       ++i) {
+    host_peer *peer = &host->peers[i];
+    cai_cli_input_wire_message message;
+    unsigned long long epoch;
+    size_t pending;
+    if (!peer->draft_subscribed || peer->producer != producer ||
+        peer->input == NULL || peer->binding || peer->detached ||
+        (!peer->shared && state.controller != peer->attachment))
+      continue;
+    if (request == 0U) {
+      rc = cai_workspace_server_pending(host->server, peer->attachment,
+                                        &pending, error);
+      if (rc == CAI_OK && pending > 65536U)
+        rc = cai_cli_error(error, CAI_ERR_LIMIT, "draft editor is catching up");
+      return rc;
+    }
+    memset(&message, 0, sizeof(message));
+    message.header.kind = CAI_PROTOCOL_DRAFT;
+    message.header.request = request;
+    message.request.text = text;
+    rc = cai_input_controller_conversation(host->input, &epoch, error);
+    if (rc == CAI_OK) {
+      message.header.conversation = epoch;
+      rc = send_message(peer, &message, error);
+    }
+    if (rc == CAI_OK && text != NULL) {
+      peer->draft_ticket = request;
+      peer->draft_offer = 0U;
+    }
+    return rc;
+  }
+  return cai_cli_error(error, CAI_ERR_INVALID, "draft editor is unavailable");
 }
 
 void cai_cli_workspace_host_commands(cai_cli_workspace_host *host, int text,
@@ -855,6 +904,22 @@ static int authorize(void *context, const cai_input_admission *a,
         "attachment is observing; use /takeover to change shared state");
   if (rc == CAI_OK && host->admission.authorize != NULL)
     rc = host->admission.authorize(host->admission.authorize_context, a, error);
+  if (rc == CAI_OK && a->request != NULL && a->request->text != NULL &&
+      !host->peers[i].draft_subscribed &&
+      cai_cli_command_revert_last(a->request->text) == 1)
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "/revert_last requires a draft-capable editor");
+  if (rc == CAI_OK && a->request != NULL &&
+      a->request->operation == CAI_INPUT_OFFER_FIRST) {
+    host_peer *peer = &host->peers[i];
+    if (peer->producer != a->producer || peer->draft_ticket == 0U ||
+        peer->draft_offer != 0U ||
+        peer->draft_ticket != a->request->target_request_id)
+      rc = cai_cli_error(error, CAI_ERR_INVALID,
+                         "replacement draft is no longer current");
+    else
+      peer->draft_offer = a->request->request_id;
+  }
   return rc;
 }
 /** Non-queue controls never acquire observer exemptions from command text. */
@@ -1451,6 +1516,13 @@ static int message(void *context, const cai_workspace_server_event *event,
     peer->typing_subscribed = peer->typing_pending = 1;
     return CAI_OK;
   }
+  if (m->header.kind == CAI_PROTOCOL_DRAFT) {
+    if (m->header.request != 0U || peer->draft_subscribed)
+      return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                           "Invalid draft subscription");
+    peer->draft_subscribed = 1;
+    return CAI_OK;
+  }
   if (m->header.kind == CAI_PROTOCOL_COMMANDS) {
     if (m->commands_reset || m->commands_length != 0U)
       return cai_cli_error(error, CAI_ERR_PROTOCOL,
@@ -1599,14 +1671,24 @@ static int output_one(host_peer *peer, int *produced, cai_error *error) {
     m.header.kind = CAI_PROTOCOL_QUEUE_END;
     m.header.request = peer->snapshot_request;
     peer->binding = 0;
+    peer->producer = o->producer;
+    peer->queue_stopped = o->state.stopped;
     break;
   case CAI_INPUT_OBSERVATION_CHANGE:
     m.header.kind = CAI_PROTOCOL_QUEUE_CHANGE;
+    if (peer->queue_stopped && !o->state.stopped)
+      peer->draft_ticket = 0U;
+    peer->queue_stopped = o->state.stopped;
     break;
   case CAI_INPUT_OBSERVATION_RESULT:
     m.header.kind = CAI_PROTOCOL_RESULT;
     m.header.sequence = 0U;
     m.header.request = o->result.request_id;
+    if (peer->draft_offer == o->result.request_id) {
+      if (o->result.outcome != CAI_INPUT_REJECTED)
+        peer->draft_ticket = 0U;
+      peer->draft_offer = 0U;
+    }
     break;
   case CAI_INPUT_OBSERVATION_DISCONNECTED:
     m.header.kind = CAI_PROTOCOL_RESULT;
@@ -1645,6 +1727,7 @@ int cai_cli_workspace_host_input(cai_cli_workspace_host *host,
   }
   for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
     host_peer *peer = &host->peers[i];
+    peer->producer = peer->draft_ticket = peer->draft_offer = 0U;
     if (!peer->detached && host->catalog_runtime != NULL)
       for (kind = 0U; kind < CAI_CLI_CATALOG_KINDS; ++kind)
         if (peer->catalogs[kind].revision != 0U)

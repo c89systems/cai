@@ -24,6 +24,8 @@ void cai_cli_command_parse(const char *, cai_cli_command_tokens *);
 /** 0 other command, 1 ordinary detach, 2 immediate detach, -1 invalid quit
  * arguments. 3 identifies the argument-free /terminate. */
 int cai_cli_command_quit(const char *);
+/** Return one for /revert_last, minus one for arguments, or zero otherwise. */
+int cai_cli_command_revert_last(const char *);
 cli_command_boundary cai_cli_command_delivery(const char *line);
 int cai_cli_command_is_theme(const char *line);
 /** Native manual reviewers and admitted review commands share presentation;

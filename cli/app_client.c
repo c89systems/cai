@@ -25,6 +25,10 @@ struct cai_app_client {
   void *commands_context;
   cai_cli_typing_fn typing_handler;
   void *typing_context;
+  cai_cli_draft_fn draft_handler;
+  void *draft_context;
+  uint64_t draft_ticket;
+  int draft_subscribed;
   cai_cli_image_receive_fn image_handler;
   void *image_context;
   void *pty_context;
@@ -139,7 +143,7 @@ static int valid_change(const cai_app_client_state *state,
          ((o->state.count == state->queue.count &&
            change->index < state->queue.count) ||
           (o->state.count == state->queue.count + 1U &&
-           change->index == state->queue.count));
+           change->index <= state->queue.count));
 }
 static int receive(void *context, const cai_protocol_event *event,
                    cai_error *error) {
@@ -245,6 +249,7 @@ static int receive(void *context, const cai_protocol_event *event,
       event->header->kind != CAI_PROTOCOL_COMMANDS &&
       event->header->kind != CAI_PROTOCOL_IMAGE &&
       event->header->kind != CAI_PROTOCOL_TYPING &&
+      event->header->kind != CAI_PROTOCOL_DRAFT &&
       event->header->kind != CAI_PROTOCOL_RESULT)
     return invalid(error);
   rc = cai_cli_input_wire_decode(client->decoder, event, &m, error);
@@ -273,6 +278,20 @@ static int receive(void *context, const cai_protocol_event *event,
                ? client->typing_handler(client->typing_context, &m->typing,
                                         m->type_text, error)
                : invalid(error);
+  if (m->header.kind == CAI_PROTOCOL_DRAFT) {
+    if (m->header.request == 0U)
+      return invalid(error);
+    if (!client->state.bound ||
+        m->header.conversation != client->state.conversation)
+      return CAI_OK;
+    if (client->draft_handler == NULL)
+      return invalid(error);
+    rc = client->draft_handler(client->draft_context, m->header.request,
+                               m->request.text, error);
+    if (rc == CAI_OK && m->request.text != NULL)
+      client->draft_ticket = m->header.request;
+    return rc;
+  }
   o = m->observation;
   rc = cai_workspace_client_get_state(client->socket, &client->state.transport,
                                       error);
@@ -328,6 +347,9 @@ static int receive(void *context, const cai_protocol_event *event,
         strcmp(client->state.session, client->baseline_session) != 0 ||
         client->state.last_request < o.last_request)
       client->state.last_request = o.last_request;
+    if (client->state.conversation != o.conversation ||
+        client->state.producer != o.producer || !o.state.stopped)
+      client->draft_ticket = 0U;
     client->state.producer = o.producer;
     client->state.conversation = o.conversation;
     client->state.queue = o.state;
@@ -341,6 +363,8 @@ static int receive(void *context, const cai_protocol_event *event,
         o.producer != client->state.producer ||
         !valid_change(&client->state, &o))
       return invalid(error);
+    if (client->state.queue.stopped && !o.state.stopped)
+      client->draft_ticket = 0U;
     client->state.queue = o.state;
     if (client->state.last_request < o.last_request)
       client->state.last_request = o.last_request;
@@ -1050,6 +1074,13 @@ static int bind_client(cai_app_client *client, uint64_t request,
         error, CAI_ERR_INVALID,
         "connected unbound client and valid producer required");
   memset(&m, 0, sizeof(m));
+  if (client->draft_handler != NULL && !client->draft_subscribed) {
+    m.header.kind = CAI_PROTOCOL_DRAFT;
+    rc = send(client, &m, error);
+    if (rc != CAI_OK)
+      return rc;
+    client->draft_subscribed = 1;
+  }
   m.header.kind = CAI_PROTOCOL_SYNCHRONIZE;
   m.header.request = request;
   m.header.conversation = epoch;
@@ -1186,7 +1217,20 @@ int cai_app_client_request(cai_app_client *client, const cai_input_scope *scope,
   m.header.generation = scope->generation;
   m.header.conversation = scope->conversation;
   m.request = *request;
+  if (client->draft_ticket != 0U && request->operation == CAI_INPUT_OFFER &&
+      request->text != NULL && request->text[0] != '/' &&
+      request->text[0] != '!') {
+    m.request.operation = CAI_INPUT_OFFER_FIRST;
+    m.request.target_request_id = client->draft_ticket;
+    m.request.intent = CAI_INPUT_QUEUED;
+    m.request.enabled = 0;
+  }
   return send(client, &m, error);
+}
+void cai_cli_app_client_draft(cai_app_client *client, cai_cli_draft_fn callback,
+                              void *context) {
+  client->draft_handler = callback;
+  client->draft_context = context;
 }
 int cai_app_client_takeover(cai_app_client *client, uint64_t request,
                             uint64_t generation, cai_error *error) {

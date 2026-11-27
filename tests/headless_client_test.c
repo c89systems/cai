@@ -40,7 +40,7 @@ typedef struct view {
   size_t matched;
   size_t statuses;
   size_t execution_chunks;
-  int reading, found, done, finished, accepted, closing, replayed;
+  int reading, found, done, finished, accepted, closing, replayed, rejected;
   cai_cli_presenter presenter;
   cai_cli_transcript_presenter *presentation;
 } view;
@@ -64,8 +64,15 @@ static int event(void *context, const cai_app_client_event *e,
   }
   if (e->type == CAI_APP_CLIENT_INPUT && e->input != NULL &&
       e->input->type == CAI_INPUT_OBSERVATION_RESULT) {
-    assert(e->input->result.outcome == CAI_INPUT_ACCEPTED);
-    v->accepted = 1;
+    const cai_input_result *result = &e->input->result;
+    if (result->request_id == 2U) {
+      assert(result->outcome == CAI_INPUT_REJECTED &&
+             strstr(result->reason, "draft-capable editor") != NULL);
+      v->rejected = 1;
+    } else {
+      assert(result->outcome == CAI_INPUT_ACCEPTED);
+      v->accepted = 1;
+    }
   }
   return CAI_OK;
 }
@@ -312,6 +319,12 @@ int main(int argc, char **argv) {
         while (!v->done || !v->finished || !v->accepted)
           step(v);
         assert(v->execution_chunks != 0U);
+        request.request_id = 2U;
+        request.text = "/revert_last";
+        assert(cai_app_client_request(v->client, &scope, &request, &v->error) ==
+               CAI_OK);
+        while (!v->rejected)
+          step(v);
       }
       if (strstr(rendered, "  > Do the headless fixture task") == NULL ||
           strstr(rendered, "  HEADLESS ANSWER") == NULL)
