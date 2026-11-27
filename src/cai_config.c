@@ -722,8 +722,7 @@ static int credential_slot(const config_impl *current, const config_impl *known,
   slot->prefix = (size_t)(key - bytes);
   if (*key != '#' && *key != ';')
     return 0;
-  ++key;
-  while (isspace((unsigned char)*key))
+  while (*key == '#' || *key == ';' || isspace((unsigned char)*key))
     ++key;
   end = strchr(key, '=');
   if (end == NULL)

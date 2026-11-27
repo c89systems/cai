@@ -227,8 +227,7 @@ void cai_cli_agent_configuration_detach(cai_config *configuration) {
 typedef struct configuration_writer {
   cai_sink *sink;
   const cai_config *config;
-  int globals;
-  int secrets, package, additions;
+  int secrets, additions;
   const char *section;
   const char *known;
 } configuration_writer;
@@ -301,33 +300,20 @@ static int write_values(cai_sink *sink, const char *key,
   return rc;
 }
 
-/** Explicit settings stream directly into the attachment or source file. */
+/** Named instances preserve their explicit settings in the source template. */
 static int write_entry(void *context, const char *section, const char *key,
                        const cai_config_field *field, const char *const *values,
                        size_t count, cai_error *error) {
   configuration_writer *writer = context;
   const char *blank = "";
-  int hidden = !writer->secrets &&
-               cai_config_is_credential(writer->config, section, key);
-  int rc = CAI_OK;
   (void)field;
-  if ((writer->package && strcmp(section, "agent") == 0 &&
-       strcmp(key, "name") == 0) ||
+  if (strcmp(section, writer->section) != 0 ||
       cai_cli_agent_bootstrap_field(section, key))
     return CAI_OK;
-  if (writer->section != NULL) {
-    if (strcmp(section, writer->section) != 0)
-      return CAI_OK;
-    if (hidden)
-      return write_values(writer->sink, key, &blank, 1U, 1, error);
-  } else {
-    if (hidden || (section[0] == '\0') != writer->globals)
-      return CAI_OK;
-    if (section[0] != '\0')
-      rc = write_section(writer->sink, section, error);
-  }
-  return rc == CAI_OK ? write_values(writer->sink, key, values, count, 0, error)
-                      : rc;
+  if (!writer->secrets &&
+      cai_config_is_credential(writer->config, section, key))
+    return write_values(writer->sink, key, &blank, 1U, 1, error);
+  return write_values(writer->sink, key, values, count, 0, error);
 }
 
 static int field_identity(const cai_config_field *field, char **out,
@@ -496,22 +482,6 @@ static int write_documented_configuration(cai_config *config, const char *name,
   return rc;
 }
 
-int cai_cli_agent_configuration_write(void *context, cai_sink *sink,
-                                      cai_error *error) {
-  configuration_writer writer = {0};
-  int rc;
-  writer.sink = sink;
-  writer.config = context;
-  writer.secrets = 1;
-  writer.package = 0;
-  writer.section = NULL;
-  writer.globals = 1;
-  rc = cai_config_visit(context, write_entry, &writer, error);
-  writer.globals = 0;
-  return rc == CAI_OK ? cai_config_visit(context, write_entry, &writer, error)
-                      : rc;
-}
-
 int cai_cli_agent_configuration_export(cai_config *config, const char *name,
                                        int include_credentials, int editing,
                                        cai_sink *sink, cai_error *error) {
@@ -519,8 +489,6 @@ int cai_cli_agent_configuration_export(cai_config *config, const char *name,
   writer.sink = sink;
   writer.config = config;
   writer.secrets = include_credentials;
-  writer.package = 1;
-  writer.section = NULL;
   return write_documented_configuration(config, name, editing, &writer, error);
 }
 
@@ -532,26 +500,6 @@ int cai_cli_agent_configuration_additions(cai_config *config, const char *known,
   writer.additions = 1;
   writer.known = known;
   return write_template_fields(config, NULL, 1, globals, &writer, error);
-}
-
-int cai_cli_agent_configuration_schema(cai_config *config, char **out,
-                                       cai_error *error) {
-  size_t length = 0U, i;
-  FILE *file;
-  int rc = CAI_OK;
-  *out = NULL;
-  file = open_memstream(out, &length);
-  if (file == NULL)
-    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate agent schema stamp");
-  for (i = 0U; rc == CAI_OK && i < cai_config_field_count(config); ++i) {
-    const cai_config_field *field = cai_config_field_at(config, i);
-    if (!cai_cli_agent_bootstrap_field(field->section, field->key) &&
-        fprintf(file, "\n%s/%s\n", field->section, field->key) < 0)
-      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write agent schema stamp");
-  }
-  if (fclose(file) != 0 && rc == CAI_OK)
-    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "finish agent schema stamp");
-  return rc;
 }
 
 static int copy_host(void *context, const char *section, const char *key,
@@ -712,9 +660,8 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
                                    error);
   }
   if (rc == CAI_OK && strcmp(owned->name, "default") == 0)
-    rc = cai_cli_agent_package_initialize(owned->repository,
-                                          cai_cli_agent_configuration_write,
-                                          seed, seed, error);
+    rc = cai_cli_agent_package_initialize(owned->repository, NULL, NULL, seed,
+                                          error);
   if (rc == CAI_OK)
     rc = cai_cli_agent_package_load(owned->repository, owned->name,
                                     options->cache_dir, &source,

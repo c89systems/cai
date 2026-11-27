@@ -1337,19 +1337,24 @@ remain intact. Unsupported provider/account context conversion is rejected.
 --make [DIR] validates and publishes it; replacing a name requires --yes.
 The source name is [agent] name, with the directory basename as fallback.
 --dump-agent NAME exports NAME/; --dump-agents [DIR] exports all definitions,
-default agents/. Exports omit declared secret fields and native authentication
-unless --include-credentials is explicit.
+default agents/. --include-credentials shows saved configuration credentials
+in config.ini for an export or private edit. Native login credentials stay in
+the login and refresh flow.
 .PP
 --edit-agent NAME edits config.ini, SYSTEM_PROMPT.md and optional AGENTS.md
 using VISUAL, EDITOR or vi. The private temporary tree is removed on save,
 cancel and ordinary failure. Revision conflicts preserve the stored definition.
+Commenting out a visible credential keeps the full line in the private edit
+while disabling the assignment. Ordinary edits and dumps mask its value.
 --builder and /builder use dedicated builder instructions and the same source
 publisher. --dump-system-prompts [DIR] exports the built-in model-profile,
 reviewer and builder instruction catalog, default prompts/.
 .PP
 Registry metadata is an ordinary lockd agent.NAME object in cai.agents;
-there is no agent.json file. Runtime config.ini streams from lockd and never
-touches the resource cache. Native credentials stay in encrypted agent storage.
+there is no agent.json file. CAI applies the agent's private configuration
+patch to the current defaults when it loads, edits or dumps the agent. An edit
+marks any hunk that cannot be placed safely. Configuration stays out of the
+resource cache. Native credentials stay in encrypted agent storage.
 Historical session exports retain recorded instructions independently of
 subsequent definition edits. Earlier unreleased configuration-only definitions
 must be republished or recreated; no automatic migration is performed.

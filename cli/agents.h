@@ -50,15 +50,10 @@ cai_cli_log *cai_cli_agent_configuration_log(cai_config *, int interactive);
  * strings remain valid. Also used after a native controller stops, before
  * any frontend-only cleanup confirmation. */
 void cai_cli_agent_configuration_detach(cai_config *configuration);
-/** Internal streaming producer for the configuration attachment. */
-int cai_cli_agent_configuration_write(void *, cai_sink *, cai_error *);
-/** Editable package config with documented defaults and optional secret fields.
- * Runtime serialization above always retains secret values in encrypted
- * storage. */
+/** Editable package config with documented defaults and optional secrets. */
 int cai_cli_agent_configuration_export(cai_config *, const char *name,
                                        int include_credentials, int editing,
                                        cai_sink *, cai_error *);
 int cai_cli_agent_configuration_additions(cai_config *, const char *known,
                                           int globals, cai_sink *, cai_error *);
-int cai_cli_agent_configuration_schema(cai_config *, char **, cai_error *);
 #endif

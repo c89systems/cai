@@ -22,18 +22,22 @@ cai --use engineer -N
 ## Editing lifecycle
 
 `cai --edit-agent NAME` opens editable text in the local editor and publishes
-a validated change. Publication checks for a conflicting newer revision.
-Reopening preserves uncommented settings, comments, and layout from the last
-saved edit. Newly introduced settings are added as commented defaults.
-Saved configuration credentials appear as blank comments by default. Leave
-a credential commented to preserve its value, set a replacement, or set it
-to `""` to clear it. `cai --edit-agent NAME --include-credentials` shows the
-saved values in `config.ini`. CAI creates the file with mode 0600 and removes
-the private directory after completion or cancellation.
-`cai --dump-agent NAME` generates a source copy using the current defaults.
-`--include-credentials` includes the configured values in `config.ini`,
-including API keys and MCP OAuth client credentials. Native ChatGPT OAuth
-tokens stay in the login and refresh flow.
+a validated change. CAI saves one private patch against the generated agent
+defaults. Reopening, dumping, and activating the agent apply that patch to
+the current defaults. Edits preserve explicit settings, comments, and
+layout. New settings appear with their current defaults. If a
+patch hunk can no longer be placed safely, `--edit-agent` marks it for
+resolution. Publication also checks for a conflicting newer agent revision.
+
+Ordinary edits and dumps mask API keys and MCP OAuth client credentials,
+including values in commented assignments. An untouched masked line keeps
+its saved value. Set an explicit replacement to change it from the masked
+view. Use `--include-credentials` to see and edit the full lines in
+`config.ini`. Commenting out a visible assignment keeps that exact line and
+disables the assignment. Deleting the line removes it from the configuration.
+CAI opens the file with mode `0600` and removes the private edit directory
+after completion or cancellation. Native ChatGPT OAuth tokens stay in the
+login and refresh flow.
 [Providers](providers.md)
 
 ## Instructions and historical export

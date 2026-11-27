@@ -5,6 +5,7 @@
 #include "../cli/agent_package.h"
 #include "../cli/agents.h"
 #include "../cli/config.h"
+#include "../cli/config_patch.h"
 #include "../cli/pouch.h"
 #include <assert.h>
 #include <pthread.h>
@@ -21,6 +22,7 @@ typedef struct producer_input {
 typedef struct initializer {
   cai_cli_pouch *pouch;
   producer_input *input;
+  const char *cache;
   char bytes[256];
   int rc;
 } initializer;
@@ -52,7 +54,10 @@ static void check_schema_additions(void) {
   cai_config *schema;
   cai_error error;
   cai_sink *sink;
-  char *configured = NULL, *stamp = NULL;
+  static const char stamp[] =
+      "\npaths/auth_json\n\nui/prompt_history_limit\n"
+      "\n/new_global\n\nui/new_option\n\nmcp.*/new_option\n";
+  char *configured = NULL;
   size_t length = 0U;
   FILE *file = open_memstream(&configured, &length);
   cai_error_init(&error);
@@ -66,7 +71,6 @@ static void check_schema_additions(void) {
   assert(cai_sink_write(sink, saved, sizeof(saved) - 1U, &error) == CAI_OK);
   assert(cai_cli_agent_configuration_additions(schema, NULL, 0, sink, &error) ==
          CAI_OK);
-  assert(cai_cli_agent_configuration_schema(schema, &stamp, &error) == CAI_OK);
   assert(cai_cli_agent_configuration_additions(schema, stamp, 1, sink,
                                                &error) == CAI_OK);
   assert(cai_cli_agent_configuration_additions(schema, stamp, 0, sink,
@@ -79,8 +83,113 @@ static void check_schema_additions(void) {
                             "## Name each server section.\n"
                             "# [mcp.example]\n# new_option = false\n") == 0);
   free(configured);
-  free(stamp);
   cai_config_close(schema);
+  cai_error_cleanup(&error);
+}
+
+static void check_config_patch(void) {
+  static char defaults[] =
+      "[client]\n## A configured API key.\n# api_key = \"\"\n"
+      "# model = \"old-default\"\n\n[ui]\n# history = 200\n# theme = \"\"\n";
+  static char latest[] =
+      "[client]\n## Updated API key help.\n# api_key = \"\"\n"
+      "# model = \"new-default\"\n# endpoint = \"\"\n\n"
+      "[ui]\n# history = 300\n# theme = \"dark\"\n# future = true\n";
+  static char removed[] = "[client]\n# model = \"new-default\"\n"
+                          "\n[ui]\n# history = 300\n# theme = \"dark\"\n";
+  static char edited[] =
+      "[client]\n## A configured API key.\n  #api_key  = \"fixture-key\"\r\n"
+      "# model = \"old-default\"\n\n[ui]\nhistory = 200\n# note at EOF";
+  static char masked[] =
+      "[client]\n## A configured API key.\n  # api_key = \"\"\r\n"
+      "# model = \"old-default\"\n\n[ui]\nhistory = 200\n# note at EOF";
+  static char masking_edit[] =
+      "[client]\n## A configured API key.\n  # api_key = \"\"\r\n"
+      "# model = \"old-default\"\n\n[ui]\nhistory = 200\n# new note at EOF";
+  cai_cli_config_text base = {defaults, sizeof(defaults) - 1U, 0U};
+  cai_cli_config_text upgraded = {latest, sizeof(latest) - 1U, 0U};
+  cai_cli_config_text retired = {removed, sizeof(removed) - 1U, 0U};
+  cai_cli_config_text full = {edited, sizeof(edited) - 1U, 0U};
+  cai_cli_config_text view = {masked, sizeof(masked) - 1U, 0U};
+  cai_cli_config_text saved = {masking_edit, sizeof(masking_edit) - 1U, 0U};
+  cai_cli_config_text patch = {0}, replayed = {0}, visible = {0},
+                      composed = {0};
+  cai_sink *sink = NULL;
+  cai_error error;
+  cai_error_init(&error);
+  assert(cai_cli_config_text_sink(&patch, &sink, &error) == CAI_OK);
+  assert(cai_cli_config_patch_write(&base, &full, &view, sink, &error) ==
+         CAI_OK);
+  cai_sink_close(sink);
+  assert(cai_cli_config_patch_apply(&base, &patch, 0, &replayed, &visible,
+                                    &error) == CAI_OK);
+  assert(strcmp(replayed.data, edited) == 0);
+  assert(strcmp(visible.data, masked) == 0);
+  assert(cai_cli_config_patch_edit(&replayed, &visible, &saved, &composed,
+                                   &error) == CAI_OK);
+  assert(strstr(composed.data, "  #api_key  = \"fixture-key\"\r\n") != NULL);
+  assert(strstr(composed.data, "# new note at EOF") != NULL);
+  free(replayed.data);
+  free(visible.data);
+  memset(&replayed, 0, sizeof(replayed));
+  memset(&visible, 0, sizeof(visible));
+  assert(cai_cli_config_patch_apply(&upgraded, &patch, 0, &replayed, &visible,
+                                    &error) == CAI_OK);
+  assert(strcmp(replayed.data,
+                "[client]\n## Updated API key help.\n  #api_key  = "
+                "\"fixture-key\"\r\n"
+                "# model = \"new-default\"\n# endpoint = \"\"\n\n[ui]\n"
+                "history = 200\n# note at EOF\n# future = true\n") == 0);
+  assert(strstr(visible.data, "fixture-key") == NULL);
+  free(replayed.data);
+  free(visible.data);
+  memset(&replayed, 0, sizeof(replayed));
+  memset(&visible, 0, sizeof(visible));
+  assert(cai_cli_config_patch_apply(&retired, &patch, 0, &replayed, NULL,
+                                    &error) == CAI_ERR_INVALID);
+  assert(strstr(error.message, "resolve") != NULL);
+  cai_error_cleanup(&error);
+  cai_error_init(&error);
+  assert(cai_cli_config_patch_apply(&retired, &patch, 1, &replayed, &visible,
+                                    &error) == CAI_OK);
+  assert(strstr(replayed.data, "<<<<<<< Saved agent edit") != NULL);
+  assert(strstr(replayed.data, "  #api_key  = \"fixture-key\"\r\n") != NULL);
+  assert(strstr(visible.data, "fixture-key") == NULL);
+  assert(strstr(visible.data, "history = 200\n") != NULL);
+  free(replayed.data);
+  free(visible.data);
+  free(patch.data);
+  free(composed.data);
+  cai_error_cleanup(&error);
+}
+
+static void check_section_rebase(void) {
+  static char defaults[] = "[ui]\n# theme = \"\"\n\n[client]\n# model = \"\"\n";
+  static char latest[] = "[ui]\n# theme = \"\"\n# future = true\n\n"
+                         "[client]\n# model = \"\"\n";
+  static char edited[] = "[client]\n# model = \"\"\n";
+  cai_cli_config_text base = {defaults, sizeof(defaults) - 1U, 0U};
+  cai_cli_config_text updated = {latest, sizeof(latest) - 1U, 0U};
+  cai_cli_config_text saved = {edited, sizeof(edited) - 1U, 0U};
+  cai_cli_config_text patch = {0}, replayed = {0};
+  cai_sink *sink = NULL;
+  cai_error error;
+  cai_error_init(&error);
+  assert(cai_cli_config_text_sink(&patch, &sink, &error) == CAI_OK);
+  assert(cai_cli_config_patch_write(&base, &saved, &saved, sink, &error) ==
+         CAI_OK);
+  cai_sink_close(sink);
+  assert(cai_cli_config_patch_apply(&updated, &patch, 0, &replayed, NULL,
+                                    &error) == CAI_ERR_INVALID);
+  cai_error_cleanup(&error);
+  cai_error_init(&error);
+  assert(cai_cli_config_patch_apply(&updated, &patch, 1, &replayed, NULL,
+                                    &error) == CAI_OK);
+  assert(strstr(replayed.data, "<<<<<<< Saved agent edit") != NULL);
+  assert(strstr(replayed.data, "\n[ui]\n>>>>>>> ") != NULL);
+  assert(strstr(replayed.data, "\n# future = true\n[client]\n") != NULL);
+  free(replayed.data);
+  free(patch.data);
   cai_error_cleanup(&error);
 }
 
@@ -98,13 +207,17 @@ static int produce(void *context, cai_sink *sink, cai_error *error) {
 }
 
 static int default_agent(cai_cli_pouch *pouch, cai_cli_producer writer,
-                         void *context, cai_source **out, cai_error *error) {
+                         void *context, const char *cache, cai_source **out,
+                         cai_error *error) {
+  char *directory = NULL, revision[21];
   int rc =
       cai_cli_agent_package_initialize(pouch, writer, context, NULL, error);
   *out = NULL;
-  return rc == CAI_OK ? cai_cli_pouch_agent_read(pouch, "default", "config.ini",
-                                                 out, error)
-                      : rc;
+  if (rc == CAI_OK)
+    rc = cai_cli_agent_package_load(pouch, "default", cache, out, &directory,
+                                    revision, error);
+  free(directory);
+  return rc;
 }
 
 static void *initialize(void *context) {
@@ -113,7 +226,7 @@ static void *initialize(void *context) {
   cai_error error;
   size_t used = 0U, n;
   cai_error_init(&error);
-  i->rc = default_agent(i->pouch, produce, i->input, &source, &error);
+  i->rc = default_agent(i->pouch, produce, i->input, i->cache, &source, &error);
   while (i->rc == CAI_OK &&
          (n = cai_source_read(source, i->bytes + used,
                               sizeof(i->bytes) - used - 1U, &error)) != 0U) {
@@ -279,6 +392,7 @@ static void *run(void *context) {
   a.pouch = &f->left;
   b.pouch = &f->right;
   a.input = b.input = &input;
+  a.cache = b.cache = f->options.cache_dir;
   assert(pthread_create(&one, NULL, initialize, &a) == 0);
   assert(pthread_create(&two, NULL, initialize, &b) == 0);
   assert(pthread_join(one, NULL) == 0 && pthread_join(two, NULL) == 0);
@@ -289,7 +403,8 @@ static void *run(void *context) {
   assert(strcmp(a.bytes, input.text) == 0 && strcmp(a.bytes, b.bytes) == 0);
   check_auth(&f->left, &error);
   /* Credential refresh preserves the definition and its configuration bytes. */
-  assert(default_agent(&f->left, produce, &input, &source, &error) == CAI_OK);
+  assert(default_agent(&f->left, produce, &input, f->options.cache_dir, &source,
+                       &error) == CAI_OK);
   {
     char bytes[128];
     size_t n = cai_source_read(source, bytes, sizeof(bytes) - 1U, &error);
@@ -307,12 +422,14 @@ static void *run(void *context) {
                                     &error) == CAI_OK);
   input.calls = 0;
   input.fail = 1;
-  assert(default_agent(&f->left, produce, &input, &source, &error) != CAI_OK);
+  assert(default_agent(&f->left, produce, &input, f->options.cache_dir, &source,
+                       &error) != CAI_OK);
   assert(source == NULL);
   cai_error_cleanup(&error);
   cai_error_init(&error);
   input.fail = 0;
-  assert(default_agent(&f->left, produce, &input, &source, &error) == CAI_OK);
+  assert(default_agent(&f->left, produce, &input, f->options.cache_dir, &source,
+                       &error) == CAI_OK);
   cai_source_close(source);
   source = NULL;
   assert(input.calls == 2);
@@ -323,7 +440,8 @@ static void *run(void *context) {
   assert(cai_cli_pouch_open_options(&f->left, &bootstrap_options, NULL,
                                     &error) == CAI_OK);
   input.text = "[storage]\nsessions_store = \"elsewhere\"\n";
-  assert(default_agent(&f->left, produce, &input, &source, &error) == CAI_OK);
+  assert(default_agent(&f->left, produce, &input, f->options.cache_dir, &source,
+                       &error) == CAI_OK);
   cai_source_close(source);
   source = NULL;
   assert(cai_cli_configure_at(6, args, &bootstrap_options, &bootstrap, NULL,
@@ -343,7 +461,8 @@ static void *run(void *context) {
   assert(cai_cli_pouch_open_options(&f->left, &bootstrap_options, NULL,
                                     &error) == CAI_OK);
   input.text = "[env]\nCAI_STORAGE_SESSIONS_STORE = \"elsewhere\"\n";
-  assert(default_agent(&f->left, produce, &input, &source, &error) == CAI_OK);
+  assert(default_agent(&f->left, produce, &input, f->options.cache_dir, &source,
+                       &error) == CAI_OK);
   cai_source_close(source);
   source = NULL;
   args[6] = strdup("--namespace-prefix");
@@ -436,6 +555,8 @@ int main(int argc, char **argv) {
   pthread_t worker;
   assert(argc == 2 && f != NULL);
   check_schema_additions();
+  check_config_patch();
+  check_section_rebase();
   assert(snprintf(f->root, sizeof(f->root), "%s/stored-agents.XXXXXX",
                   argv[1]) < (int)sizeof(f->root));
   assert(mkdtemp(f->root) != NULL);

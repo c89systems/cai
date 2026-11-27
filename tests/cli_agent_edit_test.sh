@@ -168,8 +168,24 @@ case "$CAI_TEST_EDIT_MODE" in
     sed -i 's/rotated-api-key/rejected-api-key/' "$1"
     printf '\n[client]\nunknown_credential_setting=true\n' >>"$1"
     ;;
+  comment)
+    grep -Fxq 'api_key = "rotated-api-key"' "$1"
+    sed -i 's/^api_key = "rotated-api-key"$/  #api_key  =  "rotated-api-key" ; keep for later/' "$1"
+    ;;
+  commented)
+    grep -Fxq '  #api_key  =  "rotated-api-key" ; keep for later' "$1"
+    if grep -Eq '^[[:space:]]*api_key.*rotated-api-key' "$1"; then exit 92; fi
+    grep -Fxq 'api_key = "rotated-mcp-key"' "$1"
+    ;;
+  masked)
+    if grep -q rotated-api-key "$1"; then exit 92; fi
+    sed -i '/^api_key_env = "CAI_TEST_MCP_SECRET"$/s/^/# /' "$1"
+    printf '\n# Edit from the masked view.\n' >>"$1"
+    ;;
+  masked_remove) sed -i '/keep for later/d' "$1" ;;
+  remove) sed -i '/rotated-api-key/d' "$1" ;;
   layout)
-    test "$(grep -Fxc 'api_key = "layout-private-key"' "$1")" = 1
+    grep -Fxq "$(printf '  api_key = "layout-private-key" ; supplied for this agent\r')" "$1"
     ;;
   *) exit 90 ;;
 esac
@@ -202,6 +218,29 @@ run --use engineer --mcp -Nni 'use managed login after editing'; ok
 contains "$root/stdout" LOGIN_FLOW_CREDENTIAL_PRESERVED
 json "$root/peer/mcp_requests.jsonl" 'select(.authorization == "Bearer e30.eyJleHAiOjQxMDI0NDQ4MDB9.fixture")'
 json "$root/peer/mcp_requests.jsonl" 'select(.authorization == "Bearer rotated-mcp-key")'
+
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=comment run --edit-agent engineer --include-credentials; ok
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=masked run --edit-agent engineer; ok
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=masked_remove run --edit-agent engineer; bad
+contains "$root/stderr" 'use --include-credentials to change or remove a masked credential line'
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=commented run --edit-agent engineer --include-credentials; ok
+run --dump-agent engineer; ok
+absent "$work/engineer/config.ini" rotated-api-key
+absent "$work/engineer/config.ini" rotated-mcp-environment
+rm -rf "$work/engineer"
+run --include-credentials --dump-agent engineer; ok
+grep -Fxq '  #api_key  =  "rotated-api-key" ; keep for later' "$work/engineer/config.ini"
+contains "$work/engineer/config.ini" '# Edit from the masked view.'
+rm -rf "$work/engineer"
+plan '{"plan":["COMMENTED_KEY_IS_INACTIVE"]}'
+run --use engineer -Nni 'activate without the commented key'; ok
+contains "$root/stdout" COMMENTED_KEY_IS_INACTIVE
+tail -1 "$root/peer/headers.jsonl" >"$root/commented-headers"
+absent "$root/commented-headers" rotated-api-key
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=remove run --edit-agent engineer --include-credentials; ok
+run --include-credentials --dump-agent engineer; ok
+absent "$work/engineer/config.ini" rotated-api-key
+rm -rf "$work/engineer"
 
 # Reopening an edit preserves explicit defaults, comments and layout.
 run --build "$root/layout"; ok
@@ -237,14 +276,16 @@ EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=layout run --edit-agent layo
 EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
 run --include-credentials --dump-agent layout; ok
 contains "$work/layout/config.ini" 'api_key = "layout-private-key"'
-contains "$work/layout/config.ini" 'prompt_history_limit = "200"'
+contains "$work/layout/config.ini" 'prompt_history_limit  =  200'
+contains "$work/layout/config.ini" '# Keep my MCP section.'
 [[ ! -e "$work/layout/config.editor.ini" ]]
+[[ ! -e "$work/layout/config.patch" ]]
 plan '{"plan":["LAYOUT_AGENT_WORKED"]}'
 run --use layout -Nni 'activate edited layout'; ok
 contains "$root/stdout" LAYOUT_AGENT_WORKED
 tail -1 "$root/peer/headers.jsonl" >"$root/layout-headers"
 contains "$root/layout-headers" 'Bearer layout-private-key'
-[[ -z $(find "$root/cache/cai/agents/layout" -name 'config*.ini') ]]
+[[ -z $(find "$root/cache/cai/agents/layout" -name 'config*.ini' -o -name config.patch) ]]
 [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
 
 # Vim's ordinary argument list refuses :q while files remain unopened.
