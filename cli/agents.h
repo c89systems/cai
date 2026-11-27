@@ -58,8 +58,6 @@ int cai_cli_agent_configuration_write(void *, cai_sink *, cai_error *);
 int cai_cli_agent_configuration_export(cai_config *, const char *name,
                                        int include_credentials, int editing,
                                        cai_sink *, cai_error *);
-int cai_cli_agent_configuration_credentials(cai_config *, cai_sink *,
-                                            cai_error *);
 int cai_cli_agent_configuration_additions(cai_config *, const char *known,
                                           int globals, cai_sink *, cai_error *);
 int cai_cli_agent_configuration_schema(cai_config *, char **, cai_error *);

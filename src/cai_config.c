@@ -82,6 +82,22 @@ static const cai_config_field globals[] = {
      NULL, 0U},
     {"mcp.*", "api_key_env", CAI_CONFIG_STRING, "",
      "Optional environment variable containing a Bearer API key.", NULL, 0U},
+    {"mcp.*", "api_key", CAI_CONFIG_STRING, NULL,
+     "Explicit MCP Bearer API key (credential).", NULL, CAI_CONFIG_SECRET},
+    {"mcp.*", "oidc_issuer", CAI_CONFIG_STRING, "",
+     "OIDC issuer for discovering the MCP token endpoint.", NULL, 0U},
+    {"mcp.*", "oauth2_token_endpoint", CAI_CONFIG_STRING, "",
+     "Explicit OAuth2 token endpoint for MCP client credentials.", NULL, 0U},
+    {"mcp.*", "oauth2_client_id", CAI_CONFIG_STRING, NULL,
+     "OAuth2 client identifier for MCP (credential).", NULL, CAI_CONFIG_SECRET},
+    {"mcp.*", "oauth2_client_secret", CAI_CONFIG_STRING, NULL,
+     "OAuth2 client secret for MCP (credential).", NULL, CAI_CONFIG_SECRET},
+    {"mcp.*", "oauth2_scope", CAI_CONFIG_STRING, "",
+     "Optional OAuth2 scope for MCP.", NULL, 0U},
+    {"mcp.*", "oauth2_audience", CAI_CONFIG_STRING, "",
+     "Optional OAuth2 audience for MCP.", NULL, 0U},
+    {"mcp.*", "oauth2_resource", CAI_CONFIG_STRING, "",
+     "Optional OAuth2 resource for MCP.", NULL, 0U},
     {"mcp.*", "client_name", CAI_CONFIG_STRING, "",
      "Optional MCP client identity; the application defaults to program_name.",
      NULL, 0U},
@@ -214,6 +230,35 @@ static config_entry *find_entry(const config_impl *impl, const char *section,
         strcmp(impl->entries[i].key, key) == 0)
       return &impl->entries[i];
   return NULL;
+}
+
+static int credential_key(const config_impl *impl, const char *section,
+                          const char *key) {
+  const cai_config_field *field = find_field(impl, section, key);
+  size_t i;
+  if (field != NULL && (field->flags & CAI_CONFIG_SECRET) != 0U)
+    return 1;
+  if (strcmp(section, "env") != 0)
+    return 0;
+  if (strcmp(key, "CAI_API_KEY") == 0 || strcmp(key, "OPENAI_API_KEY") == 0 ||
+      strcmp(key, "OPENROUTER_API_KEY") == 0 ||
+      strcmp(key, "BERGET_API_KEY") == 0)
+    return 1;
+  for (i = 0U; i < impl->count; ++i) {
+    const config_entry *entry = &impl->entries[i];
+    if (strcmp(entry->key, "api_key_env") == 0 &&
+        (strcmp(entry->section, "client") == 0 ||
+         section_matches("mcp.*", entry->section)) &&
+        strcmp(entry->values[entry->count - 1U], key) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+int cai_config_is_credential(const cai_config *self, const char *section,
+                             const char *key) {
+  return self != NULL && section != NULL && key != NULL &&
+         credential_key(IMPL(self), section, key);
 }
 static int name_valid(const char *name, int env) {
   const unsigned char *p = (const unsigned char *)name;
@@ -521,12 +566,12 @@ static char *trim(char *text) {
   return text;
 }
 typedef struct config_redaction {
-  size_t key_offset, key_length, suffix;
+  size_t prefix, key_offset, key_length, suffix;
 } config_redaction;
 
 static int parse_line(config_impl *impl, char *bytes, char **section,
                       unsigned long line, config_redaction *redaction,
-                      cai_error *error) {
+                      const config_impl *known, cai_error *error) {
   char *text = trim(bytes), *key, *value, *end, *write, *copy;
   int quote;
   size_t i;
@@ -568,13 +613,11 @@ static int parse_line(config_impl *impl, char *bytes, char **section,
   if (!name_valid(key, strcmp(*section, "env") == 0))
     return config_error(error, impl->origin, line, *section, NULL,
                         "invalid key name");
-  if (redaction != NULL) {
-    const cai_config_field *field = find_field(impl, *section, key);
-    if (field != NULL && (field->flags & CAI_CONFIG_SECRET) != 0U) {
-      redaction->key_offset = (size_t)(key - bytes);
-      redaction->key_length = strlen(key);
-      redaction->suffix = (size_t)(value - bytes) + strlen(value);
-    }
+  if (redaction != NULL && (credential_key(impl, *section, key) ||
+                            credential_key(known, *section, key))) {
+    redaction->prefix = redaction->key_offset = (size_t)(key - bytes);
+    redaction->key_length = strlen(key);
+    redaction->suffix = (size_t)(value - bytes) + strlen(value);
   }
   if (*value == '"' || *value == '\'') {
     quote = *value++;
@@ -619,29 +662,181 @@ typedef struct cai_config_load_scratch {
   cai_buffer_builder parsed;
 } cai_config_load_scratch;
 
+static int write_literal(cai_sink *sink, const char *text, cai_error *error);
+static int write_quoted(cai_sink *sink, const char *value, cai_error *error);
+
+static int credential_line_fits(const char *value, size_t needed) {
+  const char *p;
+  for (p = value; *p && needed <= CONFIG_LINE_MAX; ++p)
+    needed += strchr("\n\r\t\\\"", *p) != NULL ? 2U : 1U;
+  return needed <= CONFIG_LINE_MAX;
+}
+
+static int write_pending(const config_impl *known, size_t *positions,
+                         int global_scope, const char *prefix, cai_sink *sink,
+                         cai_error *error) {
+  const char *section = NULL;
+  size_t i;
+  int rc = CAI_OK;
+  for (i = 0U; rc == CAI_OK && i < known->count; ++i) {
+    const config_entry *entry = &known->entries[i];
+    if ((entry->section[0] == '\0') != global_scope ||
+        positions[i] == entry->count ||
+        !credential_key(known, entry->section, entry->key))
+      continue;
+    if (section == NULL)
+      rc = write_literal(sink, prefix, error);
+    if (rc == CAI_OK && !global_scope &&
+        (section == NULL || strcmp(section, entry->section) != 0)) {
+      rc = write_literal(sink, "[", error);
+      if (rc == CAI_OK)
+        rc = write_literal(sink, entry->section, error);
+      if (rc == CAI_OK)
+        rc = write_literal(sink, "]\n", error);
+    }
+    section = entry->section;
+    while (rc == CAI_OK && positions[i] < entry->count) {
+      if (!credential_line_fits(entry->values[positions[i]],
+                                strlen(entry->key) + 5U))
+        return cai_set_error(error, CAI_ERR_LIMIT,
+                             "encoded credential exceeds INI line limit");
+      rc = write_literal(sink, entry->key, error);
+      if (rc == CAI_OK)
+        rc = write_literal(sink, " = ", error);
+      if (rc == CAI_OK)
+        rc = write_quoted(sink, entry->values[positions[i]++], error);
+      if (rc == CAI_OK)
+        rc = write_literal(sink, "\n", error);
+    }
+  }
+  return rc;
+}
+
+/* Treat an assignment to a known credential as credential text even after
+ * the editor comments it out. Preserve unrelated comments and inline notes. */
+static int credential_slot(const config_impl *current, const config_impl *known,
+                           const char *section, char *bytes,
+                           config_redaction *slot) {
+  char *key = trim(bytes), *end, *value, *p;
+  int has_value;
+  slot->prefix = (size_t)(key - bytes);
+  if (*key != '#' && *key != ';')
+    return 0;
+  ++key;
+  while (isspace((unsigned char)*key))
+    ++key;
+  end = strchr(key, '=');
+  if (end == NULL)
+    return 0;
+  *end = '\0';
+  key = trim(key);
+  if (!credential_key(current, section, key) &&
+      !credential_key(known, section, key))
+    return 0;
+  value = trim(end + 1);
+  has_value = *value != '\0';
+  slot->suffix = (size_t)(value - bytes) + strlen(value);
+  if (*value == '"' || *value == '\'') {
+    p = value + 1;
+    while (*p && *p != *value) {
+      if (*p == '\\' && p[1] != '\0')
+        ++p;
+      ++p;
+    }
+    if (*p != '\0') {
+      end = trim(p + 1);
+      if (*end == '\0' || *end == '#' || *end == ';') {
+        slot->suffix = (size_t)(p + 1 - bytes);
+        has_value = p != value + 1;
+      }
+    }
+  }
+  slot->key_offset = (size_t)(key - bytes);
+  slot->key_length = strlen(key);
+  return has_value;
+}
+
+static int reveal_credential(const config_impl *known, size_t *positions,
+                             const char *section,
+                             const cai_buffer_builder *line,
+                             const config_redaction *cut, cai_sink *sink,
+                             int *written, cai_error *error) {
+  size_t i;
+  const char *key = line->data + cut->key_offset;
+  *written = 0;
+  for (i = 0U; i < known->count; ++i) {
+    const config_entry *entry = &known->entries[i];
+    const char *value;
+    size_t needed;
+    int rc;
+    if (positions[i] == entry->count || strcmp(entry->section, section) != 0 ||
+        strlen(entry->key) != cut->key_length ||
+        memcmp(key, entry->key, cut->key_length) != 0 ||
+        !credential_key(known, section, entry->key))
+      continue;
+    value = entry->values[positions[i]];
+    needed = cut->prefix + cut->key_length + 5U + line->length - cut->suffix;
+    if (!credential_line_fits(value, needed))
+      return CAI_OK; /* Write the value separately without the comment. */
+    *written = 1;
+    ++positions[i];
+    rc = cai_sink_write(sink, line->data, cut->prefix, error);
+    if (rc == CAI_OK)
+      rc = cai_sink_write(sink, key, cut->key_length, error);
+    if (rc == CAI_OK)
+      rc = write_literal(sink, " = ", error);
+    if (rc == CAI_OK)
+      rc = write_quoted(sink, value, error);
+    if (rc == CAI_OK)
+      rc = cai_sink_write(sink, line->data + cut->suffix,
+                          line->length - cut->suffix, error);
+    return rc;
+  }
+  return CAI_OK;
+}
+
 static int load_line(config_impl *impl, cai_config_load_scratch *scratch,
                      cai_buffer_builder *line, unsigned long number,
-                     cai_sink *redacted, cai_error *error) {
+                     cai_sink *redacted, const config_impl *known,
+                     size_t *positions, cai_error *error) {
   static const char placeholder[] = " = \"\"";
   const char *raw = line->data;
   config_redaction cut = {0};
+  config_redaction slot;
   int rc;
   if (line->length == 0U)
     return CAI_OK;
   if (redacted == NULL)
-    return parse_line(impl, line->data, &scratch->section, number, NULL, error);
+    return parse_line(impl, line->data, &scratch->section, number, NULL, known,
+                      error);
   /* The parser edits its input in place. Retain a single original line for
    * the editor to preserve comments, layout and physical line endings. */
   scratch->parsed.length = 0U;
   rc = cai_buffer_append(&scratch->parsed, raw, line->length, error);
+  if (rc == CAI_OK && positions != NULL && scratch->section[0] == '\0' &&
+      *trim(scratch->parsed.data) == '[')
+    rc = write_pending(known, positions, 1, "", redacted, error);
   if (rc == CAI_OK)
     rc = parse_line(impl, scratch->parsed.data, &scratch->section, number, &cut,
-                    error);
+                    known, error);
   if (rc != CAI_OK)
     return rc;
+  slot = cut;
+  if (slot.key_length == 0U && credential_slot(impl, known, scratch->section,
+                                               scratch->parsed.data, &slot))
+    cut = slot;
+  if (positions != NULL) {
+    int written;
+    if (slot.key_length != 0U) {
+      rc = reveal_credential(known, positions, scratch->section, line, &slot,
+                             redacted, &written, error);
+      if (rc != CAI_OK || written)
+        return rc;
+    }
+  }
   if (cut.key_length == 0U)
     return cai_sink_write(redacted, raw, line->length, error);
-  rc = cai_sink_write(redacted, raw, cut.key_offset, error);
+  rc = cai_sink_write(redacted, raw, cut.prefix, error);
   if (rc == CAI_OK)
     rc = cai_sink_write(redacted, "# ", 2U, error);
   if (rc == CAI_OK)
@@ -654,14 +849,16 @@ static int load_line(config_impl *impl, cai_config_load_scratch *scratch,
   return rc;
 }
 
-static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
-                                        const char *origin, cai_sink *redacted,
-                                        cai_error *error,
+static int cai_config_load_with_scratch(const cai_config *self,
+                                        cai_source *source, const char *origin,
+                                        cai_sink *redacted, int editor,
+                                        int reveal, cai_error *error,
                                         cai_config_load_scratch *scratch) {
   config_impl next, *impl;
   cai_buffer_builder line;
   size_t n, i;
   unsigned long number = 1UL;
+  size_t *positions = NULL;
   int rc = CAI_OK;
   if (self == NULL || source == NULL)
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -677,6 +874,13 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
   scratch->section = cai_strdup(NULL, "");
   if (next.origin == NULL || scratch->section == NULL)
     rc = cai_set_error(error, CAI_ERR_NOMEM, "allocate configuration parser");
+  if (rc == CAI_OK && reveal && impl->count != 0U) {
+    positions = cai_alloc(NULL, impl->count * sizeof(*positions));
+    if (positions == NULL)
+      rc = cai_set_error(error, CAI_ERR_NOMEM, "track editor credentials");
+    else
+      memset(positions, 0, impl->count * sizeof(*positions));
+  }
   while (rc == CAI_OK &&
          (n = cai_source_read(source, scratch->bytes, sizeof(scratch->bytes),
                               error)) != 0U) {
@@ -687,7 +891,8 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
         break;
       }
       if (scratch->bytes[i] == '\n') {
-        rc = load_line(&next, scratch, &line, number, redacted, error);
+        rc = load_line(&next, scratch, &line, number, redacted, impl, positions,
+                       error);
         if (rc == CAI_OK && redacted != NULL)
           rc = cai_sink_write(redacted, "\n", 1U, error);
         line.length = 0U;
@@ -704,8 +909,15 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
   if (rc == CAI_OK && error->code != CAI_OK)
     rc = error->code;
   if (rc == CAI_OK && line.length != 0U)
-    rc = load_line(&next, scratch, &line, number, redacted, error);
-  if (rc == CAI_OK) {
+    rc = load_line(&next, scratch, &line, number, redacted, impl, positions,
+                   error);
+  if (rc == CAI_OK && positions != NULL) {
+    rc = write_pending(impl, positions, 1, line.length != 0U ? "\n" : "",
+                       redacted, error);
+    if (rc == CAI_OK)
+      rc = write_pending(impl, positions, 0, "\n", redacted, error);
+  }
+  if (rc == CAI_OK && !editor) {
     entries_cleanup(impl);
     impl->entries = next.entries;
     impl->count = next.count;
@@ -718,28 +930,45 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
   cai_free_mem(NULL, scratch->section);
   cai_free_mem(NULL, line.data);
   cai_free_mem(NULL, scratch->parsed.data);
+  cai_free_mem(NULL, positions);
   return rc;
 }
 
-int cai_config_load_redacted(cai_config *self, cai_source *source,
-                             const char *origin, cai_sink *redacted,
-                             cai_error *error) {
+static int load_configuration(const cai_config *self, cai_source *source,
+                              const char *origin, cai_sink *redacted,
+                              int editor, int reveal, cai_error *error) {
   cai_config_load_scratch *scratch;
   cai_error local_error;
   int rc;
   if (error == NULL) {
     cai_error_init(&local_error);
-    rc = cai_config_load_redacted(self, source, origin, redacted, &local_error);
+    rc = load_configuration(self, source, origin, redacted, editor, reveal,
+                            &local_error);
     cai_error_cleanup(&local_error);
     return rc;
   }
   scratch = cai_alloc(NULL, sizeof(*scratch));
   if (scratch == NULL)
     return cai_set_error(error, CAI_ERR_NOMEM, "allocate configuration reader");
-  rc = cai_config_load_with_scratch(self, source, origin, redacted, error,
-                                    scratch);
+  rc = cai_config_load_with_scratch(self, source, origin, redacted, editor,
+                                    reveal, error, scratch);
   cai_free_mem(NULL, scratch);
   return rc;
+}
+
+int cai_config_load_redacted(cai_config *self, cai_source *source,
+                             const char *origin, cai_sink *redacted,
+                             cai_error *error) {
+  return load_configuration(self, source, origin, redacted, 0, 0, error);
+}
+
+int cai_config_write_editor(const cai_config *stored, cai_source *document,
+                            int include_credentials, cai_sink *sink,
+                            cai_error *error) {
+  if (sink == NULL)
+    return cai_set_error(error, CAI_ERR_INVALID, "editor sink is required");
+  return load_configuration(stored, document, "saved agent configuration", sink,
+                            1, include_credentials, error);
 }
 
 int cai_config_load(cai_config *self, cai_source *source, const char *origin,

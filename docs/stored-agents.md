@@ -25,15 +25,15 @@ cai --use engineer -N
 a validated change. Publication checks for a conflicting newer revision.
 Reopening preserves uncommented settings, comments, and layout from the last
 saved edit. Newly introduced settings are added as commented defaults.
-CAI omits saved API keys and native credentials from the edit files. Leave
-`api_key` commented to preserve the saved key, set it under `[client]` to
-replace the key, or set `api_key = ""` to clear it.
-Use `cai --edit-agent NAME --include-credentials` to view and change the saved
-values in `CREDENTIALS.ini` and `AUTH.json`. CAI opens these files with mode
-0600 and removes the private edit directory when the edit exits. A blank
-`AUTH.json` preserves the stored OAuth credentials.
+Saved configuration credentials appear as blank comments by default. Leave
+a credential commented to preserve its value, set a replacement, or set it
+to `""` to clear it. `cai --edit-agent NAME --include-credentials` shows the
+saved values in `config.ini`. CAI creates the file with mode 0600 and removes
+the private directory after completion or cancellation.
 `cai --dump-agent NAME` generates a source copy using the current defaults.
-Use `--include-credentials` to include saved credentials in that export.
+`--include-credentials` includes the configured values in `config.ini`,
+including API keys and MCP OAuth client credentials. Native ChatGPT OAuth
+tokens stay in the login and refresh flow.
 [Providers](providers.md)
 
 ## Instructions and historical export

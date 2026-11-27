@@ -180,7 +180,9 @@ static int server_refresh(cai_mcp_client *client, cai_error *error) {
   if (rc == CAI_OK && server->config.url == NULL)
     rc = cai_cli_error(&server->error, CAI_ERR_INVALID,
                        "MCP endpoint is not configured");
-  if (rc == CAI_OK && server->key_env != NULL && server->key_env[0] != '\0') {
+  if (rc == CAI_OK &&
+      (server->config.api_key == NULL || server->config.api_key[0] == '\0') &&
+      server->key_env != NULL && server->key_env[0] != '\0') {
     server->config.api_key =
         cai_environment_get(server->owner->environment, server->key_env);
     if (server->config.api_key == NULL || server->config.api_key[0] == '\0')
@@ -244,6 +246,10 @@ published:
   /* An unavailable optional server contributes no tools; other servers and
    * the agent remain usable. Its diagnostic is retained for /tools. */
   return CAI_OK;
+}
+
+static int has_setting(const char *value) {
+  return value != NULL && value[0] != '\0';
 }
 static size_t server_count(const cai_mcp_client *client) {
   return ((const cai_cli_mcp_server *)client->impl)->count;
@@ -414,13 +420,35 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
     client_config.insecure_skip_verify =
         cai_config_get_bool(config, "client", "insecure_skip_verify", 0);
     server->key_env = cai_config_get(config, section, "api_key_env");
-    if (server->provider != NULL) {
-      if (server->key_env != NULL && server->key_env[0] != '\0') {
+    client_config.api_key = cai_config_get(config, section, "api_key");
+    client_config.oidc_issuer = cai_config_get(config, section, "oidc_issuer");
+    client_config.oauth2_token_endpoint =
+        cai_config_get(config, section, "oauth2_token_endpoint");
+    client_config.oauth2_client_id =
+        cai_config_get(config, section, "oauth2_client_id");
+    client_config.oauth2_client_secret =
+        cai_config_get(config, section, "oauth2_client_secret");
+    client_config.oauth2_scope =
+        cai_config_get(config, section, "oauth2_scope");
+    client_config.oauth2_audience =
+        cai_config_get(config, section, "oauth2_audience");
+    client_config.oauth2_resource =
+        cai_config_get(config, section, "oauth2_resource");
+    {
+      int bearer =
+          has_setting(server->key_env) || has_setting(client_config.api_key);
+      int oauth = has_setting(client_config.oidc_issuer) ||
+                  has_setting(client_config.oauth2_token_endpoint) ||
+                  has_setting(client_config.oauth2_client_id) ||
+                  has_setting(client_config.oauth2_client_secret);
+      if ((bearer && oauth) ||
+          (server->provider != NULL && (bearer || oauth))) {
         cai_cli_mcp_close(mcp);
-        return cai_cli_error(
-            error, CAI_ERR_INVALID,
-            "Provider MCP credentials cannot also use api_key_env");
+        return cai_cli_error(error, CAI_ERR_INVALID,
+                             "Choose one MCP authentication method per server");
       }
+    }
+    if (server->provider != NULL) {
       server->chatgpt.auth = chatgpt_auth;
       server->chatgpt.originator = program_name;
       cai_mcp_chatgpt_auth_provider_init(&server->auth_provider,

@@ -159,6 +159,59 @@ static void redaction_test(void) {
   cai_error_cleanup(&error);
 }
 
+static void editor_credentials_test(void) {
+  static const char stored_text[] =
+      "[env]\nTEAM_BEARER=local-fixture\nVISIBLE=public\n"
+      "[client]\napi_key=original\n"
+      "[mcp.team]\napi_key_env=TEAM_BEARER\n"
+      "[mcp.extra]\noauth2_client_secret=missing-slot\n";
+  static const char document[] =
+      "[env]\nTEAM_BEARER=local-fixture\nVISIBLE=public\n"
+      "[client]\r\n  # api_key = \"\" ; my note\r\n"
+      "; api_key = \"commented-material\" ; archived\r\n"
+      "[mcp.team]\napi_key_env=TEAM_BEARER";
+  static const char masked[] =
+      "[env]\n# TEAM_BEARER = \"\"\nVISIBLE=public\n"
+      "[client]\r\n  # api_key = \"\" ; my note\r\n"
+      "# api_key = \"\" ; archived\r\n[mcp.team]\napi_key_env=TEAM_BEARER";
+  static const char revealed[] =
+      "[env]\nTEAM_BEARER = \"local-fixture\"\nVISIBLE=public\n"
+      "[client]\r\n  api_key = \"original\" ; my note\r\n"
+      "# api_key = \"\" ; archived\r\n[mcp.team]\napi_key_env=TEAM_BEARER"
+      "\n[mcp.extra]\noauth2_client_secret = \"missing-slot\"\n";
+  cai_config *config;
+  cai_error error;
+  cai_source_callbacks input = {0};
+  cai_sink_callbacks output = {0};
+  reader r = {document, sizeof(document) - 1U, 0U, 1U, 0};
+  redacted_text copy = {0};
+  int reveal;
+  cai_error_init(&error);
+  assert(cai_config_open(NULL, 0U, NULL, &config, &error) == CAI_OK);
+  assert(load(config, stored_text, 1U, 0, &error) == CAI_OK);
+  input.context = &r;
+  input.read = read_bytes;
+  output.context = &copy;
+  output.write = capture_redaction;
+  for (reveal = 0; reveal < 2; ++reveal) {
+    cai_source *source;
+    cai_sink *sink;
+    r.pos = copy.length = 0U;
+    assert(cai_source_from_callbacks(&input, &source, &error) == CAI_OK);
+    assert(cai_sink_from_callbacks(&output, &sink, &error) == CAI_OK);
+    assert(cai_config_write_editor(config, source, reveal, sink, &error) ==
+           CAI_OK);
+    assert(strcmp(copy.bytes, reveal ? revealed : masked) == 0);
+    cai_source_close(source);
+    cai_sink_close(sink);
+  }
+  assert(strcmp(cai_config_get(config, "mcp.extra", "oauth2_client_secret"),
+                "missing-slot") == 0);
+  assert(load(config, revealed, 1U, 0, &error) == CAI_OK);
+  cai_config_close(config);
+  cai_error_cleanup(&error);
+}
+
 static void numeric_locale_test(void) {
   cai_config *config;
   cai_config_field field;
@@ -394,6 +447,7 @@ int main(int argc, char **argv) {
   visitor_test();
   clone_test();
   redaction_test();
+  editor_credentials_test();
   cai_error_init(&error);
   assert(cai_config_open(NULL, 0U, NULL, &config, &error) == CAI_OK);
   for (i = 1U; i <= 16U; i *= 2U) {

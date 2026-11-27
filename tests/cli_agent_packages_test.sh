@@ -62,12 +62,16 @@ contains "$dump/config.ini" 'name = "engineer_name"'
 rm -rf "$dump"
 run --include-credentials --dump-agent engineer_name; ok
 contains "$dump/config.ini" agent-package-private-key
-json "$dump/AUTH.json" '.tokens.refresh_token == "package-refresh-secret"'
+[[ ! -e "$dump/AUTH.json" ]]
+absent "$dump/config.ini" package-refresh-secret
 # Replacing a definition without an import preserves the current native auth.
 run --yes --make "$source_dir"; ok
 rm -rf "$dump"
 run --include-credentials --dump-agent engineer_name; ok
-json "$dump/AUTH.json" '.tokens.refresh_token == "package-refresh-secret"'
+[[ ! -e "$dump/AUTH.json" ]]
+run --include-credentials --build "$root/credential-template" --use engineer_name; ok
+contains "$root/credential-template/config.ini" agent-package-private-key
+[[ ! -e "$root/credential-template/AUTH.json" ]]
 run --dump-agent engineer_name; bad
 contains "$root/stderr" 'must be empty'
 

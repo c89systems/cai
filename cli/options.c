@@ -1088,7 +1088,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
        options->agent_edit == NULL)) {
     cai_cli_option_error(
         options,
-        "select one agent package operation; credential import requires --make "
+        "select one agent package operation; login-state import requires "
+        "--make "
         "and --include-credentials requires --build, --dump-agent(s), or "
         "--edit-agent");
     return -1;

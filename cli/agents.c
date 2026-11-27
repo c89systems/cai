@@ -226,8 +226,9 @@ void cai_cli_agent_configuration_detach(cai_config *configuration) {
 
 typedef struct configuration_writer {
   cai_sink *sink;
+  const cai_config *config;
   int globals;
-  int secrets, package, only_secrets, additions, heading;
+  int secrets, package, additions;
   const char *section;
   const char *known;
 } configuration_writer;
@@ -305,26 +306,22 @@ static int write_entry(void *context, const char *section, const char *key,
                        const cai_config_field *field, const char *const *values,
                        size_t count, cai_error *error) {
   configuration_writer *writer = context;
+  const char *blank = "";
+  int hidden = !writer->secrets &&
+               cai_config_is_credential(writer->config, section, key);
   int rc = CAI_OK;
-  if ((writer->only_secrets &&
-       (field == NULL || (field->flags & CAI_CONFIG_SECRET) == 0U)) ||
-      (!writer->secrets && field != NULL &&
-       (field->flags & CAI_CONFIG_SECRET) != 0U) ||
-      (writer->package && strcmp(section, "agent") == 0 &&
+  (void)field;
+  if ((writer->package && strcmp(section, "agent") == 0 &&
        strcmp(key, "name") == 0) ||
       cai_cli_agent_bootstrap_field(section, key))
     return CAI_OK;
   if (writer->section != NULL) {
     if (strcmp(section, writer->section) != 0)
       return CAI_OK;
-    if (writer->only_secrets && !writer->heading) {
-      rc = write_text(writer->sink, "\n", error);
-      if (rc == CAI_OK)
-        rc = write_section(writer->sink, section, error);
-      writer->heading = 1;
-    }
+    if (hidden)
+      return write_values(writer->sink, key, &blank, 1U, 1, error);
   } else {
-    if ((section[0] == '\0') != writer->globals)
+    if (hidden || (section[0] == '\0') != writer->globals)
       return CAI_OK;
     if (section[0] != '\0')
       rc = write_section(writer->sink, section, error);
@@ -372,8 +369,7 @@ static int write_documented_section(cai_config *config, size_t first,
     const char *value, *description = field->description;
     size_t count = 0U;
     if (strcmp(field->section, section) != 0 ||
-        cai_cli_agent_bootstrap_field(section, field->key) ||
-        (writer->only_secrets && (field->flags & CAI_CONFIG_SECRET) == 0U))
+        cai_cli_agent_bootstrap_field(section, field->key))
       continue;
     if (writer->additions) {
       char *id = NULL;
@@ -491,12 +487,9 @@ static int write_documented_configuration(cai_config *config, const char *name,
     if (j != field_count || strncmp(section, "store.", 6U) == 0)
       continue;
     writer->section = section;
-    writer->heading = 0;
-    if (!writer->only_secrets) {
-      rc = write_text(writer->sink, "\n", error);
-      if (rc == CAI_OK)
-        rc = write_section(writer->sink, section, error);
-    }
+    rc = write_text(writer->sink, "\n", error);
+    if (rc == CAI_OK)
+      rc = write_section(writer->sink, section, error);
     if (rc == CAI_OK)
       rc = cai_config_visit(config, write_entry, writer, error);
   }
@@ -508,6 +501,7 @@ int cai_cli_agent_configuration_write(void *context, cai_sink *sink,
   configuration_writer writer = {0};
   int rc;
   writer.sink = sink;
+  writer.config = context;
   writer.secrets = 1;
   writer.package = 0;
   writer.section = NULL;
@@ -523,18 +517,11 @@ int cai_cli_agent_configuration_export(cai_config *config, const char *name,
                                        cai_sink *sink, cai_error *error) {
   configuration_writer writer = {0};
   writer.sink = sink;
+  writer.config = config;
   writer.secrets = include_credentials;
   writer.package = 1;
   writer.section = NULL;
   return write_documented_configuration(config, name, editing, &writer, error);
-}
-
-int cai_cli_agent_configuration_credentials(cai_config *config, cai_sink *sink,
-                                            cai_error *error) {
-  configuration_writer writer = {0};
-  writer.sink = sink;
-  writer.secrets = writer.only_secrets = 1;
-  return write_documented_configuration(config, NULL, 1, &writer, error);
 }
 
 int cai_cli_agent_configuration_additions(cai_config *config, const char *known,

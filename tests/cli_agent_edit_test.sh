@@ -20,8 +20,9 @@ test "$3" = "$directory/AGENTS.md"
 test "$(stat -c %a "$directory")" = 700
 test "$(stat -c %a "$1")" = 600
 test ! -e "$directory/AUTH.json"
+test ! -e "$directory/CREDENTIALS.ini"
 test ! -e "$directory/tools"
-if grep -Eq 'edit-private-key|replacement-api-key|edit-refresh-token|^[[:space:]]*api_key[[:space:]]*=' "$1"; then
+if grep -Eq 'edit-private-key|replacement-api-key|edit-refresh-token|edit-mcp-key|edit-oidc-id|edit-oidc-secret|edit-mcp-environment|^[[:space:]]*api_key[[:space:]]*=' "$1"; then
   exit 91
 fi
 grep -Fxq '# api_key = ""' "$1"
@@ -38,7 +39,7 @@ grep -Fxq 'enabled = "false"' "$1"
 printf 'editor backup\n' >"$directory/config.ini.bak"
 mkdir -p "$directory/backups/nested"
 printf 'editor recovery\n' >"$directory/backups/nested/config.ini"
-set_key() { sed -i "s/^# api_key = \"\"$/api_key = \"$1\"/" "$2"; }
+set_key() { sed -i "/^\[client\]/,/^\[/{s/^# api_key = \"\"$/api_key = \"$1\"/;}" "$2"; }
 case "$CAI_TEST_EDIT_MODE" in
   save) printf 'EDITED_AGENT_INSTRUCTIONS\n' >"$2"; printf 'EDITED_GLOBAL_INSTRUCTIONS\n' >"$3" ;;
   whitespace) printf ' \n\t\n' >"$3" ;;
@@ -64,9 +65,21 @@ codex_agents_md = true
 reasoning_tool = true
 [env]
 CAI_TEST_AGENT_ENV = literal
+CAI_TEST_MCP_SECRET = edit-mcp-environment
 [mcp.fixture]
+enabled = true
+endpoint = "${endpoint%/v1}/mcp/alpha"
+api_key = edit-mcp-key
+[mcp.environment]
 enabled = false
-endpoint = "http://127.0.0.1:1/disabled"
+api_key_env = CAI_TEST_MCP_SECRET
+[mcp.oidc]
+enabled = false
+oidc_issuer = "https://example.invalid"
+oauth2_client_id = edit-oidc-id
+oauth2_client_secret = edit-oidc-secret
+[mcp.chatgpt]
+endpoint = "${endpoint%/v1}/mcp/chatgpt"
 INI
 mkdir -p "$root/engineer/files"
 printf 'BUNDLED_UNCHANGED\n' >"$root/engineer/files/resource.txt"
@@ -97,7 +110,7 @@ CAI_TEST_EDIT_MODE=whitespace run --edit-agent engineer; ok
 run --include-credentials --dump-agent engineer; ok
 contains "$work/engineer/config.ini" edit-private-key
 absent "$work/engineer/config.ini" cancelled-api-key
-json "$work/engineer/AUTH.json" '.tokens.refresh_token == "edit-refresh-token"'
+[[ ! -e "$work/engineer/AUTH.json" ]]
 contains "$work/engineer/SYSTEM_PROMPT.md" EDITED_AGENT_INSTRUCTIONS
 contains "$work/engineer/files/resource.txt" BUNDLED_UNCHANGED
 [[ ! -e "$work/engineer/AGENTS.md" ]]
@@ -114,7 +127,7 @@ run --include-credentials --dump-agent engineer; ok
 grep -Fxq 'api_key = ""' "$work/engineer/config.ini"
 absent "$work/engineer/config.ini" replacement-api-key
 absent "$work/engineer/config.ini" edit-private-key
-json "$work/engineer/AUTH.json" '.tokens.refresh_token == "edit-refresh-token"'
+[[ ! -e "$work/engineer/AUTH.json" ]]
 rm -rf "$work/engineer"
 
 export CAI_TEST_EDIT_CLI="$cli" CAI_TEST_EDIT_WORK="$work" CAI_TEST_EDIT_SOURCE="$root/engineer"
@@ -130,53 +143,65 @@ rm -rf "$work/engineer"
 cat >"$root/credential-editor" <<'EDITOR'
 #!/bin/sh
 set -eu
-test "$#" -eq 5
+test "$#" -eq 3
 directory=${1%/*}
-test "$4" = "$directory/CREDENTIALS.ini"
-test "$5" = "$directory/AUTH.json"
 test "$(stat -c %a "$directory")" = 700
-for file in "$1" "$4" "$5"; do test "$(stat -c %a "$file")" = 600; done
-if grep -Eq '^[[:space:]]*api_key[[:space:]]*=|edit-refresh-token|rotated-refresh-token' "$1"; then exit 91; fi
+test "$(stat -c %a "$1")" = 600
+test ! -e "$directory/CREDENTIALS.ini"
+test ! -e "$directory/AUTH.json"
+if grep -q edit-refresh-token "$1"; then exit 91; fi
 case "$CAI_TEST_EDIT_MODE" in
   rotate)
-    grep -Fxq 'api_key = "edit-private-key"' "$4"
-    jq -e '.tokens.refresh_token == "edit-refresh-token"' "$5" >/dev/null
-    sed -i 's/edit-private-key/rotated-api-key/' "$4"
-    sed -i 's/edit-refresh-token/rotated-refresh-token/' "$5"
-    cp "$5" "$directory/editor-backup"
+    grep -Fxq 'api_key = "edit-private-key"' "$1"
+    grep -Fxq 'api_key = "edit-mcp-key"' "$1"
+    grep -Fxq 'CAI_TEST_MCP_SECRET = "edit-mcp-environment"' "$1"
+    grep -Fxq 'oauth2_client_id = "edit-oidc-id"' "$1"
+    grep -Fxq 'oauth2_client_secret = "edit-oidc-secret"' "$1"
+    sed -i 's/edit-private-key/rotated-api-key/; s/edit-mcp-key/rotated-mcp-key/; s/edit-mcp-environment/rotated-mcp-environment/; s/edit-oidc-id/rotated-oidc-id/; s/edit-oidc-secret/rotated-oidc-secret/' "$1"
+    cp "$1" "$directory/editor-backup"
     ;;
   cancel)
-    sed -i 's/rotated-api-key/cancelled-api-key/' "$4"
+    sed -i 's/rotated-api-key/cancelled-api-key/' "$1"
     exit 1
     ;;
   invalid)
-    sed -i 's/rotated-api-key/rejected-api-key/' "$4"
-    printf '{invalid oauth document\n' >"$5"
+    sed -i 's/rotated-api-key/rejected-api-key/' "$1"
+    printf '\n[client]\nunknown_credential_setting=true\n' >>"$1"
     ;;
-  wrong-setting) printf '\n[client]\nprovider = custom\n' >>"$4" ;;
-  empty)
-    grep -Fxq 'api_key = "layout-private-key"' "$4"
-    test ! -s "$5"
+  layout)
+    test "$(grep -Fxc 'api_key = "layout-private-key"' "$1")" = 1
     ;;
   *) exit 90 ;;
 esac
 EDITOR
 chmod +x "$root/credential-editor"
 EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=rotate run --edit-agent engineer --include-credentials; ok
-for mode in cancel invalid wrong-setting; do
+for mode in cancel invalid; do
   EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=$mode run --edit-agent engineer --include-credentials; bad
   [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
 done
 run --include-credentials --dump-agent engineer; ok
 contains "$work/engineer/config.ini" 'api_key = "rotated-api-key"'
-json "$work/engineer/AUTH.json" '.tokens.refresh_token == "rotated-refresh-token"'
-[[ $(stat -c %a "$work/engineer/AUTH.json") == 600 ]]
+contains "$work/engineer/config.ini" 'api_key = "rotated-mcp-key"'
+contains "$work/engineer/config.ini" 'CAI_TEST_MCP_SECRET = "rotated-mcp-environment"'
+contains "$work/engineer/config.ini" 'oauth2_client_id = "rotated-oidc-id"'
+contains "$work/engineer/config.ini" 'oauth2_client_secret = "rotated-oidc-secret"'
+[[ ! -e "$work/engineer/AUTH.json" ]]
 [[ ! -e "$work/engineer/CREDENTIALS.ini" ]]
 rm -rf "$work/engineer"
 run --dump-agent engineer; ok
 absent "$work/engineer/config.ini" rotated-api-key
+absent "$work/engineer/config.ini" rotated-mcp-key
+absent "$work/engineer/config.ini" rotated-mcp-environment
+absent "$work/engineer/config.ini" rotated-oidc-id
+absent "$work/engineer/config.ini" rotated-oidc-secret
 [[ ! -e "$work/engineer/AUTH.json" ]]
 rm -rf "$work/engineer"
+plan '{"plan":["LOGIN_FLOW_CREDENTIAL_PRESERVED"]}'
+run --use engineer --mcp -Nni 'use managed login after editing'; ok
+contains "$root/stdout" LOGIN_FLOW_CREDENTIAL_PRESERVED
+json "$root/peer/mcp_requests.jsonl" 'select(.authorization == "Bearer e30.eyJleHAiOjQxMDI0NDQ4MDB9.fixture")'
+json "$root/peer/mcp_requests.jsonl" 'select(.authorization == "Bearer rotated-mcp-key")'
 
 # Reopening an edit preserves explicit defaults, comments and layout.
 run --build "$root/layout"; ok
@@ -208,7 +233,7 @@ EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=invalid run --edit-agent layout;
 for pass in 1 2; do
   EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
 done
-EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=empty run --edit-agent layout --include-credentials; ok
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=layout run --edit-agent layout --include-credentials; ok
 EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
 run --include-credentials --dump-agent layout; ok
 contains "$work/layout/config.ini" 'api_key = "layout-private-key"'

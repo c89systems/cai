@@ -19,7 +19,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,8 +32,6 @@ static const unsigned char example_template[] = {
 };
 /* Private editor text. The runtime uses the validated config.ini attachment. */
 static const char editor_config_name[] = "config.editor.ini";
-static const char credentials_file[] = "CREDENTIALS.ini";
-static const char auth_file_name[] = "AUTH.json";
 
 typedef struct agent_file {
   char *path, *hash;
@@ -298,6 +295,40 @@ static void verified_close(void *context) {
   EVP_MD_CTX_free(v->hash);
   free(v);
 }
+
+/* Own the input on every return. The optional cursor supports verifying a
+ * second pass over the same editor file descriptor. */
+static int verified_config_source(cai_source *input, const char *expected,
+                                  cai_source **out, verified_source **cursor,
+                                  cai_error *error) {
+  verified_source *v = calloc(1U, sizeof(*v));
+  cai_source_callbacks callbacks = {0};
+  int rc = CAI_OK;
+  *out = NULL;
+  if (v == NULL) {
+    cai_source_close(input);
+    return cai_cli_error(error, CAI_ERR_NOMEM,
+                         "allocate agent configuration reader");
+  }
+  v->source = input;
+  if (expected != NULL)
+    strcpy(v->expected, expected);
+  v->hash = EVP_MD_CTX_new();
+  if (v->hash == NULL || EVP_DigestInit_ex(v->hash, EVP_sha256(), NULL) != 1)
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
+                       "initialize agent configuration digest");
+  callbacks.context = v;
+  callbacks.read = verified_read;
+  callbacks.close = verified_close;
+  if (rc == CAI_OK)
+    rc = cai_source_from_callbacks(&callbacks, out, error);
+  if (rc != CAI_OK)
+    verified_close(v);
+  else if (cursor != NULL)
+    *cursor = v;
+  return rc;
+}
+
 static int authentication_write(void *context, cai_sink *sink,
                                 cai_error *error) {
   agent_record *record = context;
@@ -309,31 +340,6 @@ static int authentication_write(void *context, cai_sink *sink,
              : cai_cli_lj_error(error, &local);
 }
 
-static lonejson_status hash_auth_bytes(void *context, const void *bytes,
-                                       size_t count, lonejson_error *error) {
-  (void)error;
-  return EVP_DigestUpdate(context, bytes, count) == 1
-             ? LONEJSON_STATUS_OK
-             : LONEJSON_STATUS_IO_ERROR;
-}
-
-static int auth_digest(const agent_record *record, unsigned char digest[32],
-                       cai_error *error) {
-  EVP_MD_CTX *hash = EVP_MD_CTX_new();
-  lonejson_error local;
-  unsigned int count = 0U;
-  int ok = hash != NULL && EVP_DigestInit_ex(hash, EVP_sha256(), NULL) == 1;
-  if (ok && record->authentication.kind != LONEJSON_JSON_VALUE_NULL)
-    ok = lonejson_json_value_write_to_sink(&record->authentication,
-                                           hash_auth_bytes, hash,
-                                           &local) == LONEJSON_STATUS_OK;
-  if (ok)
-    ok = EVP_DigestFinal_ex(hash, digest, &count) == 1 && count == 32U;
-  EVP_MD_CTX_free(hash);
-  return ok ? CAI_OK
-            : cai_cli_error(error, CAI_ERR_TRANSPORT,
-                            "compare native agent credentials");
-}
 static void authentication_close(void *context) {
   agent_record *record = context;
   record_close(record);
@@ -979,37 +985,22 @@ static int materialize_editor(cai_cli_pouch *pouch, const agent_record *record,
 static int config_source(cai_cli_pouch *pouch, agent_record *record,
                          const char *name, cai_source **out, cai_error *error) {
   const agent_file *files = record->files.items;
-  verified_source *v = calloc(1U, sizeof(*v));
-  cai_source_callbacks callbacks = {0};
+  cai_source *input = NULL;
   size_t i;
   int rc = CAI_OK;
   *out = NULL;
-  if (v == NULL)
-    return cai_cli_error(error, CAI_ERR_NOMEM,
-                         "allocate agent configuration reader");
   for (i = 0U; i < record->files.count; ++i)
     if (strcmp(files[i].path, name) == 0)
       break;
   if (i == record->files.count || files[i].hash == NULL ||
       strlen(files[i].hash) != 64U)
-    rc = invalid(error, "agent inventory lacks a configuration digest");
-  if (rc == CAI_OK) {
-    strcpy(v->expected, files[i].hash);
-    v->hash = EVP_MD_CTX_new();
-    if (v->hash == NULL || EVP_DigestInit_ex(v->hash, EVP_sha256(), NULL) != 1)
-      rc = cai_cli_error(error, CAI_ERR_NOMEM,
-                         "initialize agent configuration digest");
+    return invalid(error, "agent inventory lacks a configuration digest");
+  rc = cai_cli_pouch_agent_read(pouch, record->name, name, &input, error);
+  if (rc != CAI_OK) {
+    cai_source_close(input);
+    return rc;
   }
-  if (rc == CAI_OK)
-    rc = cai_cli_pouch_agent_read(pouch, record->name, name, &v->source, error);
-  callbacks.context = v;
-  callbacks.read = verified_read;
-  callbacks.close = verified_close;
-  if (rc == CAI_OK)
-    rc = cai_source_from_callbacks(&callbacks, out, error);
-  if (rc != CAI_OK)
-    verified_close(v);
-  return rc;
+  return verified_config_source(input, files[i].hash, out, NULL, error);
 }
 
 int cai_cli_agent_package_load(cai_cli_pouch *pouch, const char *name,
@@ -1255,32 +1246,10 @@ static int write_configuration(int root, cai_config *config, const char *name,
   } else if (rc == CAI_OK) {
     rc = cai_cli_agent_configuration_additions(config, known, 1, sink, error);
     if (rc == CAI_OK)
-      rc = cai_source_copy_to_sink(saved, sink, error);
+      rc = cai_config_write_editor(config, saved, credentials, sink, error);
     if (rc == CAI_OK)
       rc = cai_cli_agent_configuration_additions(config, known, 0, sink, error);
   }
-  return close_output(file, sink, rc, error);
-}
-
-static int write_credentials(int root, cai_config *config, agent_record *record,
-                             int editing, cai_error *error) {
-  cai_sink *sink = NULL;
-  FILE *file = NULL;
-  int rc = CAI_OK;
-  if (editing) {
-    rc = open_output(root, credentials_file, &file, &sink, error);
-    if (rc == CAI_OK)
-      rc = cai_cli_agent_configuration_credentials(config, sink, error);
-    rc = close_output(file, sink, rc, error);
-  }
-  if (rc != CAI_OK ||
-      (!editing && record->authentication.kind == LONEJSON_JSON_VALUE_NULL))
-    return rc;
-  file = NULL;
-  sink = NULL;
-  rc = open_output(root, auth_file_name, &file, &sink, error);
-  if (rc == CAI_OK && record->authentication.kind != LONEJSON_JSON_VALUE_NULL)
-    rc = authentication_write(record, sink, error);
   return close_output(file, sink, rc, error);
 }
 
@@ -1380,11 +1349,8 @@ static int export_package(agent_package *package, const char *selected,
     rc = config_source(&package->repository, &package->record,
                        editor_config_name, &editor_config, error);
   if (rc == CAI_OK)
-    rc = write_configuration(root, parsed, output_name, credentials && !editing,
-                             editing, editor_config,
-                             package->record.edit_schema, error);
-  if (rc == CAI_OK && selected != NULL && credentials)
-    rc = write_credentials(root, parsed, &package->record, editing, error);
+    rc = write_configuration(root, parsed, output_name, credentials, editing,
+                             editor_config, package->record.edit_schema, error);
   if (rc == CAI_OK && package->options->agent_build != NULL)
     rc = write_example(root, package->options, error);
   if (root >= 0) {
@@ -1409,7 +1375,8 @@ static int retain_secret(void *context, const char *section, const char *key,
   cai_config *edited = context;
   size_t i;
   int rc = CAI_OK;
-  if (field == NULL || (field->flags & CAI_CONFIG_SECRET) == 0U ||
+  (void)field;
+  if (!cai_config_is_credential(edited, section, key) ||
       cai_config_get(edited, section, key) != NULL)
     return CAI_OK;
   for (i = 0U; rc == CAI_OK && i < count; ++i)
@@ -1419,161 +1386,32 @@ static int retain_secret(void *context, const char *section, const char *key,
 
 typedef struct agent_edit {
   agent_package *package;
-  cai_config *original, *credentials;
+  cai_config *original;
   const char *path;
-  unsigned char auth_before[32], *auth_bytes;
-  size_t auth_size, auth_offset;
-  int auth_changed;
 } agent_edit;
-
-static int same_values(const cai_config *config, const char *section,
-                       const char *key, const char *const *values,
-                       size_t count) {
-  size_t previous_count, i;
-  const char *const *previous =
-      cai_config_get_list(config, section, key, &previous_count);
-  if (previous_count != count)
-    return 0;
-  for (i = 0U; i < count; ++i)
-    if (strcmp(previous[i], values[i]) != 0)
-      return 0;
-  return 1;
-}
-
-static int merge_credential(void *context, const char *section, const char *key,
-                            const cai_config_field *field,
-                            const char *const *values, size_t count,
-                            cai_error *error) {
-  agent_edit *edit = context;
-  cai_config *config = edit->package->configuration;
-  size_t i;
-  int rc = CAI_OK;
-  if (field == NULL || (field->flags & CAI_CONFIG_SECRET) == 0U ||
-      cai_cli_agent_bootstrap_field(section, key))
-    return invalid(error, "CREDENTIALS.ini accepts only agent secrets");
-  if (same_values(edit->original, section, key, values, count))
-    return CAI_OK;
-  if (cai_config_get(config, section, key) != NULL)
-    return same_values(config, section, key, values, count)
-               ? CAI_OK
-               : invalid(error, "conflicting credential edits in "
-                                "config.ini and CREDENTIALS.ini");
-  for (i = 0U; rc == CAI_OK && i < count; ++i)
-    rc = cai_config_set(config, section, key, values[i], error);
-  return rc;
-}
-
-static size_t read_auth_edit(void *context, void *bytes, size_t count,
-                             cai_error *error) {
-  agent_edit *edit = context;
-  size_t remaining = edit->auth_size - edit->auth_offset;
-  (void)error;
-  if (count > remaining)
-    count = remaining;
-  memcpy(bytes, edit->auth_bytes + edit->auth_offset, count);
-  edit->auth_offset += count;
-  return count;
-}
-
-static int load_auth_edit(void *context, const char *key, cai_source **out,
-                          cai_error *error) {
-  agent_edit *edit = context;
-  cai_source_callbacks callbacks = {0};
-  (void)key;
-  edit->auth_offset = 0U;
-  callbacks.context = edit;
-  callbacks.read = read_auth_edit;
-  return cai_source_from_callbacks(&callbacks, out, error);
-}
-
-static int reject_auth_write(void *context, const char *key, cai_source *value,
-                             cai_error *error) {
-  (void)context;
-  (void)key;
-  (void)value;
-  return invalid(error, "credential edit validation is read-only");
-}
-
-static int prepare_auth_edit(agent_edit *edit, cai_error *error) {
-  const size_t limit = 1024U * 1024U;
-  struct stat status;
-  cai_source *source = NULL;
-  cai_chatgpt_auth_config config;
-  cai_chatgpt_auth *auth = NULL;
-  cai_blob_store storage = {0};
-  unsigned char digest[32];
-  unsigned int digest_size = 0U;
-  size_t n;
-  int root = edit->package->root, rc;
-  if (fstatat(root, auth_file_name, &status, AT_SYMLINK_NOFOLLOW) != 0 &&
-      errno == ENOENT)
-    return CAI_OK;
-  rc = open_file_source(root, auth_file_name, &source, NULL, error);
-  if (rc != CAI_OK)
-    return rc;
-  edit->auth_bytes = malloc(limit + 1U);
-  if (edit->auth_bytes == NULL)
-    rc = cai_cli_error(error, CAI_ERR_NOMEM,
-                       "allocate edited OAuth credentials");
-  while (rc == CAI_OK && edit->auth_size <= limit) {
-    n = cai_source_read(source, edit->auth_bytes + edit->auth_size,
-                        limit + 1U - edit->auth_size, error);
-    if (n == 0U)
-      break;
-    edit->auth_size += n;
-  }
-  cai_source_close(source);
-  if (rc == CAI_OK)
-    rc = error->code;
-  if (rc == CAI_OK && edit->auth_size > limit)
-    rc = invalid(error, "AUTH.json exceeds the agent credential limit");
-  if (rc != CAI_OK || edit->auth_size == 0U)
-    return rc;
-  if (EVP_Digest(edit->auth_bytes, edit->auth_size, digest, &digest_size,
-                 EVP_sha256(), NULL) != 1 ||
-      digest_size != sizeof(digest))
-    return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "compare edited credentials");
-  if (memcmp(digest, edit->auth_before, sizeof(digest)) == 0)
-    return CAI_OK;
-  cai_chatgpt_auth_config_init(&config);
-  config.logger_disabled = 1;
-  storage.context = edit;
-  storage.load = load_auth_edit;
-  storage.replace = reject_auth_write;
-  config.storage = &storage;
-  rc = cai_chatgpt_auth_open(&config, &auth, error);
-  cai_chatgpt_auth_close(auth);
-  edit->auth_changed = rc == CAI_OK;
-  return rc;
-}
-
-static int apply_auth_edit(agent_edit *edit, agent_record *record,
-                           cai_source **source, cai_error *error) {
-  unsigned char digest[32];
-  lonejson_error local;
-  int rc;
-  if (!edit->auth_changed)
-    return CAI_OK;
-  rc = auth_digest(record, digest, error);
-  if (rc == CAI_OK && memcmp(digest, edit->auth_before, sizeof(digest)) != 0)
-    rc = invalid(error, "OAuth credentials changed while editing; reopen "
-                        "--edit-agent to update the current credentials");
-  if (rc == CAI_OK)
-    rc = load_auth_edit(edit, NULL, source, error);
-  if (rc == CAI_OK &&
-      lonejson_json_value_set_reader(&record->authentication, cai_cli_json_read,
-                                     *source, &local) != LONEJSON_STATUS_OK)
-    rc = cai_cli_lj_error(error, &local);
-  return rc;
-}
 
 static int read_edited_configuration(void *context, cai_sink *redacted,
                                      cai_error *error) {
   agent_edit *edit = context;
   agent_package *package = edit->package;
-  cai_source *source = NULL;
-  int rc = open_file_source(package->root, "config.ini", &source, NULL, error);
+  cai_source *input = NULL, *source = NULL;
+  verified_source *cursor = NULL;
+  int rc = open_file_source(package->root, "config.ini", &input, NULL, error);
+  if (rc == CAI_OK)
+    rc = verified_config_source(input, NULL, &source, &cursor, error);
+  if (rc == CAI_OK)
+    rc = cai_config_load(package->configuration, source, edit->path, error);
+  if (rc == CAI_OK) {
+    /* Credential references may follow their environment values. Verify
+     * that the full parse and the redacted copy consumed the same bytes. */
+    strcpy(cursor->expected, cursor->actual);
+    cursor->finished = 0;
+    rc = cai_source_reset(cursor->source, error);
+    if (rc == CAI_OK &&
+        EVP_DigestInit_ex(cursor->hash, EVP_sha256(), NULL) != 1)
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "restart agent configuration digest");
+  }
   if (rc == CAI_OK)
     rc = cai_config_load_redacted(package->configuration, source, edit->path,
                                   redacted, error);
@@ -1607,11 +1445,6 @@ static int save_edited_configuration(agent_edit *edit, lc_lease *lease,
                           "to create a named copy");
   }
   if (rc == CAI_OK)
-    rc =
-        edit->credentials != NULL
-            ? cai_config_visit(edit->credentials, merge_credential, edit, error)
-            : CAI_OK;
-  if (rc == CAI_OK)
     rc = cai_config_visit(edit->original, retain_secret, config, error);
   if (rc == CAI_OK)
     rc = cai_cli_stream_source(cai_cli_agent_configuration_write, config, NULL,
@@ -1625,7 +1458,7 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
   agent_edit *edit = context;
   agent_package *package = edit->package;
   agent_record *record = &package->record;
-  cai_source *source = NULL, *edited_auth = NULL;
+  cai_source *source = NULL;
   char *schema = NULL;
   lonejson_error json_error;
   lc_error local;
@@ -1647,8 +1480,6 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
     rc = invalid(
         error,
         "agent changed while editing; reopen --edit-agent to resolve it");
-  if (rc == CAI_OK)
-    rc = apply_auth_edit(edit, record, &edited_auth, error);
   if (rc == CAI_OK)
     rc = save_edited_configuration(edit, lease, error);
   if (rc == CAI_OK && !package->global_text) {
@@ -1687,7 +1518,6 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
   if (rc == CAI_OK)
     rc = write_metadata(lease, record, error);
   free(schema);
-  cai_source_close(edited_auth);
   lc_error_cleanup(&local);
   return rc;
 }
@@ -1697,14 +1527,13 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
 static int edit_package(agent_package *package, const char *name, int stop_fd,
                         int (*stop)(void *), void *context, cai_error *error) {
   static const char *const names[] = {"config.ini", "SYSTEM_PROMPT.md",
-                                      "AGENTS.md", credentials_file,
-                                      auth_file_name};
+                                      "AGENTS.md"};
   const char *temporary =
       cai_environment_get(package->options->environment, "TMPDIR");
-  char *tree = NULL, *parent = NULL, *paths[5] = {0};
+  char *tree = NULL, *parent = NULL, *paths[3] = {0};
   agent_edit edit = {0};
   struct stat status;
-  size_t i, count = package->options->include_credentials ? 5U : 3U;
+  size_t i, count = sizeof(names) / sizeof(names[0]);
   int parent_fd = -1, rc = CAI_OK, has_text = 0;
   if (temporary == NULL || *temporary == '\0')
     temporary = "/tmp";
@@ -1742,8 +1571,6 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
       rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
                          "open private edit directory");
   }
-  if (rc == CAI_OK && package->options->include_credentials)
-    rc = auth_digest(&package->record, edit.auth_before, error);
   if (rc == CAI_OK &&
       fstatat(package->root, "AGENTS.md", &status, AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT)
@@ -1763,16 +1590,6 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
     rc = cai_cli_agent_source_configuration(NULL, tree,
                                             package->options->environment,
                                             &package->configuration, error);
-  if (rc == CAI_OK && package->options->include_credentials) {
-    if (fstatat(package->root, credentials_file, &status,
-                AT_SYMLINK_NOFOLLOW) == 0 ||
-        errno != ENOENT)
-      rc = cai_cli_agent_source_configuration(paths[3], tree,
-                                              package->options->environment,
-                                              &edit.credentials, error);
-    if (rc == CAI_OK)
-      rc = prepare_auth_edit(&edit, error);
-  }
   if (rc == CAI_OK)
     rc = text_file(package->root, "SYSTEM_PROMPT.md", 1, &has_text, error);
   if (rc == CAI_OK)
@@ -1788,11 +1605,6 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write agent edit result");
 done:
   cai_config_close(edit.original);
-  cai_config_close(edit.credentials);
-  if (edit.auth_bytes != NULL) {
-    OPENSSL_cleanse(edit.auth_bytes, edit.auth_size);
-    free(edit.auth_bytes);
-  }
   if (parent_fd >= 0) {
     if (cai_cli_remove_at(parent_fd, strrchr(tree, '/') + 1U) != 0)
       rc = cai_cli_error(

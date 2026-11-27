@@ -1,18 +1,26 @@
 # Providers and authentication
 
-The default ChatGPT provider uses OAuth. `cai --login` saves credentials in the
+The default ChatGPT provider uses OAuth. `cai --login` saves login state in the
 selected stored agent. `--use NAME` selects a named agent for login.
 `--auth-json FILE` explicitly selects a file, and `--make DIR --from-auth-json
-FILE` imports credentials into an agent. Native refresh updates the selected
+FILE` imports an existing login into an agent. Native refresh updates the selected
 agent. [Stored agents](stored-agents.md)
 
 | Provider | Authentication |
 | --- | --- |
-| ChatGPT | Stored OAuth credential or an explicitly selected auth file |
+| ChatGPT | Managed OAuth login or an explicitly selected login file |
 | OpenAI | `OPENAI_API_KEY` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | Berget | `BERGET_API_KEY` |
 | Custom | An explicit endpoint and model, with `CAI_API_KEY` or the variable named by `--api-key-env` |
+
+## MCP configuration credentials
+
+For a named `[mcp.NAME]` server, use `api_key` or point `api_key_env` at the
+environment variable carrying the bearer key. For OAuth client credentials,
+set `oauth2_client_id` and `oauth2_client_secret` along with `oidc_issuer` or
+`oauth2_token_endpoint`. CAI obtains and refreshes the access token through
+the configured flow. [Stored agent editing](stored-agents.md#editing-lifecycle)
 
 ## Chat Completions providers
 
