@@ -856,7 +856,8 @@
     add_executable(cai_stored_agents_test tests/stored_agents_test.c
       $<TARGET_OBJECTS:cai_cli_storage_fixture>)
     target_link_libraries(cai_stored_agents_test PRIVATE cai_cli_support)
-    target_link_options(cai_stored_agents_test PRIVATE "-Wl,--wrap=lc_client_open")
+    target_link_options(cai_stored_agents_test PRIVATE
+      "-Wl,--wrap=lc_client_open" "-Wl,--wrap=lc_lease_attach")
     cai_configure_cli_target(cai_stored_agents_test)
     target_compile_options(cai_stored_agents_test PRIVATE -UNDEBUG)
     add_test(NAME cai_stored_agents COMMAND cai_stored_agents_test "${CMAKE_CURRENT_BINARY_DIR}")

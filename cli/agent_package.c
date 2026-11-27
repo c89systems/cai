@@ -1478,25 +1478,6 @@ static int render_legacy_configuration(agent_package *package, const char *name,
   return rc;
 }
 
-/* Building a named copy uses the new package name and its source template. */
-static int render_named_copy(const char *name, cai_cli_config_text *full,
-                             cai_cli_config_text *masked, cai_error *error) {
-  cai_config *parsed = NULL;
-  int rc = cai_cli_agent_source_configuration(NULL, NULL, NULL, &parsed, error);
-  if (rc == CAI_OK)
-    rc = load_configuration_text(parsed, full, "config.ini", error);
-  free(full->data);
-  free(masked->data);
-  memset(full, 0, sizeof(*full));
-  memset(masked, 0, sizeof(*masked));
-  if (rc == CAI_OK)
-    rc = render_configuration(parsed, name, 1, 0, full, error);
-  if (rc == CAI_OK)
-    rc = mask_configuration(parsed, full, masked, error);
-  cai_config_close(parsed);
-  return rc;
-}
-
 /* Saved masks protect even conflicted hunks from an older schema. For valid
  * documents, also apply the current schema's credential classification. */
 static int refresh_configuration_mask(const cai_cli_config_text *full,
@@ -1553,10 +1534,12 @@ static int export_package(agent_package *package, const char *selected,
       record_file(&package->record, config_patch_name) != NULL) {
     rc = replay_configuration(&package->repository, &package->record,
                               edit != NULL, &full, &masked, error);
-    if (rc == CAI_OK && package->options->agent_build != NULL)
-      rc = render_named_copy(output_name, &full, &masked, error);
-    else if (rc == CAI_OK)
+    if (rc == CAI_OK)
       rc = refresh_configuration_mask(&full, &masked, edit != NULL, error);
+    if (rc == CAI_OK && package->options->agent_build != NULL)
+      rc = cai_cli_config_copy_name(
+          package->options->include_credentials ? &full : &masked, output_name,
+          error);
   } else if (rc == CAI_OK) {
     rc = render_legacy_configuration(package, output_name, edit != NULL, &full,
                                      &masked, error);

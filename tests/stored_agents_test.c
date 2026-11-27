@@ -1,20 +1,42 @@
 /* Real encrypted repository, ordinary state leases and default worker stacks.
  * The storage fixture removes fsync waits only; production CLI e2e retains
  * them. */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "../cli/agent_package.h"
 #include "../cli/agents.h"
 #include "../cli/config.h"
 #include "../cli/config_patch.h"
 #include "../cli/pouch.h"
 #include <assert.h>
+#include <dirent.h>
+#include <openssl/evp.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 unsigned int cai_test_storage_open_count(void);
+int __real_lc_lease_attach(lc_lease *, const lc_attach_req *, lc_source *,
+                           lc_attach_res *, lc_error *);
+int __wrap_lc_lease_attach(lc_lease *, const lc_attach_req *, lc_source *,
+                           lc_attach_res *, lc_error *);
+static int fail_instruction_upload, staged_patch;
+
+int __wrap_lc_lease_attach(lc_lease *lease, const lc_attach_req *request,
+                           lc_source *source, lc_attach_res *result,
+                           lc_error *error) {
+  int rc;
+  if (fail_instruction_upload && strcmp(request->name, "SYSTEM_PROMPT.md") == 0)
+    return lc_error_set(error, LC_ERR_TRANSPORT, 0L,
+                        "fixture instruction upload failed", NULL, NULL, NULL);
+  rc = __real_lc_lease_attach(lease, request, source, result, error);
+  if (fail_instruction_upload && rc == LC_OK &&
+      strcmp(request->name, "config.patch") == 0)
+    staged_patch = 1;
+  return rc;
+}
 typedef struct producer_input {
   const char *text;
   int calls, fail;
@@ -191,6 +213,339 @@ static void check_section_rebase(void) {
   free(replayed.data);
   free(patch.data);
   cai_error_cleanup(&error);
+}
+
+static cai_cli_config_text borrowed_text(char *bytes) {
+  cai_cli_config_text text = {0};
+  text.data = bytes;
+  text.length = strlen(bytes);
+  return text;
+}
+
+static cai_cli_config_text write_patch(const cai_cli_config_text *base,
+                                       const cai_cli_config_text *full,
+                                       const cai_cli_config_text *masked,
+                                       cai_error *error) {
+  cai_cli_config_text patch = {0};
+  cai_sink *sink = NULL;
+  assert(cai_cli_config_text_sink(&patch, &sink, error) == CAI_OK);
+  assert(cai_cli_config_patch_write(base, full, masked, sink, error) == CAI_OK);
+  cai_sink_close(sink);
+  return patch;
+}
+
+static void check_damaged_patch(void) {
+  static char original[] = "[client]\n# api_key = \"\"\n";
+  static char private[] = "[client]\napi_key = \"fixture-secret\"\n";
+  cai_cli_config_text base = borrowed_text(original);
+  cai_cli_config_text full = borrowed_text(private);
+  cai_cli_config_text patch, unchanged, damaged, replayed;
+  cai_error error;
+  size_t i;
+  cai_error_init(&error);
+  unchanged = write_patch(&base, &base, &base, &error);
+  patch = write_patch(&base, &full, &base, &error);
+  damaged = patch;
+  /* A prefix that ends at the empty-patch header is itself a valid no-op. */
+  for (i = 0U; i < patch.length; ++i) {
+    if (i == unchanged.length)
+      continue;
+    damaged.length = i;
+    memset(&replayed, 0, sizeof(replayed));
+    assert(cai_cli_config_patch_apply(&base, &damaged, 1, &replayed, NULL,
+                                      &error) == CAI_ERR_INVALID);
+    assert(strstr(error.message, "invalid stored agent patch") != NULL);
+    assert(replayed.length == 0U);
+    free(replayed.data);
+    cai_error_cleanup(&error);
+    cai_error_init(&error);
+  }
+  patch.data[0] ^= 1;
+  memset(&replayed, 0, sizeof(replayed));
+  assert(cai_cli_config_patch_apply(&base, &patch, 0, &replayed, NULL,
+                                    &error) == CAI_ERR_INVALID);
+  assert(replayed.length == 0U);
+  free(replayed.data);
+  free(unchanged.data);
+  free(patch.data);
+  cai_error_cleanup(&error);
+}
+
+static void check_masked_scope(void) {
+  static char full[] = "[client]\napi_key = \"fixture-main\"\n"
+                       "[mcp.other]\napi_key = \"fixture-other\"\n";
+  static char shown[] = "[client]\n# api_key = \"\"\n"
+                        "[mcp.other]\n# api_key = \"\"\n";
+  static char moved[] = "[client]\n[mcp.other]\napi_key = \"new-other\"\n";
+  static char replacement[] = "[client]\napi_key = \"new-main\"\n"
+                              "[mcp.other]\n# api_key = \"\"\n";
+  cai_cli_config_text original = borrowed_text(full);
+  cai_cli_config_text masked = borrowed_text(shown);
+  cai_cli_config_text altered = borrowed_text(moved);
+  cai_cli_config_text result = {0};
+  cai_error error;
+  cai_error_init(&error);
+  assert(cai_cli_config_patch_edit(&original, &masked, &altered, &result,
+                                   &error) == CAI_ERR_INVALID);
+  assert(strstr(error.message, "--include-credentials") != NULL);
+  free(result.data);
+  memset(&result, 0, sizeof(result));
+  cai_error_cleanup(&error);
+  cai_error_init(&error);
+  altered = borrowed_text(replacement);
+  assert(cai_cli_config_patch_edit(&original, &masked, &altered, &result,
+                                   &error) == CAI_OK);
+  assert(strcmp(result.data,
+                "[client]\napi_key = \"new-main\"\n"
+                "[mcp.other]\napi_key = \"fixture-other\"\n") == 0);
+  free(result.data);
+  cai_error_cleanup(&error);
+}
+
+static void check_reordered_defaults(void) {
+  static char original[] =
+      "[client]\n# model = \"auto\"\n\n[ui]\n# theme = \"dark\"\n";
+  static char edited[] =
+      "[client]\nmodel = \"pinned\"\n\n[ui]\ntheme = \"light\"\n";
+  static char reordered[] =
+      "[ui]\n# theme = \"other\"\n\n[client]\n# model = \"new\"\n";
+  static char anchors[] = "[client]\n# left = false\n# right = false\n";
+  static char inserted[] =
+      "[client]\n# left = false\n# deliberate insertion\n# right = false\n";
+  static char reversed[] = "[client]\n# right = true\n# left = true\n";
+  cai_cli_config_text base = borrowed_text(original);
+  cai_cli_config_text full = borrowed_text(edited);
+  cai_cli_config_text latest = borrowed_text(reordered);
+  cai_cli_config_text patch, replayed = {0};
+  cai_error error;
+  cai_error_init(&error);
+  patch = write_patch(&base, &full, &full, &error);
+  assert(cai_cli_config_patch_apply(&latest, &patch, 0, &replayed, NULL,
+                                    &error) == CAI_OK);
+  assert(strcmp(replayed.data, "[ui]\ntheme = \"light\"\n\n"
+                               "[client]\nmodel = \"pinned\"\n") == 0);
+  free(patch.data);
+  free(replayed.data);
+  memset(&replayed, 0, sizeof(replayed));
+  base = borrowed_text(anchors);
+  full = borrowed_text(inserted);
+  latest = borrowed_text(reversed);
+  patch = write_patch(&base, &full, &full, &error);
+  assert(cai_cli_config_patch_apply(&latest, &patch, 0, &replayed, NULL,
+                                    &error) == CAI_ERR_INVALID);
+  assert(strstr(error.message, "resolve") != NULL);
+  cai_error_cleanup(&error);
+  cai_error_init(&error);
+  assert(cai_cli_config_patch_apply(&latest, &patch, 1, &replayed, NULL,
+                                    &error) == CAI_OK);
+  assert(strstr(replayed.data, "\n# deliberate insertion\n") != NULL);
+  assert(strstr(replayed.data, "\n<<<<<<< ") != NULL);
+  free(patch.data);
+  free(replayed.data);
+  cai_error_cleanup(&error);
+}
+
+static char legacy_config[] = "[agent]\nname = \"legacy_agent\"\n"
+                              "[client]\napi_key = \"legacy-fixture-key\"\n";
+static char legacy_editor[] = "[agent]\nname = \"legacy_agent\"\n"
+                              "[client]\n# api_key = \"\"\n# Legacy layout.\n";
+static char legacy_prompt[] = "Legacy agent instructions.\n";
+
+static void fixture_attach(lc_lease *lease, const char *name,
+                           const cai_cli_config_text *text, char digest[65],
+                           cai_error *error) {
+  lc_attach_req request;
+  lc_attach_res result = {0};
+  lc_error local;
+  cai_source *source = NULL;
+  lc_source *input = NULL;
+  lc_error_init(&local);
+  lc_attach_req_init(&request);
+  request.name = name;
+  request.content_type = "application/octet-stream";
+  assert(cai_cli_config_text_source(text, &source, error) == CAI_OK);
+  assert(cai_cli_lc_source(source, &input, error) == CAI_OK);
+  assert(lc_lease_attach(lease, &request, input, &result, &local) == LC_OK);
+  if (digest != NULL) {
+    unsigned char bytes[EVP_MAX_MD_SIZE];
+    unsigned int size, i;
+    assert(EVP_Digest(text->data, text->length, bytes, &size, EVP_sha256(),
+                      NULL) == 1 &&
+           size == 32U);
+    for (i = 0U; i < size; ++i)
+      snprintf(digest + 2U * i, 3U, "%02x", (unsigned int)bytes[i]);
+  }
+  lc_attach_res_cleanup(&result);
+  lc_source_close(input);
+  cai_source_close(source);
+  lc_error_cleanup(&local);
+}
+
+static int publish_legacy(void *context, lc_lease *lease, cai_error *error) {
+  cai_cli_config_text config = borrowed_text(legacy_config);
+  cai_cli_config_text editor = borrowed_text(legacy_editor);
+  cai_cli_config_text prompt = borrowed_text(legacy_prompt);
+  char metadata[1024], config_hash[65], editor_hash[65], prompt_hash[65];
+  char *revision = context;
+  cai_cli_config_text document;
+  cai_source *source = NULL;
+  lc_source *input = NULL;
+  lc_error local;
+  int size;
+  lc_error_init(&local);
+  assert(lc_xid_new(revision, &local) == LC_OK);
+  fixture_attach(lease, "config.ini", &config, config_hash, error);
+  fixture_attach(lease, "config.editor.ini", &editor, editor_hash, error);
+  fixture_attach(lease, "SYSTEM_PROMPT.md", &prompt, prompt_hash, error);
+  size = snprintf(
+      metadata, sizeof(metadata),
+      "{\"kind\":\"agent\",\"name\":\"legacy_agent\",\"revision\":\"%s\","
+      "\"edit_schema\":\"\\nclient/api_key\\n\",\"files\":["
+      "{\"path\":\"config.ini\",\"sha256\":\"%s\",\"mode\":384},"
+      "{\"path\":\"config.editor.ini\",\"sha256\":\"%s\",\"mode\":384},"
+      "{\"path\":\"SYSTEM_PROMPT.md\",\"sha256\":\"%s\",\"mode\":384}]}",
+      revision, config_hash, editor_hash, prompt_hash);
+  assert(size > 0 && (size_t)size < sizeof(metadata));
+  document = borrowed_text(metadata);
+  assert(cai_cli_config_text_source(&document, &source, error) == CAI_OK);
+  assert(cai_cli_lc_source(source, &input, error) == CAI_OK);
+  assert(lc_lease_update(lease, input, NULL, &local) == LC_OK);
+  lc_source_close(input);
+  cai_source_close(source);
+  lc_error_cleanup(&local);
+  return CAI_OK;
+}
+
+static cai_cli_config_text
+legacy_attachment(cai_cli_pouch *pouch, const char *name, cai_error *error) {
+  cai_cli_config_text text = {0};
+  cai_source *source = NULL;
+  assert(cai_cli_pouch_agent_read(pouch, "legacy_agent", name, &source,
+                                  error) == CAI_OK);
+  assert(cai_cli_config_text_read(&text, source, error) == CAI_OK);
+  cai_source_close(source);
+  return text;
+}
+
+static void missing_legacy_attachment(cai_cli_pouch *pouch, const char *name) {
+  cai_source *source = NULL;
+  cai_error error;
+  int rc;
+  cai_error_init(&error);
+  rc = cai_cli_pouch_agent_read(pouch, "legacy_agent", name, &source, &error);
+  if (rc == CAI_OK)
+    rc = cai_cli_stream_ready(source, &error);
+  assert(rc != CAI_OK);
+  cai_source_close(source);
+  cai_error_cleanup(&error);
+}
+
+static int replace_legacy_patch(void *context, lc_lease *lease,
+                                cai_error *error) {
+  fixture_attach(lease, "config.patch", context, NULL, error);
+  return CAI_OK;
+}
+
+static void check_empty_directory(const char *path) {
+  DIR *directory = opendir(path);
+  struct dirent *entry;
+  assert(directory != NULL);
+  while ((entry = readdir(directory)) != NULL)
+    assert(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0);
+  closedir(directory);
+}
+
+static void check_legacy_migration(fixture *f, cai_error *error) {
+  cai_cli_options *options = malloc(sizeof(*options));
+  cai_cli_config_text before, after, patch, wrong = {0};
+  cai_source *source = NULL;
+  cai_cli_pouch pouch = {0};
+  char original[LC_XID_STRING_SIZE], revision[LC_XID_STRING_SIZE];
+  char *directory = NULL, *tmp = NULL, *output = NULL, *changed;
+  const char *environment[] = {"EDITOR=/bin/true", "PATH=/usr/bin:/bin", NULL,
+                               NULL};
+  assert(options != NULL);
+  *options = f->options;
+  assert(asprintf(&tmp, "TMPDIR=%s/edit", f->root) >= 0);
+  assert(mkdir(tmp + 7U, 0700) == 0);
+  assert(asprintf(&output, "%s/legacy_agent", f->root) >= 0);
+  environment[2] = tmp;
+  assert(cai_environment_open(environment, &options->environment, error) ==
+         CAI_OK);
+  assert(cai_cli_pouch_open_options(&pouch, options, NULL, error) == CAI_OK);
+  assert(cai_cli_pouch_agent_publish(&pouch, "legacy_agent", 0, publish_legacy,
+                                     original, error) == CAI_OK);
+  before = legacy_attachment(&pouch, NULL, error);
+  options->agent_edit = "legacy_agent";
+  options->include_credentials = 1;
+  fail_instruction_upload = 1;
+  assert(cai_cli_agent_package_run(options, f->first, NULL, &f->startup, -1,
+                                   NULL, NULL, error) == CAI_ERR_TRANSPORT);
+  fail_instruction_upload = 0;
+  assert(staged_patch &&
+         strstr(error->message, "fixture instruction upload failed"));
+  cai_error_cleanup(error);
+  cai_error_init(error);
+  after = legacy_attachment(&pouch, NULL, error);
+  assert(before.length == after.length &&
+         memcmp(before.data, after.data, before.length) == 0);
+  free(before.data);
+  free(after.data);
+  after = legacy_attachment(&pouch, "config.editor.ini", error);
+  assert(strcmp(after.data, legacy_editor) == 0);
+  free(after.data);
+  after = legacy_attachment(&pouch, "config.ini", error);
+  assert(strcmp(after.data, legacy_config) == 0);
+  free(after.data);
+  missing_legacy_attachment(&pouch, "config.patch");
+  assert(cai_cli_agent_package_run(options, f->first, NULL, &f->startup, -1,
+                                   NULL, NULL, error) == CAI_OK);
+  missing_legacy_attachment(&pouch, "config.ini");
+  missing_legacy_attachment(&pouch, "config.editor.ini");
+  assert(cai_cli_agent_package_load(&pouch, "legacy_agent", options->cache_dir,
+                                    &source, &directory, revision,
+                                    error) == CAI_OK);
+  assert(strcmp(original, revision) != 0);
+  memset(&after, 0, sizeof(after));
+  assert(cai_cli_config_text_read(&after, source, error) == CAI_OK);
+  assert(strstr(after.data, "api_key = \"legacy-fixture-key\"\n") != NULL);
+  assert(strstr(after.data, "# Legacy layout.\n") != NULL);
+  cai_source_close(source);
+  free(after.data);
+  free(directory);
+  check_empty_directory(tmp + 7U);
+
+  patch = legacy_attachment(&pouch, "config.patch", error);
+  wrong.length = patch.length;
+  wrong.data = malloc(wrong.length);
+  assert(wrong.data != NULL);
+  memcpy(wrong.data, patch.data, wrong.length);
+  changed = memmem(wrong.data, wrong.length, "Legacy layout.", 14U);
+  assert(changed != NULL);
+  *changed = 'X';
+  assert(cai_cli_pouch_agent_publish(&pouch, "legacy_agent", 1,
+                                     replace_legacy_patch, &wrong,
+                                     error) == CAI_OK);
+  options->agent_edit = NULL;
+  options->agent_dump = "legacy_agent";
+  assert(cai_cli_agent_package_run(options, f->first, NULL, &f->startup, -1,
+                                   NULL, NULL, error) == CAI_ERR_INVALID);
+  assert(strstr(error->message, "changed during loading") != NULL);
+  cai_error_cleanup(error);
+  cai_error_init(error);
+  check_empty_directory(output);
+  assert(cai_cli_pouch_agent_publish(&pouch, "legacy_agent", 1,
+                                     replace_legacy_patch, &patch,
+                                     error) == CAI_OK);
+  assert(cai_cli_agent_package_run(options, f->first, NULL, &f->startup, -1,
+                                   NULL, NULL, error) == CAI_OK);
+  free(wrong.data);
+  free(patch.data);
+  cai_cli_pouch_close(&pouch);
+  cai_environment_close(options->environment);
+  free(options);
+  free(output);
+  free(tmp);
 }
 
 static int produce(void *context, cai_sink *sink, cai_error *error) {
@@ -538,6 +893,7 @@ static void *run(void *context) {
   assert(cai_cli_configure_agent_at(6, args, &f->options, &f->first, NULL,
                                     &f->startup, &error) == 1);
   assert(cai_test_storage_open_count() == 2U);
+  check_legacy_migration(f, &error);
   cai_cli_agent_configuration_detach(f->first);
   assert(cai_config_get(f->first, "paths", "state_dir") != NULL);
   cai_config_close(f->first);
@@ -557,6 +913,9 @@ int main(int argc, char **argv) {
   check_schema_additions();
   check_config_patch();
   check_section_rebase();
+  check_damaged_patch();
+  check_masked_scope();
+  check_reordered_defaults();
   assert(snprintf(f->root, sizeof(f->root), "%s/stored-agents.XXXXXX",
                   argv[1]) < (int)sizeof(f->root));
   assert(mkdtemp(f->root) != NULL);

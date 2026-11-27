@@ -48,6 +48,12 @@ case "$CAI_TEST_EDIT_MODE" in
   cancel) set_key cancelled-api-key "$1"; exit 1 ;;
   signal) kill -INT $$ ;;
   invalid) printf '[agent]\nunknown_field=true\n' >"$1" ;;
+  duplicate) printf '\n[client]\napi_key="duplicate"\napi_key="other"\n' >>"$1" ;;
+  bootstrap) printf '\n[storage]\nsessions_store="elsewhere"\n' >>"$1" ;;
+  nul) printf '\000' >>"$1" ;;
+  missing_config) rm "$1" ;;
+  fifo_config) rm "$1"; mkfifo "$1" ;;
+  symlink_config) rm "$1"; ln -s "$CAI_TEST_EXTERNAL" "$1" ;;
   rename) sed -i 's/name = "engineer"/name = "different"/' "$1" ;;
   symlink) rm "$2"; ln -s "$CAI_TEST_EXTERNAL" "$2" ;;
   conflict) "$CAI_TEST_EDIT_CLI" --no-config -C "$CAI_TEST_EDIT_WORK" --yes --make "$CAI_TEST_EDIT_SOURCE" ;;
@@ -103,9 +109,29 @@ for mode in cancel signal invalid rename; do
 done
 printf 'EXTERNAL_MUST_SURVIVE\n' >"$root/external.md"
 export CAI_TEST_EXTERNAL="$root/external.md"
+run --include-credentials --dump-agent engineer; ok
+mv "$work/engineer" "$root/before-failures"
+for mode in duplicate bootstrap nul missing_config fifo_config symlink_config; do
+  CAI_TEST_EDIT_MODE=$mode run --edit-agent engineer; bad
+  case "$mode" in
+    duplicate) diagnostic='duplicate scalar setting' ;;
+    bootstrap) diagnostic='host/bootstrap settings' ;;
+    nul) diagnostic='NUL byte in configuration' ;;
+    fifo_config) diagnostic='agent resource must be a regular file' ;;
+    missing_config|symlink_config) diagnostic='cannot open agent resource' ;;
+  esac
+  contains "$root/stderr" "$diagnostic"
+  absent "$root/stdout" 'Updated agent'
+  [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
+done
 CAI_TEST_EDIT_MODE=symlink run --edit-agent engineer; bad
 contains "$root/external.md" EXTERNAL_MUST_SURVIVE
 [[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
+run --include-credentials --dump-agent engineer; ok
+cmp "$root/before-failures/config.ini" "$work/engineer/config.ini"
+cmp "$root/before-failures/SYSTEM_PROMPT.md" "$work/engineer/SYSTEM_PROMPT.md"
+cmp "$root/before-failures/AGENTS.md" "$work/engineer/AGENTS.md"
+rm -rf "$work/engineer"
 CAI_TEST_EDIT_MODE=whitespace run --edit-agent engineer; ok
 run --include-credentials --dump-agent engineer; ok
 contains "$work/engineer/config.ini" edit-private-key
@@ -183,6 +209,8 @@ case "$CAI_TEST_EDIT_MODE" in
     printf '\n# Edit from the masked view.\n' >>"$1"
     ;;
   masked_remove) sed -i '/keep for later/d' "$1" ;;
+  retire_env) sed -i '/^CAI_TEST_MCP_SECRET = /s/^/; /' "$1" ;;
+  reactivate) sed -i 's/^  #api_key  =  "rotated-api-key" ; keep for later$/api_key = "rotated-api-key"/' "$1" ;;
   remove) sed -i '/rotated-api-key/d' "$1" ;;
   layout)
     grep -Fxq "$(printf '  api_key = "layout-private-key" ; supplied for this agent\r')" "$1"
@@ -232,11 +260,30 @@ run --include-credentials --dump-agent engineer; ok
 grep -Fxq '  #api_key  =  "rotated-api-key" ; keep for later' "$work/engineer/config.ini"
 contains "$work/engineer/config.ini" '# Edit from the masked view.'
 rm -rf "$work/engineer"
+run --build "$root/copied" --use engineer; ok
+contains "$root/copied/config.ini" 'name = "copied"'
+absent "$root/copied/config.ini" rotated-mcp-environment
+absent "$root/copied/config.ini" rotated-api-key
+run --build "$root/private_copy" --use engineer --include-credentials; ok
+grep -Fxq '  #api_key  =  "rotated-api-key" ; keep for later' "$root/private_copy/config.ini"
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=retire_env run --edit-agent engineer --include-credentials; ok
+run --dump-agent engineer; ok
+absent "$work/engineer/config.ini" rotated-mcp-environment
+rm -rf "$work/engineer"
+run --dump-agent engineer --include-credentials; ok
+grep -Fxq '; CAI_TEST_MCP_SECRET = "rotated-mcp-environment"' "$work/engineer/config.ini"
+rm -rf "$work/engineer"
 plan '{"plan":["COMMENTED_KEY_IS_INACTIVE"]}'
 run --use engineer -Nni 'activate without the commented key'; ok
 contains "$root/stdout" COMMENTED_KEY_IS_INACTIVE
 tail -1 "$root/peer/headers.jsonl" >"$root/commented-headers"
 absent "$root/commented-headers" rotated-api-key
+EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=reactivate run --edit-agent engineer --include-credentials; ok
+plan '{"plan":["EXPLICITLY_RESTORED_KEY_IS_ACTIVE"]}'
+run --use engineer -Nni 'activate after restoring the key'; ok
+contains "$root/stdout" EXPLICITLY_RESTORED_KEY_IS_ACTIVE
+tail -1 "$root/peer/headers.jsonl" >"$root/restored-headers"
+contains "$root/restored-headers" 'Bearer rotated-api-key'
 EDITOR="$root/credential-editor" CAI_TEST_EDIT_MODE=remove run --edit-agent engineer --include-credentials; ok
 run --include-credentials --dump-agent engineer; ok
 absent "$work/engineer/config.ini" rotated-api-key

@@ -30,11 +30,14 @@ int cai_cli_config_patch_edit(const cai_cli_config_text *full,
                               const cai_cli_config_text *shown,
                               const cai_cli_config_text *edited,
                               cai_cli_config_text *out, cai_error *);
-/* Keep prior masking on unchanged lines if a credential reference was
- * removed or the schema no longer classifies the line as a credential. */
+/* Preserve prior credential masking when a reference was removed or the
+ * schema changed. A reformatted assignment keeps its masking in that scope. */
 int cai_cli_config_patch_mask(const cai_cli_config_text *old_full,
                               const cai_cli_config_text *old_mask,
                               const cai_cli_config_text *full,
                               const cai_cli_config_text *mask,
                               cai_cli_config_text *out, cai_error *);
+/* Give a copy its canonical name while retaining its configuration text. */
+int cai_cli_config_copy_name(cai_cli_config_text *, const char *name,
+                             cai_error *);
 #endif

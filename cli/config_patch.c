@@ -19,7 +19,7 @@ static const uint64_t identity_seed = UINT64_C(14695981039346656037);
 
 typedef struct line {
   const char *text;
-  size_t length;
+  size_t length, assignment_end;
   uint64_t identity, setting, scope;
   int assignment;
 } line;
@@ -317,6 +317,7 @@ static void scope_editor(lines *text) {
       if (p < end && *p == '=') {
         entry->setting = id;
         entry->assignment = !commented;
+        entry->assignment_end = (size_t)(p - entry->text) + 1U;
       }
     }
   }
@@ -375,6 +376,33 @@ int cai_cli_config_patch_edit(const cai_cli_config_text *full,
   return rc;
 }
 
+static int compare_setting(const void *left, const void *right) {
+  uint64_t a = *(const uint64_t *)left, b = *(const uint64_t *)right;
+  return a < b ? -1 : a != b;
+}
+
+/* For a previously masked field that changed after losing its credential
+ * reference, hide its entire RHS. Its exact text survives in the private view.
+ */
+static int mask_assignment(cai_cli_config_text *out, const line *entry,
+                           cai_error *error) {
+  size_t end = entry->length;
+  int rc = CAI_OK;
+  if (end != 0U && entry->text[end - 1U] == '\n')
+    --end;
+  if (end != 0U && entry->text[end - 1U] == '\r')
+    --end;
+  if (entry->assignment)
+    rc = append(out, "# ", 2U, error);
+  if (rc == CAI_OK)
+    rc = append(out, entry->text, entry->assignment_end, error);
+  if (rc == CAI_OK)
+    rc = append(out, " \"\"", 3U, error);
+  if (rc == CAI_OK)
+    rc = append(out, entry->text + end, entry->length - end, error);
+  return rc;
+}
+
 int cai_cli_config_patch_mask(const cai_cli_config_text *old_full,
                               const cai_cli_config_text *old_mask,
                               const cai_cli_config_text *full,
@@ -382,6 +410,8 @@ int cai_cli_config_patch_mask(const cai_cli_config_text *old_full,
                               cai_cli_config_text *out, cai_error *error) {
   lines before = {0}, was_masked = {0}, after = {0}, masked = {0};
   size_t *matches = NULL, i, j = 0U;
+  uint64_t *masked_settings = NULL;
+  size_t masked_count = 0U;
   int rc = split(old_full, &before, error);
   if (rc == CAI_OK)
     rc = split(old_mask, &was_masked, error);
@@ -397,15 +427,37 @@ int cai_cli_config_patch_mask(const cai_cli_config_text *old_full,
     scope_editor(&after);
     rc = match_lines(&before, &after, &matches, error);
   }
+  if (rc == CAI_OK && before.count != 0U) {
+    masked_settings = calloc(before.count, sizeof(*masked_settings));
+    if (masked_settings == NULL)
+      rc = cai_cli_error(error, CAI_ERR_NOMEM, "track masked settings");
+  }
+  for (i = 0U; rc == CAI_OK && i < before.count; ++i) {
+    if (before.items[i].setting != 0U &&
+        !same_bytes(&before.items[i], &was_masked.items[i]))
+      masked_settings[masked_count++] = before.items[i].setting;
+  }
+  if (masked_count > 1U)
+    qsort(masked_settings, masked_count, sizeof(*masked_settings),
+          compare_setting);
   for (i = 0U; rc == CAI_OK && i < after.count; ++i) {
     const line *view = &masked.items[i];
+    const line *entry = &after.items[i];
     while (j < before.count && (matches[j] == SIZE_MAX || matches[j] < i))
       ++j;
-    if (matches[j] == i && same_bytes(view, &after.items[i]) &&
-        !same_bytes(&before.items[j], &was_masked.items[j]))
-      view = &was_masked.items[j];
+    if (same_bytes(view, entry)) {
+      if (matches[j] == i)
+        view = &was_masked.items[j];
+      else if (entry->setting != 0U && masked_count != 0U &&
+               bsearch(&entry->setting, masked_settings, masked_count,
+                       sizeof(*masked_settings), compare_setting) != NULL) {
+        rc = mask_assignment(out, entry, error);
+        continue;
+      }
+    }
     rc = append(out, view->text, view->length, error);
   }
+  free(masked_settings);
   free(matches);
   free(masked.items);
   free(after.items);
@@ -664,6 +716,46 @@ static int append_fragment(cai_cli_config_text *out, const char *bytes,
   if (size != 0U && out->length != 0U && out->data[out->length - 1U] != '\n')
     rc = append(out, "\n", 1U, error);
   return rc == CAI_OK ? append(out, bytes, size, error) : rc;
+}
+
+int cai_cli_config_copy_name(cai_cli_config_text *text, const char *name,
+                             cai_error *error) {
+  static const char heading[] = "\n[agent]\n";
+  const uint64_t setting = hash(hash(identity_seed, "agent", 5U), "name", 4U);
+  cai_cli_config_text copy = {0};
+  lines original = {0};
+  char assignment[96];
+  int length =
+      snprintf(assignment, sizeof(assignment), "name = \"%s\"\n", name);
+  size_t i;
+  int rc, found = 0;
+  if (length < 0 || (size_t)length >= sizeof(assignment))
+    return cai_cli_error(error, CAI_ERR_INVALID, "invalid agent copy name");
+  rc = split(text, &original, error);
+  if (rc == CAI_OK)
+    scope_editor(&original);
+  for (i = 0U; rc == CAI_OK && i < original.count; ++i) {
+    const line *entry = &original.items[i];
+    if (entry->assignment && entry->setting == setting) {
+      rc = append(&copy, assignment, (size_t)length, error);
+      found = 1;
+    } else {
+      rc = append(&copy, entry->text, entry->length, error);
+    }
+  }
+  if (rc == CAI_OK && !found) {
+    rc = append_fragment(&copy, heading, sizeof(heading) - 1U, error);
+    if (rc == CAI_OK)
+      rc = append(&copy, assignment, (size_t)length, error);
+  }
+  if (rc == CAI_OK) {
+    free(text->data);
+    *text = copy;
+  } else {
+    free(copy.data);
+  }
+  free(original.items);
+  return rc;
 }
 
 static uint64_t final_scope(uint64_t scope, const char *text, size_t size) {
