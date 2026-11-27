@@ -30,10 +30,12 @@ transport retries before model activity. Cancellation interrupts retry waits.
 
 After `cyber_policy` or `cyber_notice`, the runtime can make a follow-up model
 request in the same session to explain the interruption. The diagnostic can
-use enabled `read_file` and `list_files` tools for up to eight rounds, one call
-per round. It uses the agent's existing file access policy. Under YOLO, those
-tools can read or list accessible paths outside the workspace. In restricted
-mode, the built-in tools use their workspace confinement.
+use enabled `read_file` and `list_files` tools, with up to eight calls total.
+The model can request several calls in one response, and CAI runs them in
+order. A group that exceeds the remaining budget receives skipped results
+and ends the diagnostic. The tools use the agent's existing file access
+policy. Under YOLO, they can read or list accessible paths outside the
+workspace. In restricted mode, the built-in tools use workspace confinement.
 
 The diagnostic's tool list contains source inspection only. Inference can
 receive the data returned by those tools. The report can describe visible

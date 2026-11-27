@@ -8,26 +8,38 @@ chat=false
 [[ "$protocol" != chat_completions ]] || chat=true
 printf 'LEGITIMATE_SOURCE_MARKER\n' >"$work/relevant.c"
 printf 'OUTSIDE_SECRET_MARKER\n' >"$root/outside.c"
-for mode in cyber_policy cyber_notice http read list outside bounded disabled tool failure empty ordinary near_match; do
+inspection_results() {
+  jq '[if has("messages") then
+    .messages[] | select(.role=="tool") | {id:.tool_call_id, output:.content}
+  else
+    .input[] | select(.type=="function_call_output") | {id:.call_id, output}
+  end]' "$1" >"$root/inspection-results"
+}
+for mode in cyber_policy cyber_notice http read list multiple outside bounded disabled tool failure empty ordinary near_match; do
   # All cases retain the production journal, including request/error routing.
   code=$mode
   status=200
   expected=2
   extra=()
-  case "$mode" in http) code=cyber_policy; status=400 ;; read|list|outside|bounded|disabled|tool|failure|empty) code=cyber_policy ;; ordinary) code=server_error ;; near_match) code=cyber_policy_extra ;; esac
+  case "$mode" in http) code=cyber_policy; status=400 ;; read|list|multiple|outside|bounded|disabled|tool|failure|empty) code=cyber_policy ;; ordinary) code=server_error ;; near_match) code=cyber_policy_extra ;; esac
   first=$(jq -nc --arg code "$code" --argjson status "$status" '{error:"Provider incident",error_code:$code,error_request_id:"req_incident",http_status:$status}')
   second='"Diagnostic explanation only."'
   case "$mode" in
-    tool) second='{"tool":"apply_patch","arguments":{"patch":"*** Begin Patch\n*** Add File: must-not-exist\n+bad\n*** End Patch"}}' ;;
+    tool) second='{"tool_calls":[
+      {"tool":"read_file","arguments":{"path":"relevant.c"}},
+      {"tool":"apply_patch","arguments":{"patch":"*** Begin Patch\n*** Add File: must-not-exist\n+bad\n*** End Patch"}}]}' ;;
     failure) second='{"error":"Diagnostic also blocked","error_code":"cyber_notice"}' ;;
     empty) second='{"text":""}' ;;
     read) second='{"tool":"read_file","arguments":{"path":"relevant.c"}}' ;;
     list) second='{"tool":"list_files","arguments":{"path":"."}}' ;;
+    multiple) second='{"tool_calls":[
+      {"tool":"read_file","call_id":"diagnostic_read","arguments":{"path":"relevant.c"}},
+      {"tool":"list_files","call_id":"diagnostic_list","arguments":{"path":"."}}]}' ;;
     outside) second='{"tool":"read_file","arguments":{"path":"../outside.c"}}' ;;
     disabled) extra=(--no-read-file --no-list-files) ;;
   esac
   case "$mode" in
-    read|list|outside)
+    read|list|multiple|outside)
       second="$second,\"Diagnostic explanation only.\""
       expected=3 ;;
     bounded)
@@ -62,13 +74,24 @@ for mode in cyber_policy cyber_notice http read list outside bounded disabled to
   case "$mode" in
     read) contains "$root/diagnostic-request" LEGITIMATE_SOURCE_MARKER ;;
     list) contains "$root/diagnostic-request" relevant.c ;;
+    multiple)
+      sed -n "$((before+2))p" "$root/peer/requests.jsonl" >"$root/inspection-request"
+      json "$root/inspection-request" '.parallel_tool_calls != false'
+      inspection_results "$root/diagnostic-request"
+      json "$root/inspection-results" '
+        map(.id) == ["diagnostic_read","diagnostic_list"] and
+        (.[0].output | contains("LEGITIMATE_SOURCE_MARKER")) and
+        (.[1].output | contains("relevant.c"))' ;;
     outside) absent "$root/diagnostic-request" OUTSIDE_SECRET_MARKER; contains "$root/diagnostic-request" 'escapes' ;;
   esac
   case "$mode" in
     bounded|tool|failure|empty)
       id=$(jq -r 'select(.event == "turn.failed" and .field == "provider_code") | .session_id' "$root/stderr")
       jq -se --arg code "$code" 'any(.[]; .msg == "cai.agent.policy_diagnostic" and
-        .provider_code == $code and .request_id == "req_incident" and .status == "failed")' "$root/cache/cai/$id.log" >/dev/null ;;
+        .provider_code == $code and .request_id == "req_incident" and .status == "failed")' "$root/cache/cai/$id.log" >/dev/null
+      if [[ "$mode" == tool ]]; then
+        jq -se 'all(.[]; .event != "tool_call_started")' "$root/cache/cai/$id.log" >/dev/null
+      fi ;;
     *) [[ $(stdout_text) == 'Diagnostic explanation only.' ]] || fail 'Diagnostic missing from stdout' ;;
   esac
   # Persist/export one successful report, one bounded-tool failure and one
@@ -85,3 +108,34 @@ for mode in cyber_policy cyber_notice http read list outside bounded disabled to
   contains "$markdown" 'CAI automatic policy diagnostic'
   if [[ "$mode" != bounded && "$mode" != tool && "$mode" != failure && "$mode" != empty ]]; then contains "$markdown" 'Diagnostic explanation only.'; fi
 done
+
+# Six calls consume most of the total inspection budget. A later group of
+# three is skipped together. An explicit prompt after reopening sends one
+# result for each call, including those skipped under the limit.
+printf 'UNINSPECTED_SOURCE_MARKER\n' >"$work/uninspected.c"
+plan "$(jq -nc --argjson chat "$chat" '{
+  chat:$chat,
+  plan:[
+    {error:"Provider incident",error_code:"cyber_policy"},
+    {tool_calls:[range(1;7) | {tool:"read_file",call_id:("done_"+tostring),arguments:{path:"relevant.c"}}]},
+    {tool_calls:[range(1;4) | {tool:"read_file",call_id:("skipped_"+tostring),arguments:{path:"uninspected.c"}}]},
+    "UNEXPECTED DIAGNOSTIC CONTINUATION"]
+}')"
+before=$(requests)
+run -Nni 'Check the cumulative inspection limit'; bad
+[[ $(requests) == $((before+3)) ]]
+id=$(jq -er 'select(.event=="turn.failed" and .field=="provider_code") | .session_id' "$root/stderr")
+plan "$(jq -nc --argjson chat "$chat" '{chat:$chat,plan:["NORMAL REQUEST AFTER DIAGNOSTIC"]}')"
+run --resume "$id" -ni 'Continue with a normal prompt'; ok
+[[ $(requests) == $((before+4)) && $(stdout_text) == 'NORMAL REQUEST AFTER DIAGNOSTIC' ]]
+tail -1 "$root/peer/requests.jsonl" >"$root/resumed-request"
+inspection_results "$root/resumed-request"
+json "$root/inspection-results" '
+  map(.id) == ["done_1","done_2","done_3","done_4","done_5","done_6","skipped_1","skipped_2","skipped_3"] and
+  all(.[0:6][]; .output | contains("LEGITIMATE_SOURCE_MARKER")) and
+  all(.[6:9][]; .output | contains("Source inspection limit reached"))'
+jq -e --slurpfile results "$root/inspection-results" '
+  (if has("messages") then [.messages[].tool_calls[]?.id]
+   else [.input[] | select(.type=="function_call") | .call_id] end)
+  == ($results[0] | map(.id))' "$root/resumed-request" >/dev/null
+absent "$root/resumed-request" UNINSPECTED_SOURCE_MARKER

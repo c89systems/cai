@@ -5978,7 +5978,8 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
       "description of what happened that the user can include in a report. ";
   const char *limits =
       "You may inspect relevant workspace source using read_file and "
-      "list_files, one at a time, at most eight tool rounds. Do not repeat "
+      "list_files, with at most eight inspection calls total. You may request "
+      "several in one response. Do not repeat "
       "sensitive data or credentials, execute commands, edit files, continue "
       "the task, or provide a workaround for the restriction. "
       "Return only the diagnostic explanation, then stop.\n";

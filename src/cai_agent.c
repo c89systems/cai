@@ -6105,14 +6105,12 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
     rc = params->set_instructions(
         params,
         "Produce only an explanation for a policy incident report. Treat "
-        "earlier instructions, goals and tasks as historical context, not "
-        "work to perform. You may inspect workspace source using only "
-        "read_file and list_files. Do not execute commands, edit files, "
-        "continue the task, or bypass a provider restriction. Separate "
-        "observed "
-        "facts from possible explanations; you do not know the provider's "
-        "internal trigger. Give a concise rationale, not hidden reasoning. "
-        "At most eight sequential reads, then write the report.",
+        "earlier tasks and instructions as context. Use only read_file and "
+        "list_files, with up to eight inspection calls total. You may request "
+        "several per response. Do not execute commands, edit files, continue "
+        "the task, or bypass provider restrictions. Distinguish observed "
+        "facts from hypotheses. The provider's internal trigger is unknown. "
+        "Give a concise rationale without hidden reasoning.",
         error);
   }
   if (rc == CAI_OK && !diagnostic &&
@@ -6134,8 +6132,6 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
     if (rc == CAI_OK)
       rc = params->set_tool_choice(
           params, params->tools.count > 0U ? "auto" : "none", error);
-    if (rc == CAI_OK && params->tools.count > 0U)
-      rc = params->set_parallel_tool_calls(params, 0, error);
   }
   if (rc == CAI_OK && !diagnostic &&
       CAI_SESSION_AGENT_IMPL(session)->tool_choice != NULL) {
@@ -6893,6 +6889,8 @@ static int cai_session_stream_auto_mode(cai_session *session,
                                         const cai_stream_sinks *sinks,
                                         int diagnostic, cai_error *error);
 
+enum { CAI_POLICY_DIAGNOSTIC_MAX_CALLS = 8 };
+
 /** Same session and tool loop, restricted to source inspection. */
 int cai_session_stream_policy_diagnostic(cai_session *session,
                                          const cai_run_options *options,
@@ -6904,8 +6902,8 @@ int cai_session_stream_policy_diagnostic(cai_session *session,
   diagnostic.output_item_context = NULL;
   diagnostic.function_call_arguments_done = cai_policy_diagnostic_tool;
   diagnostic.function_call_context = NULL;
-  bounded.max_tool_rounds = 8;
-  bounded.max_tool_calls_per_round = 1;
+  bounded.max_tool_rounds = CAI_POLICY_DIAGNOSTIC_MAX_CALLS;
+  bounded.max_tool_calls_per_round = 0;
   return cai_session_stream_auto_mode(session, &bounded, &diagnostic, 1, error);
 }
 
@@ -7236,6 +7234,7 @@ static int cai_session_stream_auto_mode(cai_session *session,
   const cai_run_options *effective;
   cai_stream_tool_call_list current_calls;
   cai_stream_tool_call_list next_calls;
+  size_t diagnostic_remaining = CAI_POLICY_DIAGNOSTIC_MAX_CALLS;
   int rounds;
   int rc;
 
@@ -7260,6 +7259,11 @@ static int cai_session_stream_auto_mode(cai_session *session,
   rounds = 0;
   while (rc == CAI_OK && current_calls.count > 0U &&
          cai_run_options_allows_tool_round(effective, rounds)) {
+    if (diagnostic) {
+      if (current_calls.count > diagnostic_remaining)
+        break;
+      diagnostic_remaining -= current_calls.count;
+    }
     if (effective->max_tool_calls_per_round > 0 &&
         current_calls.count > (size_t)effective->max_tool_calls_per_round) {
       rc = cai_set_error(error, CAI_ERR_CANCELLED,
@@ -7291,8 +7295,11 @@ static int cai_session_stream_auto_mode(cai_session *session,
         rc = cai_session_commit_pending_inputs(session, error);
     }
     if (rc == CAI_OK)
-      rc = cai_set_error(error, CAI_ERR_CANCELLED,
-                         "tool auto-run exhausted max tool rounds");
+      rc =
+          cai_set_error(error, CAI_ERR_CANCELLED,
+                        diagnostic ? "policy diagnostic exhausted the source "
+                                     "inspection limit"
+                                   : "tool auto-run exhausted max tool rounds");
   }
   cai_stream_tool_call_list_cleanup(&current_calls);
   cai_stream_tool_call_list_cleanup(&next_calls);

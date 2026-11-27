@@ -159,18 +159,21 @@ class Peer(http.server.BaseHTTPRequestHandler):
                                      'content': [{'type': 'output_text', 'text': marker}]})
             if not wait_gate(item.get('pause_gate', 'release')):
                 return
-        if 'tool' in item:
-            arguments = item.get('arguments', {})
-            call = item.get('call_id', 'call_fixture_' + str(self.server.sequence))
+        tools = item.get('tool_calls', [item] if 'tool' in item else [])
+        for index, request_tool in enumerate(tools):
+            arguments = request_tool.get('arguments', {})
+            suffix = '_' + str(index) if index else ''
+            call = request_tool.get('call_id', f'call_fixture_{self.server.sequence}{suffix}')
             if chat:
-                delta({'tool_calls': [{'index': 0, 'id': call, 'type': 'function',
-                    'function': {'name': item['tool'], 'arguments': json.dumps(arguments)}}]})
+                delta({'tool_calls': [{'index': index, 'id': call, 'type': 'function',
+                    'function': {'name': request_tool['tool'], 'arguments': json.dumps(arguments)}}]})
             else:
-                tool = dict(id='fc_fixture', type='function_call', call_id=call, name=item['tool'], arguments=json.dumps(arguments))
+                tool = dict(id='fc_fixture' + suffix, type='function_call',
+                            call_id=call, name=request_tool['tool'], arguments=json.dumps(arguments))
                 if isinstance(arguments, str):
                     tool.pop('arguments')
                     tool.update(type='custom_tool_call', input=arguments)
-                self.event('response.output_item.done', output_index=0, item=tool)
+                self.event('response.output_item.done', output_index=index, item=tool)
         if not chat:
             for index, output in enumerate(item.get('output_items', [])):
                 self.event('response.output_item.done', output_index=index, item=output)
@@ -188,7 +191,7 @@ class Peer(http.server.BaseHTTPRequestHandler):
             else:
                 self.event('error', **error)
         elif chat:
-            delta({}, 'tool_calls' if 'tool' in item else 'stop')
+            delta({}, 'tool_calls' if tools else 'stop')
             if config.get('usage'):
                 self.wfile.write(('data: ' + json.dumps({'id': 'chat-fixture', 'choices': [],
                     'usage': config['usage']}) + '\n\n').encode())
