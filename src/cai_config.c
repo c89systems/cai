@@ -520,8 +520,13 @@ static char *trim(char *text) {
     *--end = '\0';
   return text;
 }
+typedef struct config_redaction {
+  size_t key_offset, key_length, suffix;
+} config_redaction;
+
 static int parse_line(config_impl *impl, char *bytes, char **section,
-                      unsigned long line, cai_error *error) {
+                      unsigned long line, config_redaction *redaction,
+                      cai_error *error) {
   char *text = trim(bytes), *key, *value, *end, *write, *copy;
   int quote;
   size_t i;
@@ -563,6 +568,14 @@ static int parse_line(config_impl *impl, char *bytes, char **section,
   if (!name_valid(key, strcmp(*section, "env") == 0))
     return config_error(error, impl->origin, line, *section, NULL,
                         "invalid key name");
+  if (redaction != NULL) {
+    const cai_config_field *field = find_field(impl, *section, key);
+    if (field != NULL && (field->flags & CAI_CONFIG_SECRET) != 0U) {
+      redaction->key_offset = (size_t)(key - bytes);
+      redaction->key_length = strlen(key);
+      redaction->suffix = (size_t)(value - bytes) + strlen(value);
+    }
+  }
   if (*value == '"' || *value == '\'') {
     quote = *value++;
     write = value;
@@ -589,6 +602,8 @@ static int parse_line(config_impl *impl, char *bytes, char **section,
     if (*text != quote)
       return config_error(error, impl->origin, line, *section, key,
                           "unterminated quoted value");
+    if (redaction != NULL && redaction->key_length != 0U)
+      redaction->suffix = (size_t)(text + 1 - bytes);
     text = trim(text + 1);
     if (*text && *text != '#' && *text != ';')
       return config_error(error, impl->origin, line, *section, key,
@@ -601,30 +616,60 @@ static int parse_line(config_impl *impl, char *bytes, char **section,
 /** Per-invocation scratch belongs to the heap, including callback reentry. */
 typedef struct cai_config_load_scratch {
   char bytes[4096], *section;
+  cai_buffer_builder parsed;
 } cai_config_load_scratch;
+
+static int load_line(config_impl *impl, cai_config_load_scratch *scratch,
+                     cai_buffer_builder *line, unsigned long number,
+                     cai_sink *redacted, cai_error *error) {
+  static const char placeholder[] = " = \"\"";
+  const char *raw = line->data;
+  config_redaction cut = {0};
+  int rc;
+  if (line->length == 0U)
+    return CAI_OK;
+  if (redacted == NULL)
+    return parse_line(impl, line->data, &scratch->section, number, NULL, error);
+  /* The parser edits its input in place. Retain a single original line for
+   * the editor to preserve comments, layout and physical line endings. */
+  scratch->parsed.length = 0U;
+  rc = cai_buffer_append(&scratch->parsed, raw, line->length, error);
+  if (rc == CAI_OK)
+    rc = parse_line(impl, scratch->parsed.data, &scratch->section, number, &cut,
+                    error);
+  if (rc != CAI_OK)
+    return rc;
+  if (cut.key_length == 0U)
+    return cai_sink_write(redacted, raw, line->length, error);
+  rc = cai_sink_write(redacted, raw, cut.key_offset, error);
+  if (rc == CAI_OK)
+    rc = cai_sink_write(redacted, "# ", 2U, error);
+  if (rc == CAI_OK)
+    rc = cai_sink_write(redacted, raw + cut.key_offset, cut.key_length, error);
+  if (rc == CAI_OK)
+    rc = cai_sink_write(redacted, placeholder, sizeof(placeholder) - 1U, error);
+  if (rc == CAI_OK)
+    rc = cai_sink_write(redacted, raw + cut.suffix, line->length - cut.suffix,
+                        error);
+  return rc;
+}
+
 static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
-                                        const char *origin, cai_error *error,
+                                        const char *origin, cai_sink *redacted,
+                                        cai_error *error,
                                         cai_config_load_scratch *scratch) {
   config_impl next, *impl;
   cai_buffer_builder line;
-  char empty[] = "";
-
   size_t n, i;
   unsigned long number = 1UL;
   int rc = CAI_OK;
-  cai_error local_error;
-  if (error == NULL) {
-    cai_error_init(&local_error);
-    rc = cai_config_load(self, source, origin, &local_error);
-    cai_error_cleanup(&local_error);
-    return rc;
-  }
   if (self == NULL || source == NULL)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "configuration and source are required");
   impl = IMPL(self);
   memset(&next, 0, sizeof(next));
   memset(&line, 0, sizeof(line));
+  memset(&scratch->parsed, 0, sizeof(scratch->parsed));
   next.fields = impl->fields;
   next.field_count = impl->field_count;
   next.numeric_locale = impl->numeric_locale;
@@ -642,8 +687,9 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
         break;
       }
       if (scratch->bytes[i] == '\n') {
-        rc = parse_line(&next, line.data != NULL ? line.data : empty,
-                        &scratch->section, number, error);
+        rc = load_line(&next, scratch, &line, number, redacted, error);
+        if (rc == CAI_OK && redacted != NULL)
+          rc = cai_sink_write(redacted, "\n", 1U, error);
         line.length = 0U;
         if (line.data != NULL)
           line.data[0] = '\0';
@@ -655,10 +701,10 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
         rc = cai_buffer_append(&line, scratch->bytes + i, 1U, error);
     }
   }
-  if (rc == CAI_OK && error != NULL && error->code != CAI_OK)
+  if (rc == CAI_OK && error->code != CAI_OK)
     rc = error->code;
   if (rc == CAI_OK && line.length != 0U)
-    rc = parse_line(&next, line.data, &scratch->section, number, error);
+    rc = load_line(&next, scratch, &line, number, redacted, error);
   if (rc == CAI_OK) {
     entries_cleanup(impl);
     impl->entries = next.entries;
@@ -671,19 +717,34 @@ static int cai_config_load_with_scratch(cai_config *self, cai_source *source,
   entries_cleanup(&next);
   cai_free_mem(NULL, scratch->section);
   cai_free_mem(NULL, line.data);
+  cai_free_mem(NULL, scratch->parsed.data);
+  return rc;
+}
+
+int cai_config_load_redacted(cai_config *self, cai_source *source,
+                             const char *origin, cai_sink *redacted,
+                             cai_error *error) {
+  cai_config_load_scratch *scratch;
+  cai_error local_error;
+  int rc;
+  if (error == NULL) {
+    cai_error_init(&local_error);
+    rc = cai_config_load_redacted(self, source, origin, redacted, &local_error);
+    cai_error_cleanup(&local_error);
+    return rc;
+  }
+  scratch = cai_alloc(NULL, sizeof(*scratch));
+  if (scratch == NULL)
+    return cai_set_error(error, CAI_ERR_NOMEM, "allocate configuration reader");
+  rc = cai_config_load_with_scratch(self, source, origin, redacted, error,
+                                    scratch);
+  cai_free_mem(NULL, scratch);
   return rc;
 }
 
 int cai_config_load(cai_config *self, cai_source *source, const char *origin,
                     cai_error *error) {
-  cai_config_load_scratch *scratch =
-      (cai_config_load_scratch *)cai_alloc(NULL, sizeof(*scratch));
-  int rc;
-  if (scratch == NULL)
-    return cai_set_error(error, CAI_ERR_NOMEM, "allocate configuration reader");
-  rc = cai_config_load_with_scratch(self, source, origin, error, scratch);
-  cai_free_mem(NULL, scratch);
-  return rc;
+  return cai_config_load_redacted(self, source, origin, NULL, error);
 }
 
 int cai_config_load_file(cai_config *self, const char *path, cai_error *error) {

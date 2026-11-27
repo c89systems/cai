@@ -93,6 +93,72 @@ static int reject_write(void *context, const void *bytes, size_t count,
   error->code = CAI_ERR_TRANSPORT;
   return CAI_ERR_TRANSPORT;
 }
+
+typedef struct redacted_text {
+  char bytes[512];
+  size_t length;
+} redacted_text;
+
+static int capture_redaction(void *context, const void *bytes, size_t count,
+                             cai_error *error) {
+  redacted_text *copy = context;
+  (void)error;
+  assert(count < sizeof(copy->bytes) - copy->length);
+  memcpy(copy->bytes + copy->length, bytes, count);
+  copy->length += count;
+  copy->bytes[copy->length] = '\0';
+  return CAI_OK;
+}
+
+static void redaction_test(void) {
+  static const char text[] = "# Keep my comment\r\n\r\n"
+                             "[client] ; section note\n"
+                             "  api_key  = unquoted#secret  \r\n"
+                             "provider  =  custom\n"
+                             "# No final newline";
+  static const char expected[] = "# Keep my comment\r\n\r\n"
+                                 "[client] ; section note\n"
+                                 "  # api_key = \"\"  \r\n"
+                                 "provider  =  custom\n"
+                                 "# No final newline";
+  cai_config *config;
+  cai_source_callbacks input = {0};
+  cai_sink_callbacks output = {0};
+  cai_source *source;
+  cai_sink *sink;
+  reader r = {text, sizeof(text) - 1U, 0U, 1U, 0};
+  redacted_text copy = {0};
+  cai_error error;
+  cai_error_init(&error);
+  input.context = &r;
+  input.read = read_bytes;
+  output.context = &copy;
+  output.write = capture_redaction;
+  assert(cai_config_open(NULL, 0U, NULL, &config, &error) == CAI_OK);
+  assert(cai_source_from_callbacks(&input, &source, &error) == CAI_OK);
+  assert(cai_sink_from_callbacks(&output, &sink, &error) == CAI_OK);
+  assert(cai_config_load_redacted(config, source, "edit.ini", sink, &error) ==
+         CAI_OK);
+  assert(strcmp(copy.bytes, expected) == 0);
+  assert(strcmp(cai_config_get(config, "client", "api_key"),
+                "unquoted#secret") == 0);
+  cai_source_close(source);
+  cai_sink_close(sink);
+
+  output.write = reject_write;
+  r.pos = 0U;
+  assert(cai_source_from_callbacks(&input, &source, &error) == CAI_OK);
+  assert(cai_sink_from_callbacks(&output, &sink, &error) == CAI_OK);
+  assert(cai_config_load_redacted(config, source, "failed.ini", sink, &error) ==
+         CAI_ERR_TRANSPORT);
+  assert(strcmp(cai_config_origin(config), "edit.ini") == 0);
+  assert(strcmp(cai_config_get(config, "client", "provider"), "custom") == 0);
+  cai_source_close(source);
+  cai_sink_close(sink);
+  cai_config_close(config);
+  cai_error_cleanup(&error);
+}
+
 static void numeric_locale_test(void) {
   cai_config *config;
   cai_config_field field;
@@ -327,6 +393,7 @@ int main(int argc, char **argv) {
   origin_test();
   visitor_test();
   clone_test();
+  redaction_test();
   cai_error_init(&error);
   assert(cai_config_open(NULL, 0U, NULL, &config, &error) == CAI_OK);
   for (i = 1U; i <= 16U; i *= 2U) {

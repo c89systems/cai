@@ -126,6 +126,48 @@ run --dump-agent engineer; ok
 contains "$work/engineer/SYSTEM_PROMPT.md" CONCURRENT_VALID_INSTRUCTIONS
 [[ $(requests) == 2 ]]
 
+# Reopening an edit preserves explicit defaults, comments and layout.
+run --build "$root/layout"; ok
+run --make "$root/layout"; ok
+cat >"$root/layout-editor" <<'EDITOR'
+#!/bin/sh
+set -eu
+case "$CAI_TEST_EDIT_MODE" in
+  layout)
+    grep -Fxq '# prompt_history_limit = 200' "$1"
+    sed -i 's/^# prompt_history_limit = 200$/# Keep this limit explicit.\nprompt_history_limit  =  200/; /^# auth_json = ""$/d' "$1"
+    printf '\n[mcp.named]\nenabled = false\n# Keep my MCP section.\n' >>"$1"
+    printf '\r\n[client]\r\n  # api_key = "" ; supplied for this agent\r\n# My final comment' >>"$1"
+    cp "$1" "$CAI_TEST_EDIT_EXPECTED"
+    sed -i 's/^  # api_key = ""/  api_key = "layout-private-key"/' "$1"
+    ;;
+  reopen) cmp -s "$CAI_TEST_EDIT_EXPECTED" "$1" ;;
+  invalid)
+    sed -i '/^prompt_history_limit  =  200$/d' "$1"
+    printf '\n[client]\nunknown_edit_setting=true\n' >>"$1"
+    ;;
+  *) exit 90 ;;
+esac
+EDITOR
+chmod +x "$root/layout-editor"
+export CAI_TEST_EDIT_EXPECTED="$root/expected-config"
+EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=layout run --edit-agent layout; ok
+EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=invalid run --edit-agent layout; bad
+for pass in 1 2; do
+  EDITOR="$root/layout-editor" CAI_TEST_EDIT_MODE=reopen run --edit-agent layout; ok
+done
+run --include-credentials --dump-agent layout; ok
+contains "$work/layout/config.ini" 'api_key = "layout-private-key"'
+contains "$work/layout/config.ini" 'prompt_history_limit = "200"'
+[[ ! -e "$work/layout/config.editor.ini" ]]
+plan '{"plan":["LAYOUT_AGENT_WORKED"]}'
+run --use layout -Nni 'activate edited layout'; ok
+contains "$root/stdout" LAYOUT_AGENT_WORKED
+tail -1 "$root/peer/headers.jsonl" >"$root/layout-headers"
+contains "$root/layout-headers" 'Bearer layout-private-key'
+[[ -z $(find "$root/cache/cai/agents/layout" -name 'config*.ini') ]]
+[[ -z $(find "$TMPDIR" -mindepth 1 -print -quit) ]]
+
 # Vim's ordinary argument list refuses :q while files remain unopened.
 # Open the full edit in tabs without changing the configured editor arguments.
 run --build "$root/default"; ok

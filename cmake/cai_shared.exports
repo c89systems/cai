@@ -230,6 +230,7 @@ cai_config_get_real
 cai_config_getenv
 cai_config_load
 cai_config_load_file
+cai_config_load_redacted
 cai_config_open
 cai_config_open_schema
 cai_config_origin

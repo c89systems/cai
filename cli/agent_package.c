@@ -30,6 +30,8 @@
 static const unsigned char example_template[] = {
 #include "cai_smith_gpt_6_2_prompt.inc"
 };
+/* Private editor text. The runtime uses the validated config.ini attachment. */
+static const char editor_config_name[] = "config.editor.ini";
 
 typedef struct agent_file {
   char *path, *hash;
@@ -476,13 +478,12 @@ static int attach_source(agent_package *package, lc_lease *lease,
   return rc;
 }
 
-static int attach_file_as(agent_package *package, lc_lease *lease,
-                          const char *path, const char *name,
-                          cai_error *error) {
+static int open_file_source(int root, const char *path, cai_source **source,
+                            long long *mode, cai_error *error) {
   struct stat status;
   FILE *file = NULL;
-  cai_source *source = NULL;
-  int fd = open_path(package->root, path, O_RDONLY, 0, 0, error), rc;
+  int fd = open_path(root, path, O_RDONLY, 0, 0, error), rc;
+  *source = NULL;
   if (fd < 0)
     return error->code;
   rc = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
@@ -493,14 +494,21 @@ static int attach_file_as(agent_package *package, lc_lease *lease,
   if (file == NULL)
     close(fd);
   if (rc == CAI_OK)
-    rc = cai_source_file(file, 1, &source, error);
-  if (source == NULL && file != NULL)
+    rc = cai_source_file(file, 1, source, error);
+  if (*source == NULL && file != NULL)
     fclose(file);
-  if (rc == CAI_OK)
-    return attach_source(package, lease, name, source,
-                         (status.st_mode & 0111) != 0 ? 0700 : 0600, error);
-  cai_source_close(source);
+  if (rc == CAI_OK && mode != NULL)
+    *mode = (status.st_mode & 0111) != 0 ? 0700 : 0600;
   return rc;
+}
+static int attach_file_as(agent_package *package, lc_lease *lease,
+                          const char *path, const char *name,
+                          cai_error *error) {
+  cai_source *source = NULL;
+  long long mode = 0600;
+  int rc = open_file_source(package->root, path, &source, &mode, error);
+  return rc == CAI_OK ? attach_source(package, lease, name, source, mode, error)
+                      : rc;
 }
 static int attach_file(agent_package *package, lc_lease *lease,
                        const char *path, cai_error *error) {
@@ -843,7 +851,8 @@ static int write_all(int fd, const void *bytes, size_t count,
 }
 
 static int download_file(cai_cli_pouch *pouch, const char *name,
-                         const agent_file *file, int root, cai_error *error) {
+                         const agent_file *file, int root, const char *path,
+                         cai_error *error) {
   unsigned char bytes[2048], digest[EVP_MAX_MD_SIZE];
   char hex[65];
   unsigned int size;
@@ -860,8 +869,7 @@ static int download_file(cai_cli_pouch *pouch, const char *name,
   if (rc == CAI_OK)
     rc = cai_cli_pouch_agent_read(pouch, name, file->path, &source, error);
   if (rc == CAI_OK) {
-    fd = open_path(root, file->path, O_WRONLY | O_CREAT | O_EXCL, 0600, 1,
-                   error);
+    fd = open_path(root, path, O_WRONLY | O_CREAT | O_EXCL, 0600, 1, error);
     if (fd < 0)
       rc = error->code;
   }
@@ -904,8 +912,10 @@ static int materialize(cai_cli_pouch *pouch, const agent_record *record,
       ++config;
     if (strcmp(files[i].path, "SYSTEM_PROMPT.md") == 0)
       ++instructions;
-    if (strcmp(files[i].path, "config.ini") != 0)
-      rc = download_file(pouch, record->name, &files[i], root, error);
+    if (strcmp(files[i].path, "config.ini") != 0 &&
+        strcmp(files[i].path, editor_config_name) != 0)
+      rc = download_file(pouch, record->name, &files[i], root, files[i].path,
+                         error);
   }
   if (rc == CAI_OK && (config != 1 || instructions != 1))
     rc = invalid(error, "stored agent lacks config.ini or SYSTEM_PROMPT.md");
@@ -915,16 +925,21 @@ static int materialize(cai_cli_pouch *pouch, const agent_record *record,
 /** Editing exposes only configuration and instruction documents. Other
  * attachments remain in lockd and retain their existing inventory entries. */
 static int materialize_editor(cai_cli_pouch *pouch, const agent_record *record,
-                              int root, cai_error *error) {
+                              int root, int *saved, cai_error *error) {
   const agent_file *files = record->files.items;
   size_t i;
   int rc = CAI_OK, instructions = 0;
   for (i = 0U; rc == CAI_OK && i < record->files.count; ++i) {
     if (strcmp(files[i].path, "SYSTEM_PROMPT.md") == 0 ||
         strcmp(files[i].path, "AGENTS.md") == 0) {
-      rc = download_file(pouch, record->name, &files[i], root, error);
+      rc = download_file(pouch, record->name, &files[i], root, files[i].path,
+                         error);
       if (strcmp(files[i].path, "SYSTEM_PROMPT.md") == 0)
         instructions = 1;
+    } else if (strcmp(files[i].path, editor_config_name) == 0) {
+      rc = download_file(pouch, record->name, &files[i], root, "config.ini",
+                         error);
+      *saved = rc == CAI_OK;
     }
   }
   return rc == CAI_OK && !instructions
@@ -1271,7 +1286,7 @@ static int export_package(agent_package *package, const char *selected,
   char *origin = NULL;
   int editing = edit_base != NULL;
   int credentials = !editing && package->options->include_credentials;
-  int root = -1, rc;
+  int root = -1, saved = 0, rc;
   rc = selected != NULL ? read_record(&package->repository, selected,
                                       &package->record, error)
                         : CAI_OK;
@@ -1282,7 +1297,7 @@ static int export_package(agent_package *package, const char *selected,
   if (rc == CAI_OK && selected != NULL) {
     rc = editing
              ? materialize_editor(&package->repository, &package->record, root,
-                                  error)
+                                  &saved, error)
              : materialize(&package->repository, &package->record, root, error);
     if (rc == CAI_OK)
       rc =
@@ -1296,7 +1311,7 @@ static int export_package(agent_package *package, const char *selected,
         NULL, target, package->options->environment, &parsed, error);
   if (rc == CAI_OK && config != NULL)
     rc = cai_config_load(parsed, config, origin, error);
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && !saved)
     rc = write_configuration(root, parsed, output_name, credentials, editing,
                              error);
   if (rc == CAI_OK && selected != NULL && credentials &&
@@ -1357,8 +1372,63 @@ static int retain_secret(void *context, const char *section, const char *key,
   return rc;
 }
 
+typedef struct agent_edit {
+  agent_package *package;
+  cai_config *original;
+  const char *path;
+} agent_edit;
+
+static int read_edited_configuration(void *context, cai_sink *redacted,
+                                     cai_error *error) {
+  agent_edit *edit = context;
+  agent_package *package = edit->package;
+  cai_source *source = NULL;
+  int rc = open_file_source(package->root, "config.ini", &source, NULL, error);
+  if (rc == CAI_OK)
+    rc = cai_config_load_redacted(package->configuration, source, edit->path,
+                                  redacted, error);
+  cai_source_close(source);
+  return rc;
+}
+
+static int save_edited_configuration(agent_edit *edit, lc_lease *lease,
+                                     cai_error *error) {
+  agent_package *package = edit->package;
+  cai_config *config = package->configuration;
+  cai_source *source = NULL;
+  const char *edited_name;
+  char canonical[65];
+  /* The parser streams the safe editor copy and loads the effective settings
+   * from the same bytes. Both attachments commit under this lease. */
+  int rc = cai_cli_stream_source(read_edited_configuration, edit, NULL, &source,
+                                 error);
+  if (rc == CAI_OK)
+    rc = attach_source(package, lease, editor_config_name, source, 0600, error);
+  if (rc == CAI_OK)
+    rc = cai_config_visit(config, validate_setting, NULL, error);
+  if (rc == CAI_OK) {
+    edited_name = cai_config_get(config, "agent", "name");
+    rc = cai_cli_agent_name(edited_name != NULL && *edited_name
+                                ? edited_name
+                                : package->expected_name,
+                            canonical, error);
+    if (rc == CAI_OK && strcmp(canonical, package->expected_name) != 0)
+      rc = invalid(error, "--edit-agent keeps its name; use --build and --make "
+                          "to create a named copy");
+  }
+  if (rc == CAI_OK)
+    rc = cai_config_visit(edit->original, retain_secret, config, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_stream_source(cai_cli_agent_configuration_write, config, NULL,
+                               &source, error);
+  return rc == CAI_OK
+             ? attach_source(package, lease, "config.ini", source, 0600, error)
+             : rc;
+}
+
 static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
-  agent_package *package = context;
+  agent_edit *edit = context;
+  agent_package *package = edit->package;
   agent_record *record = &package->record;
   cai_source *source = NULL;
   lonejson_error json_error;
@@ -1375,13 +1445,14 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
                                             &json_error) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &json_error);
   cai_source_close(source);
-  source = NULL;
   if (rc == CAI_OK &&
       (strcmp(record->name, package->expected_name) != 0 ||
        strcmp(record->revision, package->expected_revision) != 0))
     rc = invalid(
         error,
         "agent changed while editing; reopen --edit-agent to resolve it");
+  if (rc == CAI_OK)
+    rc = save_edited_configuration(edit, lease, error);
   if (rc == CAI_OK && !package->global_text) {
     agent_file *files = record->files.items;
     lc_attachment_selector selector = {0};
@@ -1402,11 +1473,6 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
     }
   }
   if (rc == CAI_OK)
-    rc = cai_cli_stream_source(cai_cli_agent_configuration_write,
-                               package->configuration, NULL, &source, error);
-  if (rc == CAI_OK)
-    rc = attach_source(package, lease, "config.ini", source, 0600, error);
-  if (rc == CAI_OK)
     rc = attach_file(package, lease, "SYSTEM_PROMPT.md", error);
   if (rc == CAI_OK && package->global_text)
     rc = attach_file(package, lease, "AGENTS.md", error);
@@ -1426,10 +1492,8 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
                                       "AGENTS.md"};
   const char *temporary =
       cai_environment_get(package->options->environment, "TMPDIR");
-  const char *edited_name;
   char *tree = NULL, *parent = NULL, *paths[3] = {NULL, NULL, NULL};
-  cai_config *original = NULL;
-  char canonical[65];
+  agent_edit edit = {0};
   struct stat status;
   size_t i;
   int parent_fd = -1, rc = CAI_OK, has_text = 0;
@@ -1459,7 +1523,8 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "open agent edit parent");
     goto done;
   }
-  rc = export_package(package, name, tree, name, &original, error);
+  edit.package = package;
+  rc = export_package(package, name, tree, name, &edit.original, error);
   if (rc == CAI_OK) {
     strcpy(package->expected_name, name);
     strcpy(package->expected_revision, package->record.revision);
@@ -1484,28 +1549,9 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
                             (const char *const *)paths, 3U, stop_fd, stop,
                             context, error);
   if (rc == CAI_OK)
-    rc = cai_cli_agent_source_configuration(paths[0], tree,
+    rc = cai_cli_agent_source_configuration(NULL, tree,
                                             package->options->environment,
                                             &package->configuration, error);
-  if (rc == CAI_OK)
-    rc =
-        cai_config_visit(package->configuration, validate_setting, NULL, error);
-  /* The attachment is serialized directly from the merged configuration.
-   * Omitted secrets exist only in memory until publication checks the revision.
-   */
-  if (rc == CAI_OK)
-    rc = cai_config_visit(original, retain_secret, package->configuration,
-                          error);
-  cai_config_close(original);
-  if (rc == CAI_OK) {
-    edited_name = cai_config_get(package->configuration, "agent", "name");
-    rc = cai_cli_agent_name(edited_name != NULL && *edited_name ? edited_name
-                                                                : name,
-                            canonical, error);
-    if (rc == CAI_OK && strcmp(canonical, name) != 0)
-      rc = invalid(error, "--edit-agent keeps its name; use --build and --make "
-                          "to create a named copy");
-  }
   if (rc == CAI_OK)
     rc = text_file(package->root, "SYSTEM_PROMPT.md", 1, &has_text, error);
   if (rc == CAI_OK)
@@ -1513,12 +1559,14 @@ static int edit_package(agent_package *package, const char *name, int stop_fd,
   package->global_text = has_text;
   if (rc == CAI_OK && stop != NULL && stop(context))
     rc = cai_cli_error(error, CAI_ERR_CANCELLED, "agent edit cancelled");
+  edit.path = paths[0];
   if (rc == CAI_OK)
     rc = cai_cli_pouch_agent_publish(&package->repository, name, 1,
-                                     edit_publish, package, error);
+                                     edit_publish, &edit, error);
   if (rc == CAI_OK && printf("Updated agent %s.\n", name) < 0)
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write agent edit result");
 done:
+  cai_config_close(edit.original);
   if (parent_fd >= 0) {
     if (cai_cli_remove_at(parent_fd, strrchr(tree, '/') + 1U) != 0)
       rc = cai_cli_error(

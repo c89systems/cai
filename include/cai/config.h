@@ -159,6 +159,13 @@ int cai_config_visit(const cai_config *, cai_config_entry_fn, void *context,
  * origin labels diagnostics and supplies the base for relative paths. */
 int cai_config_load(cai_config *self, cai_source *source, const char *origin,
                     cai_error *error);
+/** Load with the same rules and optionally copy the source to a borrowed sink.
+ * Replace explicit CAI_CONFIG_SECRET assignments with commented blank slots.
+ * The parsed configuration keeps their values. Other source text is copied
+ * verbatim. A failed load may have written a partial copy to the sink. */
+int cai_config_load_redacted(cai_config *self, cai_source *source,
+                             const char *origin, cai_sink *redacted,
+                             cai_error *error);
 /** Explicit regular-file read, with the same transaction/origin semantics.
  * Directories, devices and FIFOs are rejected without blocking. */
 int cai_config_load_file(cai_config *self, const char *path, cai_error *error);
