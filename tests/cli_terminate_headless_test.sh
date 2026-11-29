@@ -36,7 +36,7 @@ contains "$root/stdout" 'Workspace server stopped.'
 [[ ! -e "$runtime_root/ws-$workspace_id.sock" ]]
 wait "$first_pid"; first_pid=
 kill -0 "$second_pid"
-[[ ! -d "$root/control-only/pouch" && $(requests) == 0 ]]
+[[ ! -e "$root/control-only/pouch" && $(requests) == 0 ]]
 cp "$root/stale.info" "$runtime_root/ws-$workspace_id.info"
 chmod 600 "$runtime_root/ws-$workspace_id.info"
 # Prepare a crash-left socket inode, with no listening process. Bash owns all

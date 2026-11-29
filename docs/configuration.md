@@ -18,7 +18,17 @@ cai --home ./agent-home
 CAI uses XDG locations by default. `--home` groups configuration, state, cache,
 data and runtime paths under one root. Explicit path settings take precedence.
 Named stores can route sessions, agents, messaging and context separately.
-Application storage defaults to a local encrypted Pouch. [Session journals](journal.md)
+Application storage defaults to an encrypted Pouch file at `state_dir/pouch`.
+The encryption key and CAI's ownership locks live beside it. A local Pouch
+file needs one filesystem link so every process uses the same locks.
+[Session journals](journal.md)
+
+Back up a legacy Pouch directory and its key before trying an in-place migration.
+Close clients using the directory first. CAI with liblockdc 0.33.0 converts
+eligible multifile stores at the same path. Set `disable_migration=true` on the
+Pouch endpoint to defer conversion. Single-file stores created during the
+0.32.0 trial still require the 0.32.0 build to read or export their data.
+[Pouch upgrade and recovery](https://github.com/c89systems/liblockdc/blob/v0.33.0/docs/pouch-storage.md#upgrade-a-multifile-root)
 
 ## Workspace approval
 

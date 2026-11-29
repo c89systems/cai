@@ -33,7 +33,7 @@ static int lease_guard_open(cai_cli_pouch *pouch, const char *ns,
   if (ns == NULL || key == NULL || ns[0] == '\0' || key[0] == '\0')
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "metadata namespace and key are required");
-  if (pouch->root_directory[0] == '\0')
+  if (pouch->root_path[0] == '\0')
     return CAI_OK; /* Remote state uses the server's lease policy. */
   hash = EVP_MD_CTX_new();
   if (hash == NULL)
@@ -53,8 +53,7 @@ static int lease_guard_open(cai_cli_pouch *pouch, const char *ns,
   if (guard == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate metadata lease guard");
   guard->fd = -1;
-  root = open(pouch->root_directory,
-              O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  root = guard_root_open(pouch->root_path);
   directory = root < 0 ? -1 : session_private_directory(root, ".lease-guards");
   if (root >= 0)
     close(root);

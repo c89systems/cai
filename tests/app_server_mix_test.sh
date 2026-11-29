@@ -9,4 +9,4 @@ export CAI_TEST_SERVER_RUNTIME="$runtime_root"
 plan '{"plan":["SURVIVING OWNER WORKS"]}'
 run -N; ok
 [[ ! -s "$root/stdout" && $(requests) == 1 ]]
-jq -se 'map(select(.sys == "storage.pouch" and .msg == "open")) | length == 1' "$root/mixed.jsonl" >/dev/null
+jq -se 'map(select(.msg == "cai.storage.client.opened" and .backend == "pouch")) | length == 1' "$root/mixed.jsonl" >/dev/null

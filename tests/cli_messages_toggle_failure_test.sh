@@ -11,7 +11,7 @@ expect 'incoming queue.'
 tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/hint"
 absent "$root/hint" '`/queue on`'
 grep -Eq $'\033\\[[0-9;]*m/queue on\033\\[0m' "$term/raw"
-send '/status\r'; expect 'Message queue'; expect 'disabled'
+send '/status\r'; expect_table 1 'Message queue'; expect 'disabled'
 send '/queue on\r'; expect 'Message queue: toggle-recovery'
 send '/queue\r'; expect 'Message queue: toggle-recovery'
 tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/queue"

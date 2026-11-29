@@ -38,6 +38,122 @@ static int session_private_directory(int parent, const char *name) {
   }
   return fd;
 }
+
+/* Derive the lock directory from the canonical root so store aliases and
+ * separate CAI state directories still coordinate with each other. */
+static int guard_root_open(const char *root) {
+  static const char suffix[] = ".cai-locks";
+  size_t length = strlen(root);
+  char *path = malloc(length + sizeof(suffix));
+  int fd;
+  if (path == NULL)
+    return -1;
+  memcpy(path, root, length);
+  memcpy(path + length, suffix, sizeof(suffix));
+  fd = session_private_directory(AT_FDCWD, path);
+  free(path);
+  return fd;
+}
+
+/* 0.31 readers and writers hold a POSIX lock on writer-mode.lock for their
+ * lifetime. Move only CAI's lock directories under exclusive ownership.
+ * The SDK then obtains its own exclusive lock before migrating any data. */
+static int relocate_legacy_guards(const char *root, cai_error *error) {
+  static const char *const names[] = {".session-locks", ".lease-guards"};
+  char staging[sizeof("legacy-") + LC_XID_STRING_SIZE], xid[LC_XID_STRING_SIZE];
+  char *canonical = realpath(root, NULL);
+  struct stat status;
+  struct flock lock = {0};
+  lc_error local;
+  int source = -1, writer = -1, sidecar = -1, destination = -1;
+  int present[2] = {0}, collision = 0, rc = CAI_OK;
+  size_t i;
+  if (canonical != NULL)
+    source = open(canonical, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (source >= 0)
+    writer = openat(source, "writer-mode.lock",
+                    O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (writer < 0 || fstat(writer, &status) != 0 || !S_ISREG(status.st_mode) ||
+      status.st_nlink != 1 || status.st_uid != geteuid()) {
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "cannot verify legacy Pouch writer lock");
+    goto done;
+  }
+  lock.l_type = F_WRLCK;
+  lock.l_whence = SEEK_SET;
+  if (fcntl(writer, F_SETLK, &lock) != 0) {
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "close all legacy Pouch clients before upgrading");
+    goto done;
+  }
+  for (i = 0U; i < sizeof(names) / sizeof(names[0]); ++i) {
+    if (fstatat(source, names[i], &status, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT)
+        continue;
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "inspect legacy CAI locks");
+      goto done;
+    }
+    if (!S_ISDIR(status.st_mode) || status.st_uid != geteuid() ||
+        (status.st_mode & 077U) != 0U) {
+      rc = cai_cli_error(error, CAI_ERR_INVALID,
+                         "legacy CAI locks must be in private directories");
+      goto done;
+    }
+    present[i] = 1;
+  }
+  if (!present[0] && !present[1])
+    goto done;
+  sidecar = guard_root_open(canonical);
+  if (sidecar < 0) {
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
+                       "open private CAI lock directory beside Pouch");
+    goto done;
+  }
+  destination = sidecar;
+  for (i = 0U; i < sizeof(names) / sizeof(names[0]); ++i) {
+    if (!present[i])
+      continue;
+    if (fstatat(sidecar, names[i], &status, AT_SYMLINK_NOFOLLOW) == 0)
+      collision = 1;
+    else if (errno != ENOENT) {
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "inspect moved CAI locks");
+      goto done;
+    }
+  }
+  if (collision) {
+    /* A legacy client can recreate its locks after an interrupted upgrade.
+     * Keep both sets without overwriting anything from a prior attempt. */
+    lc_error_init(&local);
+    if (lc_xid_new(xid, &local) != LC_OK)
+      rc = cai_cli_lc_error(error, &local);
+    lc_error_cleanup(&local);
+    if (rc != CAI_OK)
+      goto done;
+    snprintf(staging, sizeof(staging), "legacy-%s", xid);
+    if (mkdirat(sidecar, staging, 0700) != 0 ||
+        (destination = session_private_directory(sidecar, staging)) < 0) {
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "stage legacy CAI locks");
+      goto done;
+    }
+  }
+  for (i = 0U; i < sizeof(names) / sizeof(names[0]); ++i) {
+    if (present[i] && renameat(source, names[i], destination, names[i]) != 0) {
+      rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "move legacy CAI locks");
+      break;
+    }
+  }
+done:
+  if (destination >= 0 && destination != sidecar)
+    close(destination);
+  if (sidecar >= 0)
+    close(sidecar);
+  if (writer >= 0)
+    close(writer);
+  if (source >= 0)
+    close(source);
+  free(canonical);
+  return rc;
+}
 static void session_guard_close(cai_cli_session_guard *guard) {
   if (guard == NULL)
     return;
@@ -60,7 +176,7 @@ static int session_guard_open(cai_cli_pouch *pouch, const char *id,
     *busy = 0;
   if (!session_component(id) || strlen(id) >= CAI_AGENT_SESSION_ID_MAX)
     return cai_cli_error(error, CAI_ERR_INVALID, "unsafe session identity");
-  if (pouch->root_directory[0] == '\0')
+  if (pouch->root_path[0] == '\0')
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "Session use and deletion require Pouch");
   rc = latest_key(pouch->sessions_namespace, namespace_key, error);
@@ -71,8 +187,7 @@ static int session_guard_open(cai_cli_pouch *pouch, const char *id,
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate session lock");
   guard->directory = guard->registry = guard->session = -1;
   strcpy(guard->id, id);
-  root = open(pouch->root_directory,
-              O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  root = guard_root_open(pouch->root_path);
   directory = root < 0 ? -1 : session_private_directory(root, ".session-locks");
   if (root >= 0)
     close(root);

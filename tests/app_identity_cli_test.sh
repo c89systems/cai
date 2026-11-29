@@ -72,7 +72,7 @@ base+=(--state-dir "$root/flags/state" --cache-dir "$root/flags/cache"
        --messages-namespace flags.messages-explicit --queue-prefix dispatch)
 plan '{"plan":["FLAG OVERRIDES"]}'
 run -Nni 'forwarded roots'; ok
-[[ -f "$root/flags/key" && -d "$root/flags/state/pouch" && -d "$root/flags/clipboard" ]]
+[[ -f "$root/flags/key" && -f "$root/flags/state/pouch" && -d "$root/flags/clipboard" ]]
 run --list-all; ok
 id=$(awk 'NR == 1 {print $1}' "$root/stdout")
 run --export "$id"; ok

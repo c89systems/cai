@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Damage only a disposable store's derived index, never authoritative records.
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
 plan '{"plan":["DURABLE SESSION ANSWER"]}'
@@ -8,92 +7,56 @@ run --list-all; ok
 cp "$root/stdout" "$root/list"
 id=$(awk 'NR == 1 {print $1}' "$root/list")
 [[ -n "$id" ]]
-logfile="$root/cache/cai/$id.log"
-manifest="$root/state/cai/pouch/namespaces/cai.sessions/index/query.manifest"
+store="$root/state/cai/pouch"
 key="$root/state/cai/pouch.key"
-[[ -s "$manifest" ]]
+[[ -f "$store" && -s "$key" ]]
 cp "$key" "$root/original-key"
-for mode in missing empty malformed; do
+run --state-dir "$root/other-store" --list; ok
+cmp -s "$key" "$root/other-store/pouch.key" && fail 'Different stores must have different keys'
+
+# Distinct hard-link paths would give one store conflicting CAI lock directories.
+ln "$store" "$root/hard-link"
+run --lockd "pouch://$root/hard-link" --list-all; bad
+contains "$root/stderr" 'Pouch file must have one filesystem link'
+[[ ! -e "$root/hard-link.cai-locks" ]]
+rm "$root/hard-link"
+run --list-all; ok; cmp "$root/stdout" "$root/list"
+
+# Refuse access with the wrong key and recover the session with the correct
+# key without replacing the container or generating another key.
+identity=$(stat -c '%d:%i' "$store")
+for mode in missing malformed wrong; do
   case "$mode" in
-    missing) rm "$manifest" ;;
-    empty) : >"$manifest" ;;
-    malformed) printf 'interrupted derived index\n' >"$manifest" ;;
+    missing) mv "$key" "$root/displaced-key" ;;
+    malformed) printf 'invalid key\n' >"$key" ;;
+    wrong) cp "$root/other-store/pouch.key" "$key" ;;
   esac
+  run --list-all; bad
+  contains "$root/stderr" 'key'
+  [[ $(stat -c '%d:%i' "$store") == "$identity" ]]
+  if [[ "$mode" == missing ]]; then
+    [[ ! -e "$key" ]]
+    mv "$root/displaced-key" "$key"
+  else
+    cp "$root/original-key" "$key"
+    chmod 600 "$key"
+  fi
   run --list-all; ok
   cmp "$root/stdout" "$root/list"
   cmp "$key" "$root/original-key"
-  [[ -s "$manifest" ]]
-  # Recovery must install a readable index; the warning must not recur.
-  run --list-all; ok
-  cmp "$root/stdout" "$root/list"
-  absent "$root/stderr" cache.load.index.error
 done
 run --export "$id"; ok
 contains "$root/data/cai/exports/$id/$id.md" 'DURABLE SESSION ANSWER'
 contains "$root/data/cai/exports/$id/$id.jsonl" 'durable session prompt'
-plan '{"plan":["RESUMED AFTER INDEX RECOVERY"]}'
-run -ni 'continue after recovering the index'; ok
-contains "$root/stdout" 'RESUMED AFTER INDEX RECOVERY'
-tail -1 "$root/peer/requests.jsonl" >"$root/request"
-contains "$root/request" 'durable session prompt'
-contains "$root/request" 'DURABLE SESSION ANSWER'
-# Auto-resume followed immediately by /quit must complete recovery without
-# a user prompt, /resume listing, or a commit-producing model turn.
 count=$(requests)
-# An unusable derived-index path must report the repair failure without
-# preventing direct auto-resume of the intact session.
-rm "$manifest"
-mkdir "$manifest"
-offset=$(wc -c <"$logfile")
 terminal_start
-expect 'RESUMED AFTER INDEX RECOVERY'
-terminal_close
-tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-contains "$root/restart.log" 'Session search index recovery failed'
-rmdir "$manifest"
-printf 'interrupted derived index\n' >"$manifest"
-for mode in missing empty malformed; do
-  case "$mode" in
-    missing) rm "$manifest" ;;
-    empty) : >"$manifest" ;;
-    malformed) printf 'interrupted derived index\n' >"$manifest" ;;
-  esac
-  terminal_start
-  expect 'RESUMED AFTER INDEX RECOVERY'
-  terminal_close
-  [[ -s "$manifest" ]]
-  if [[ "$mode" == malformed ]]; then absent "$manifest" 'interrupted derived index'; fi
-  for restart in 1 2; do
-    offset=$(wc -c <"$logfile")
-    terminal_start
-    expect 'RESUMED AFTER INDEX RECOVERY'
-    terminal_close
-    tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-    absent "$root/restart.log" 'Session search index recovery failed'
-  done
-done
-terminal_start
+expect 'DURABLE SESSION ANSWER'
 send '/resume\r'; expect "$id"
 terminal_close
 [[ $(requests) == "$count" ]]
-run --list-all; ok
-absent "$root/stderr" cache.load.index.error
-cmp "$key" "$root/original-key"
-# Auto-resume reads the workspace lookup directly too. Repair its derived
-# index during open rather than waiting for a later indexed query or prompt.
-manifest="$root/state/cai/pouch/namespaces/cai.scopes/index/query.manifest"
-[[ -s "$manifest" ]]
-printf 'interrupted workspace index\n' >"$manifest"
-terminal_start
-expect 'RESUMED AFTER INDEX RECOVERY'
-terminal_close
-[[ -s "$manifest" ]]
-absent "$manifest" 'interrupted workspace index'
-offset=$(wc -c <"$logfile")
-terminal_start
-expect 'RESUMED AFTER INDEX RECOVERY'
-terminal_close
-tail -c +$((offset+1)) "$logfile" >"$root/restart.log"
-absent "$root/restart.log" 'Session search index recovery failed'
-[[ $(requests) == "$count" ]]
-cmp "$key" "$root/original-key"
+plan '{"plan":["RESUMED AFTER RECOVERY"]}'
+run -ni 'continue after recovering the key'; ok
+contains "$root/stdout" 'RESUMED AFTER RECOVERY'
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+contains "$root/request" 'durable session prompt'
+contains "$root/request" 'DURABLE SESSION ANSWER'

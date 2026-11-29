@@ -85,7 +85,7 @@ typedef struct cai_cli_pouch {
   char state_directory[PATH_MAX];
   char config_directory[PATH_MAX];
   char key_path[PATH_MAX];
-  char root_directory[PATH_MAX];
+  char root_path[PATH_MAX];
   struct cai_cli_session_guard *use_guard;
   int capture_session;
   /* Sparse, transient sequence -> native collection-position hints. No text,

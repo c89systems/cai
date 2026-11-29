@@ -96,37 +96,6 @@ static void write_document(cai_cli_pouch *pouch, const char *key,
   assert(release(lease, CAI_OK, error) == CAI_OK);
 }
 
-/* A published manifest proves snapshot completion, rather than just worker
- * liveness or a temporary snapshot file. */
-static void wait_snapshot(cai_cli_pouch *pouch) {
-  char path[PATH_MAX], line[512];
-  struct timespec start, now, delay;
-  FILE *file;
-  int published;
-  assert(snprintf(path, sizeof(path),
-                  "%s/pouch/namespaces/cai.sessions/manifest",
-                  pouch->state_directory) < (int)sizeof(path));
-  assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
-  delay.tv_sec = 0;
-  delay.tv_nsec = 10000000L;
-  for (;;) {
-    file = fopen(path, "r");
-    assert(file != NULL);
-    published = 0;
-    while (fgets(line, sizeof(line), file) != NULL) {
-      if (strncmp(line, "snapshot=", 9U) == 0 &&
-          strncmp(line + 9, "snapshot-", 9U) == 0)
-        published = 1;
-    }
-    assert(fclose(file) == 0);
-    if (published)
-      return;
-    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
-    assert(now.tv_sec - start.tv_sec < 20);
-    (void)nanosleep(&delay, NULL);
-  }
-}
-
 int main(int argc, char **argv) {
   cai_cli_pouch pouch;
   cai_cli_options options;
@@ -134,6 +103,7 @@ int main(int argc, char **argv) {
   cai_source *source;
   lc_lease *lease = NULL;
   char endpoint[PATH_MAX + 160];
+  struct stat container;
   size_t offset;
   int i;
   assert(argc == 2 && argv[1][0] == '/');
@@ -145,8 +115,7 @@ int main(int argc, char **argv) {
   cai_error_init(&error);
   memset(&options, 0, sizeof(options));
   options.lockd = endpoint;
-  /* This fixture deliberately crosses the SDK's physical 64 MiB trigger.
-   * Compression is independently exercised by the journal round-trip test. */
+  /* Incompressible-at-rest writes make reuse observable in file capacity. */
   options.disable_compression = 1;
   assert(cai_cli_pouch_open_options(&pouch, &options, NULL, &error) == CAI_OK);
   source = document_source(&offset, &error);
@@ -155,15 +124,18 @@ int main(int argc, char **argv) {
   assert(update(lease, source, &error) == CAI_OK);
   assert(release(lease, CAI_OK, &error) == CAI_OK);
   cai_source_close(source);
-  /* Keep a large live span in the candidate segments so the snapshot copies
-   * multiple chunks, alongside the real session's small live records. */
+  /* Keep large live spans alongside the real session's small live records. */
   write_document(&pouch, "large-live", &error);
-  /* Public settings do not expose the compaction byte threshold. Cross the
-   * real 64 MiB threshold with bounded streamed input and small segments.
-   * The hidden fixture document leaves session listings unchanged. */
-  for (i = 0; i < 10; i++)
+  /* Replacing the same object leaves one live version. The container retains
+   * capacity, so check reuse under churn instead of waiting for it to shrink.
+   */
+  for (i = 0; i < 24; i++)
     write_document(&pouch, "compaction-fixture", &error);
-  wait_snapshot(&pouch);
+  assert(stat(pouch.root_path, &container) == 0 && S_ISREG(container.st_mode));
+  fprintf(stderr, "Container capacity after 24 replacements: %lld bytes\n",
+          (long long)container.st_size);
+  assert(container.st_size > 0 &&
+         (uint64_t)container.st_size < 24U * (uint64_t)DOCUMENT_BYTES);
   cai_cli_pouch_close(&pouch);
   assert(cai_cli_pouch_open_options(&pouch, &options, NULL, &error) == CAI_OK);
   source = NULL;
@@ -180,6 +152,6 @@ int main(int argc, char **argv) {
   verify_document(source, &error);
   cai_cli_pouch_close(&pouch);
   cai_error_cleanup(&error);
-  puts("Encrypted background snapshot and reopened payloads verified");
+  puts("Encrypted capacity reuse and reopened payloads verified");
   return 0;
 }

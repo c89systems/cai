@@ -65,20 +65,38 @@ static int same_pouch_options(const char *a, const char *b) {
   return na == nb && memcmp(a, b, na) == 0;
 }
 
+static int relocate_legacy_guards(const char *, cai_error *);
+
+static int legacy_guards_block_migration(const lc_error *error) {
+  const char *entry =
+      error->detail != NULL ? strrchr(error->detail, '/') : NULL;
+  return error->server_code != NULL &&
+         strcmp(error->server_code, "pouch_migration_layout") == 0 &&
+         entry != NULL &&
+         (strcmp(entry + 1, ".session-locks") == 0 ||
+          strcmp(entry + 1, ".lease-guards") == 0);
+}
+
 static int shared_client_open(cai_cli_pouch *pouch,
                               const lc_client_config *config, const char *root,
                               int local, const char *client_pem,
                               cai_error *error) {
   cai_cli_pouch_client *entry;
-  struct stat directory, key;
+  struct stat storage, key;
   lc_error detail;
   int exists, rc;
   pthread_mutex_lock(&clients_lock);
-  exists = local && stat(root, &directory) == 0;
+  exists = local && stat(root, &storage) == 0;
+  if (exists && S_ISREG(storage.st_mode) && storage.st_nlink != 1) {
+    pthread_mutex_unlock(&clients_lock);
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "Pouch file must have one filesystem link for CAI "
+                         "ownership locks");
+  }
   for (entry = clients; entry != NULL; entry = entry->next) {
     if (entry->local != local ||
-        (local ? !exists || entry->device != directory.st_dev ||
-                     entry->inode != directory.st_ino
+        (local ? !exists || entry->device != storage.st_dev ||
+                     entry->inode != storage.st_ino
                : strcmp(entry->endpoint, config->endpoints[0]) != 0))
       continue;
     if ((local &&
@@ -123,10 +141,20 @@ static int shared_client_open(cai_cli_pouch *pouch,
   }
   lc_error_init(&detail);
   rc = lc_client_open(config, &entry->client, &detail);
-  rc = rc == LC_OK ? CAI_OK : cai_cli_lc_error(error, &detail);
+  if (rc != LC_OK && local && legacy_guards_block_migration(&detail)) {
+    rc = relocate_legacy_guards(root, error);
+    if (rc == CAI_OK) {
+      lc_error_cleanup(&detail);
+      lc_error_init(&detail);
+      rc = lc_client_open(config, &entry->client, &detail);
+      rc = rc == LC_OK ? CAI_OK : cai_cli_lc_error(error, &detail);
+    }
+  } else {
+    rc = rc == LC_OK ? CAI_OK : cai_cli_lc_error(error, &detail);
+  }
   lc_error_cleanup(&detail);
   if (rc == CAI_OK && local &&
-      (stat(root, &directory) != 0 || stat(pouch->key_path, &key) != 0)) {
+      (stat(root, &storage) != 0 || stat(pouch->key_path, &key) != 0)) {
     char message[1200];
     snprintf(message, sizeof(message),
              "identify opened pouch root %s and key %s: %s", root,
@@ -146,8 +174,8 @@ static int shared_client_open(cai_cli_pouch *pouch,
   entry->compression =
       local && strcmp(config->pouch_settings->compression, "zlib") == 0;
   if (local) {
-    entry->device = directory.st_dev;
-    entry->inode = directory.st_ino;
+    entry->device = storage.st_dev;
+    entry->inode = storage.st_ino;
     entry->key_device = key.st_dev;
     entry->key_inode = key.st_ino;
   }
@@ -158,6 +186,9 @@ static int shared_client_open(cai_cli_pouch *pouch,
   pouch->connection = entry;
   pouch->sessions = entry->client;
   pthread_mutex_unlock(&clients_lock);
+  if (config->logger != NULL)
+    config->logger->debugf(config->logger, "cai.storage.client.opened",
+                           "backend=%s", local ? "pouch" : "http");
   return CAI_OK;
 }
 
@@ -2958,7 +2989,7 @@ static int cai_cli_pouch_open_options_with_scratch(
     cai_cli_pouch_close(pouch);
     return rc;
   }
-  if (local_pouch && realpath(scratch->root, pouch->root_directory) == NULL) {
+  if (local_pouch && realpath(scratch->root, pouch->root_path) == NULL) {
     cai_cli_pouch_close(pouch);
     return cai_cli_error(error, CAI_ERR_TRANSPORT, "resolve shared Pouch root");
   }

@@ -31,7 +31,7 @@ table_contains /dev/stdin 1 'Reasoning effort' <<<"$first"
 first_id=$(printf '%s\n' "$first" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
 [[ -n "$first_id" ]]
 grep -Eq "^[[:space:]]*1  $first_id  [0-9]{6}Z([A-Z]{3}[0-9]{2})?  " <<<"$first"
-[[ -f "$fixture/state/cai/pouch.key" && -d "$fixture/state/cai/pouch" ]]
+[[ -f "$fixture/state/cai/pouch.key" && -f "$fixture/state/cai/pouch" ]]
 [[ ! -d "$fixture/state/cai/sessions" && ! -f "$fixture/state/cai/auth.json" ]]
 
 "$cli" --export "$first_id" -C "$fixture/work-a" >/dev/null

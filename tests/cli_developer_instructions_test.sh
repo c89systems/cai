@@ -18,7 +18,7 @@ printf '[agent]\ndeveloper_instructions_file=agent.md\n[review]\ndeveloper_instr
 absent "$root/dump/deep/cai_developer_instructions.md" '{{agent_'
 absent "$root/dump/deep/cai_developer_instructions.md" '# CAI agent-mode'
 contains "$root/dump/deep/cai_reviewer_instructions.md" 'You are cai, a code reviewer'
-[[ -d "$root/offline/state/pouch" && $(requests) == 0 ]]
+[[ -f "$root/offline/state/pouch" && $(requests) == 0 ]]
 "$cli" --no-config --home "$root/offline" -C "$work" -d "$root/default-dump"
 CAI_AGENT_MODEL=gpt-6.1-sol CAI_AGENT_REASONING_EFFORT=low "$cli" --no-config --home "$root/offline" -C "$work" -d "$root/env-dump"
 cmp "$root/default-dump/cai_developer_instructions.md" "$root/env-dump/cai_developer_instructions.md"
