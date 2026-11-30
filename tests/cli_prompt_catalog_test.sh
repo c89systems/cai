@@ -3,12 +3,11 @@ source "$(dirname "$0")/cli_test_common.sh"
 base=("$cli" --no-config -C "$work")
 run --dump-system-prompts "$root/catalog/deep" --identity 'Prompt Tester'; ok
 [[ ! -e "$root/state" && ! -e "$root/cache" ]]
-[[ $(find "$root/catalog/deep" -maxdepth 1 -name '*.md' | wc -l) -ge 6 ]]
 contains "$root/catalog/deep/gpt-6.1-sol.md" 'You are Prompt Tester'
 contains "$root/catalog/deep/gpt-6.2.md" 'You are Prompt Tester'
 contains "$root/catalog/deep/gpt-6.2.md" 'Frontend Design Guidance'
 contains "$root/catalog/deep/reviewer.md" 'You are Prompt Tester'
-contains "$root/catalog/deep/agent-builder.md" 'You are Prompt Tester'
+[[ ! -e "$root/catalog/deep/agent-builder.md" ]]
 absent "$root/catalog/deep/gpt-6.1-sol.md" '{{agent_identity}}'
 cp "$root/catalog/deep/gpt-6.1-sol.md" "$root/preserved.md"
 run --dump-system-prompts "$root/catalog/deep"; bad

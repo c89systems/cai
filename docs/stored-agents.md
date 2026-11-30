@@ -19,6 +19,9 @@ cai --make agents/engineer
 cai --use engineer -N
 ```
 
+The optional [CAI agent authoring skill](../examples/skills/cai-agent-authoring/SKILL.md)
+uses the same package commands.
+
 ## Editing lifecycle
 
 `cai --edit-agent NAME` opens editable text in the local editor and publishes

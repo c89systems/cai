@@ -115,15 +115,16 @@ contains "$work/retained.md" second_AGENT_ORIGINAL
 contains "$work/retained.md" SECOND_AGENT_REVISED
 absent "$work/retained.md" agent-activation-private-key
 absent "$work/retained.jsonl" agent-activation-private-key
+before=$(requests)
+send '/builder\r'; expect 'Unknown command'
+send '/use\r'; expect 'first is active'
+[[ $(current_session_id) == "$id" ]]
+[[ $(requests) == "$before" ]]
 terminal_close
 
-# The builder mode is also a backend-owned activation on an existing owner.
-plan '{"plan":["LIVE_BUILDER_REPLY"]}'
-run --builder -ni 'help build a new agent'; ok
-last_request
-contains "$root/request" 'helping the user build a complete stored agent'
-contains "$root/request" ACTIVATION_OPAQUE_CONTEXT
-[[ $(current_session_id) == "$id" ]]
+run --builder -Nn; bad
+contains "$root/stderr" 'unknown option'
+[[ $(requests) == "$before" ]]
 kill -TERM "$owner_pid"
 wait "$owner_pid"
 owner_pid=

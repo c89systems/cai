@@ -44,7 +44,6 @@ typedef struct cai_cli_options {
   const char *agent_build, *agent_make, *agent_dump, *agent_dump_all;
   const char *agent_edit;
   const char *dump_system_prompts;
-  int agent_builder;
   const char *agent_auth_import;
   int include_credentials;
   const char *context_store, *context_namespace, *context_export;

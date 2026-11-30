@@ -2814,7 +2814,7 @@ static int cli_select_startup(void *context, const char *selector,
       strcmp(id, cai_agent_runtime_session_id(state->runtime)) != 0)
     rc = cli_switch_session(state, id, 0, agent, error);
   else if (rc == CAI_OK && agent != NULL)
-    rc = cli_change_agent(state, agent, 0, error);
+    rc = cli_change_agent(state, agent, error);
   return rc;
 }
 static int cli_reasoning_tool_command(cli_state *state, const char *arg,
@@ -4108,30 +4108,28 @@ static int cli_handle_command(cli_state *state, const char *line,
   int rc;
   *handled = 1;
   if (strcmp(line, "/use") == 0 || strncmp(line, "/use ", 5U) == 0 ||
-      strncmp(line, "/use\t", 5U) == 0 || strcmp(line, "/builder") == 0) {
+      strncmp(line, "/use\t", 5U) == 0) {
     char message[256];
     char *selected;
     size_t length;
-    int builder = strcmp(line, "/builder") == 0;
-    arg = builder ? state->pouch.active_agent_name : line + 4U;
+    arg = line + 4U;
     arg += strspn(arg, " \t");
     length = strlen(arg);
     while (length != 0U &&
            (arg[length - 1U] == ' ' || arg[length - 1U] == '\t'))
       --length;
-    if (builder || length != 0U) {
+    if (length != 0U) {
       selected = strndup(arg, length);
       if (selected == NULL)
         return cai_cli_error(error, CAI_ERR_NOMEM, "copy selected agent name");
-      rc = cli_change_agent(state, selected, builder, error);
+      rc = cli_change_agent(state, selected, error);
       free(selected);
       if (rc != CAI_OK)
         return rc;
     }
-    snprintf(message, sizeof(message),
-             "Agent **%s** is active (revision `%s`)%s.",
-             state->pouch.active_agent_name, state->pouch.active_agent_revision,
-             state->options.agent_builder ? "; agent builder" : "");
+    snprintf(
+        message, sizeof(message), "Agent **%s** is active (revision `%s`).",
+        state->pouch.active_agent_name, state->pouch.active_agent_revision);
     return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
   }
   if (strncmp(line, "/history", 8U) == 0 &&

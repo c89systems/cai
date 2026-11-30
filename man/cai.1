@@ -1346,9 +1346,8 @@ using VISUAL, EDITOR or vi. The private temporary tree is removed on save,
 cancel and ordinary failure. Revision conflicts preserve the stored definition.
 Commenting out a visible credential keeps the full line in the private edit
 while disabling the assignment. Ordinary edits and dumps mask its value.
---builder and /builder use dedicated builder instructions and the same source
-publisher. --dump-system-prompts [DIR] exports the built-in model-profile,
-reviewer and builder instruction catalog, default prompts/.
+--dump-system-prompts [DIR] exports the built-in model-profile and reviewer
+instruction catalog, default prompts/.
 .PP
 Registry metadata is an ordinary lockd agent.NAME object in cai.agents;
 there is no agent.json file. CAI applies the agent's private configuration
@@ -1421,8 +1420,7 @@ these fields accept application-prefixed environment overrides. Agent model,
 reasoning, tools and presentation settings do not. Explicit provider API-key
 lookup, LOG_ settings and stored [env] assignments retain their own policies.
 No disk configuration is automatically generated or rewritten; --dump-config
-explicitly writes a template. Named-agent builders and resource packaging
-remain separate future work.
+explicitly writes a template.
 .PP
 Agent inference retries the provider code server_is_overloaded by default.
 The initial wait is 30 seconds, then 60, 120, and 240 seconds, capped at

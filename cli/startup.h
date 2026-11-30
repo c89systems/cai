@@ -7,7 +7,6 @@
  * transport, editor, runtime or configuration ownership belongs here. */
 typedef enum cai_cli_startup_stage {
   CAI_CLI_STARTUP_AGENT = 0,
-  CAI_CLI_STARTUP_BUILDER_MODE,
   CAI_CLI_STARTUP_MODEL,
   CAI_CLI_STARTUP_EFFORT,
   CAI_CLI_STARTUP_SUMMARY,
@@ -26,7 +25,6 @@ typedef enum cai_cli_startup_stage {
   CAI_CLI_STARTUP_REVIEW_AND_FIX,
   CAI_CLI_STARTUP_GOAL,
   CAI_CLI_STARTUP_REVIEW,
-  CAI_CLI_STARTUP_BUILDER,
   CAI_CLI_STARTUP_INSTRUCTIONS,
   CAI_CLI_STARTUP_DONE
 } cai_cli_startup_stage;

@@ -22,6 +22,4 @@ int cai_cli_dump_instructions(const cai_cli_options *, cai_error *);
 /** Export each distinct built-in profile and reviewer rubric. Does not load a
  * stored agent or apply instruction-file overrides. Existing files survive. */
 int cai_cli_dump_system_prompts(const cai_cli_options *, cai_error *);
-/** Built-in parent-only builder template; tools/discovery compose normally. */
-const char *cai_cli_builder_instructions(void);
 #endif

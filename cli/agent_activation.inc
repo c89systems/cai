@@ -35,8 +35,7 @@ static void cli_agent_temporary_options(cai_cli_options *next,
 }
 
 static int cli_agent_change_open(cli_state *state, const char *name,
-                                 int builder, cli_agent_change *change,
-                                 cai_error *error) {
+                                 cli_agent_change *change, cai_error *error) {
   cai_config *resolved = NULL;
   char canonical[65];
   size_t i;
@@ -85,7 +84,6 @@ static int cli_agent_change_open(cli_state *state, const char *name,
     goto done;
   }
   change->next_options.agent_use = change->next_options.source_agent_name;
-  change->next_options.agent_builder = builder;
   change->next_options.developer_instructions_override_file = NULL;
   change->next_options.review = change->next_options.review_and_fix = 0;
   change->next_options.non_interactive = 0;
@@ -140,7 +138,7 @@ static void cli_agent_change_install(cli_state *state, cli_agent_change *change,
          next ? change->next_revision : change->previous_revision);
 }
 
-static int cli_change_agent(cli_state *state, const char *name, int builder,
+static int cli_change_agent(cli_state *state, const char *name,
                             cai_error *error) {
   cli_agent_change *change = calloc(1U, sizeof(*change));
   int rc, installed = 0, detached = 0;
@@ -151,12 +149,11 @@ static int cli_change_agent(cli_state *state, const char *name, int builder,
                        "change agents outside an isolated review");
     goto done;
   }
-  rc = cli_agent_change_open(state, name, builder, change, error);
+  rc = cli_agent_change_open(state, name, change, error);
   if (rc != CAI_OK)
     goto done;
   if (strcmp(change->next_name, state->pouch.active_agent_name) == 0 &&
       strcmp(change->next_revision, state->pouch.active_agent_revision) == 0 &&
-      state->options.agent_builder == builder &&
       state->options.developer_instructions_override_file == NULL) {
     rc = CAI_OK;
     goto done;
@@ -287,7 +284,7 @@ static int cli_reopen_agent_session(cli_state *state, const char *id,
     }
     goto done;
   }
-  rc = cli_agent_change_open(state, name, 0, change, error);
+  rc = cli_agent_change_open(state, name, change, error);
   if (rc != CAI_OK)
     goto done;
   /* Restoring a session uses its saved request controls. Explicit controls

@@ -842,11 +842,6 @@
       "$<TARGET_FILE:cai_cli>")
     set_tests_properties(cai_cli_prompt_catalog PROPERTIES TIMEOUT 15
       LABELS "cli;local;offline")
-    add_test(NAME cai_cli_agent_builder COMMAND bash
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_agent_builder_test.sh"
-      "$<TARGET_FILE:cai_cli>")
-    set_tests_properties(cai_cli_agent_builder PROPERTIES TIMEOUT 30
-      LABELS "cli;local;offline")
     add_test(NAME cai_cli_agent_activation COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_agent_activation_test.sh"
       "$<TARGET_FILE:cai_cli>")

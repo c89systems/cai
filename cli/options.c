@@ -665,10 +665,6 @@ static int cli_read_options(int argc, char *const *argv,
       options->include_credentials = 1;
       continue;
     }
-    if (strcmp(flag, "--builder") == 0) {
-      options->agent_builder = 1;
-      continue;
-    }
     if (strcmp(flag, "-N") == 0 || strcmp(flag, "--new") == 0) {
       options->new_session = 1;
       continue;
@@ -1070,12 +1066,6 @@ int cai_cli_store_name_valid(const char *name) {
 int cai_cli_validate_options(cai_cli_options *options) {
   static const char *const providers[] = {"chatgpt", "openai", "openrouter",
                                           "berget",  "custom", NULL};
-  if (options->agent_builder && (options->review || options->review_and_fix ||
-                                 cai_cli_options_utility(options))) {
-    cai_cli_option_error(options, "--builder requires an ordinary agent run, "
-                                  "without review or utility modes");
-    return -1;
-  }
   if ((options->agent_build != NULL) + (options->agent_make != NULL) +
               (options->agent_dump != NULL) +
               (options->agent_dump_all != NULL) +
@@ -1099,12 +1089,12 @@ int cai_cli_validate_options(cai_cli_options *options) {
        options->agent_edit != NULL || options->dump_system_prompts != NULL) &&
       (options->headless || options->terminate_headless ||
        options->server != NULL || options->temporary || options->review ||
-       options->review_and_fix || options->agent_builder ||
-       options->instruction_count != 0U || options->goal != NULL ||
-       options->list || options->list_all || options->resume_list ||
-       options->resume_id != NULL || options->new_session ||
-       options->delete_id != NULL || options->delete_list ||
-       options->export_id != NULL || options->import_file != NULL ||
+       options->review_and_fix || options->instruction_count != 0U ||
+       options->goal != NULL || options->list || options->list_all ||
+       options->resume_list || options->resume_id != NULL ||
+       options->new_session || options->delete_id != NULL ||
+       options->delete_list || options->export_id != NULL ||
+       options->import_file != NULL ||
        options->dump_developer_instructions != NULL ||
        options->context_export != NULL || options->install_skill != NULL ||
        options->login || options->message != NULL || options->chrome_setup ||
@@ -1366,8 +1356,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
   if (options->output_type == NULL)
     options->output_type = "markdown";
   if (options->non_interactive && !options->review &&
-      !options->review_and_fix && !options->agent_builder &&
-      options->instruction_count == 0U && options->goal == NULL) {
+      !options->review_and_fix && options->instruction_count == 0U &&
+      options->goal == NULL) {
     cai_cli_option_error(
         options, "%s",
         "--non-interactive requires -i, --goal, or a review mode\n");
