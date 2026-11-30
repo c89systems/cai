@@ -36,27 +36,15 @@ cmp "$root/stdout" "$root/list"
 rm "$root/hard-link"
 run --list-all; ok; cmp "$root/stdout" "$root/list"
 
-# An obsolete sidecar is removed only after all clients release the store.
+# Opening a store ignores leftover CAI lock directories, even during use.
 terminal_start
 expect 'DURABLE SESSION ANSWER'
 mkdir -m 700 "$store.cai-locks" "$store.cai-locks/.lease-guards"
-touch "$store.cai-locks/.lease-guards/old-lock"
-run --list-all; bad
-contains "$root/stderr" 'close all Pouch clients before upgrading CAI locks'
-[[ -f "$store.cai-locks/.lease-guards/old-lock" ]]
-terminal_close
+printf 'obsolete lock' >"$store.cai-locks/.lease-guards/old-lock"
 run --list-all; ok
 cmp "$root/stdout" "$root/list"
-[[ ! -e "$store.cai-locks" ]]
-
-# A path masquerading as the old private lock directory stays untouched.
-mkdir "$root/keep"
-touch "$root/keep/marker"
-ln -s "$root/keep" "$store.cai-locks"
-run --list-all; bad
-contains "$root/stderr" 'obsolete CAI lock directory must be private'
-[[ -L "$store.cai-locks" && -f "$root/keep/marker" ]]
-rm "$store.cai-locks"
+[[ $(cat "$store.cai-locks/.lease-guards/old-lock") == 'obsolete lock' ]]
+terminal_close
 
 # Refuse access with the wrong key and recover the session with the correct
 # key without replacing the container or generating another key.

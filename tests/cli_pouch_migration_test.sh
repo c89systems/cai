@@ -47,15 +47,10 @@ contains "$root/stderr" 'close all legacy Pouch clients before upgrading'
 [[ -d "$store/.lease-guards" && -d "$store/.session-locks" ]]
 terminal_close
 
-# A previous migration could have staged some locks beside the legacy root.
-mkdir -m 700 "$store.cai-locks" "$store.cai-locks/.lease-guards"
-touch "$store.cai-locks/.lease-guards/old-lock"
-
 # Opting out leaves the same legacy store and guards available to 0.31.x.
 run --lockd "pouch://$store?disable_migration=true" --dump-agent legacy_agent; bad
 contains "$root/stderr" 'legacy pouch requires migration'
 [[ -d "$store/.lease-guards" && -d "$store/.session-locks" ]]
-[[ -f "$store.cai-locks/.lease-guards/old-lock" ]]
 base[0]="$legacy_cli"
 run --list-all; ok; cp "$root/stdout" "$root/list-before"
 run --export "$id"; ok

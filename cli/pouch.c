@@ -109,13 +109,6 @@ static int shared_client_open(cai_cli_pouch *pouch,
                          "pouch.key is missing for the existing encrypted "
                          "store; restore the original key");
   }
-  if (exists && (S_ISREG(storage.st_mode) || S_ISDIR(storage.st_mode))) {
-    rc = remove_legacy_sidecar(config, root, error);
-    if (rc != CAI_OK) {
-      pthread_mutex_unlock(&clients_lock);
-      return rc;
-    }
-  }
   entry = calloc(1U, sizeof(*entry));
   if (entry != NULL) {
     entry->endpoint = strdup(config->endpoints[0]);

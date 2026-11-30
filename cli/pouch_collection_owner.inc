@@ -12,8 +12,7 @@ typedef struct cai_cli_collection_owner {
 } cai_cli_collection_owner;
 
 /* CAI reserves this owner label on its event and prompt collections.
- * Older CAI builds used the same prefix followed by a 32-digit token. Their
- * lock directories are removed under exclusive store admission at upgrade. */
+ * Older CAI builds used the same prefix followed by a 32-digit token. */
 static int collection_owned_by_cai(const cai_cli_pouch *pouch,
                                    const char *observed) {
   size_t prefix = strlen(pouch->program_name);
