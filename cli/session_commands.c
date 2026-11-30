@@ -494,7 +494,7 @@ struct cai_cli_export {
   cai_cli_journal_view *view;
   lc_collection_head_res head;
   char workspace[PATH_MAX], paths[2][PATH_MAX], temporary[2][PATH_MAX];
-  struct cai_cli_session_guard *use;
+  lc_pouch_guard *use;
   FILE *file;
   int (*cancelled)(void *);
   void *cancel_context;

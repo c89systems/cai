@@ -85,8 +85,7 @@ typedef struct cai_cli_pouch {
   char state_directory[PATH_MAX];
   char config_directory[PATH_MAX];
   char key_path[PATH_MAX];
-  char root_path[PATH_MAX];
-  struct cai_cli_session_guard *use_guard;
+  lc_pouch_guard *use_guard;
   int capture_session;
   /* Sparse, transient sequence -> native collection-position hints. No text,
    * snapshots, extra store or persisted cache. One point per 128 events. */
@@ -216,9 +215,8 @@ int cai_cli_pouch_selected_session(cai_cli_pouch *, const char *id,
 int cai_cli_pouch_publish(cai_cli_pouch *pouch, const char *id, int published,
                           cai_error *error);
 /* Capture the root runtime's identity and acquire SDK ownership before writable
- * restoration. A shared filesystem pin prevents deletion; a separate native
- * liveness guard enables recovery of an abandoned SDK lease. All close after
- * runtime/prompt writers stop at end_use. */
+ * restoration. A shared SDK guard prevents deletion and a writer guard permits
+ * recovery of an abandoned SDK lease. End use after runtime writers stop. */
 void cai_cli_pouch_begin_use(cai_cli_pouch *pouch);
 void cai_cli_pouch_end_use(cai_cli_pouch *pouch);
 /* A sticky renewal failure stops the context; never silently reacquire while
@@ -226,9 +224,8 @@ void cai_cli_pouch_end_use(cai_cli_pouch *pouch);
 int cai_cli_pouch_ownership_check(cai_cli_pouch *pouch, cai_error *error);
 int cai_cli_pouch_ownership_fd(cai_cli_pouch *pouch);
 int cai_cli_pouch_begin_read(cai_cli_pouch *pouch, const char *id,
-                             struct cai_cli_session_guard **guard,
-                             cai_error *error);
-void cai_cli_pouch_end_read(struct cai_cli_session_guard *guard);
+                             lc_pouch_guard **guard, cai_error *error);
+void cai_cli_pouch_end_read(lc_pouch_guard *guard);
 int cai_cli_pouch_deletable(cai_cli_pouch *pouch, const char *id, int *eligible,
                             cai_error *error);
 /* IDs are unique across this history store. Workspace scoping belongs only

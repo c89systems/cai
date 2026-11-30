@@ -13,8 +13,10 @@ static int journal_context_open(cai_cli_pouch *pouch, const char *scope,
     if (strcmp(scope, entry->session.workspace) != 0)
       return cai_cli_error(error, CAI_ERR_INVALID,
                            "session belongs to another directory");
-    *out = entry;
-    return CAI_OK;
+    rc = pouch_guard_check(entry->guard, error);
+    if (rc == CAI_OK)
+      *out = entry;
+    return rc;
   }
   rc = history_supported(pouch, error);
   if (rc != CAI_OK)
@@ -22,9 +24,7 @@ static int journal_context_open(cai_cli_pouch *pouch, const char *scope,
   entry = calloc(1U, sizeof(*entry));
   if (entry == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate journal context");
-  /* Also pins internal child sessions against deletion and stale-index
-   * cleanup. Shared public readers remain permitted. Process exit releases
-   * the native guard; there is no expiring per-delta metadata lease. */
+  /* Pin internal child sessions against deletion and stale-index cleanup. */
   rc = session_guard_open(pouch, id, 0, &entry->guard, NULL, error);
   if (rc == CAI_OK)
     rc = acquire(pouch, id, &lease, error);
@@ -44,7 +44,7 @@ static int journal_context_open(cai_cli_pouch *pouch, const char *scope,
     pouch->journal_contexts = entry;
     *out = entry;
   } else {
-    session_guard_close(entry->guard);
+    lc_pouch_guard_close(entry->guard);
     free(entry);
   }
   return rc;
@@ -57,19 +57,19 @@ static void journal_contexts_close(cai_cli_pouch *pouch) {
   pthread_mutex_lock(&pouch->journal_lock);
   while ((entry = pouch->journal_contexts) != NULL) {
     pouch->journal_contexts = entry->next;
-    session_guard_close(entry->guard);
+    lc_pouch_guard_close(entry->guard);
     free(entry);
   }
   pthread_mutex_unlock(&pouch->journal_lock);
 }
 
 /* SDK collection maintenance decides expiry. Clean only a derived hint whose
- * backing collection is actually gone, under the native deletion guard. No
+ * backing collection is actually gone, under the SDK deletion guard. No
  * application clock or secondary expiry policy is involved. */
 static int journal_prune_missing_hint(cai_cli_pouch *pouch,
                                       const cai_cli_session *session,
                                       cai_error *error) {
-  cai_cli_session_guard *guard = NULL;
+  lc_pouch_guard *guard = NULL;
   lc_collection *collection = NULL, *prompts = NULL;
   lc_lease *lease = NULL;
   lc_error local;
@@ -105,7 +105,7 @@ static int journal_prune_missing_hint(cai_cli_pouch *pouch,
       }
       cai_error_cleanup(&guarded);
       lc_error_cleanup(&local);
-      session_guard_close(guard);
+      lc_pouch_guard_close(guard);
       return CAI_OK;
     }
     cai_error_cleanup(&guarded);
@@ -119,14 +119,10 @@ static int journal_prune_missing_hint(cai_cli_pouch *pouch,
         lease->remove(lease, NULL, &local) != LC_OK)
       rc = cai_cli_lc_error(error, &local);
     rc = release(lease, rc, error);
-    if (rc == CAI_OK && unlinkat(guard->directory, session->id, 0) != 0 &&
-        errno != ENOENT)
-      rc = cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "remove expired session registry entry");
   }
   collection_owner_remove(pouch, prompts);
   lc_collection_close(collection);
   lc_error_cleanup(&local);
-  session_guard_close(guard);
+  lc_pouch_guard_close(guard);
   return rc;
 }

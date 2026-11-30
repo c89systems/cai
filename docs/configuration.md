@@ -19,8 +19,11 @@ CAI uses XDG locations by default. `--home` groups configuration, state, cache,
 data and runtime paths under one root. Explicit path settings take precedence.
 Named stores can route sessions, agents, messaging and context separately.
 Application storage defaults to an encrypted Pouch file at `state_dir/pouch`.
-The encryption key and CAI's ownership locks live beside it. A local Pouch
-file needs one filesystem link so every process uses the same locks.
+The encryption key lives beside it. CAI uses liblockdc guards on the store
+file to coordinate session use, deletion, and writers. Close older CAI
+instances before upgrading and use the upgraded CAI in every process sharing
+the store. On first open, CAI removes the obsolete private lock directory
+under exclusive store admission.
 [Session journals](journal.md)
 
 Back up a legacy Pouch directory and its key before trying an in-place migration.

@@ -197,7 +197,7 @@ int cai_cli_pouch_delete(cai_cli_pouch *pouch, const char *id,
                          void *context, cai_error *error) {
   session_deletion plan;
   cai_cli_session *root;
-  cai_cli_session_guard *guard = NULL;
+  lc_pouch_guard *guard = NULL, **children = NULL;
   size_t i;
   int rc = history_supported(pouch, error);
   root = calloc(1U, sizeof(*root));
@@ -216,6 +216,16 @@ int cai_cli_pouch_delete(cai_cli_pouch *pouch, const char *id,
     rc = deletion_add(&plan, root, error);
   for (i = 0U; rc == CAI_OK && i < plan.count; i++)
     rc = deletion_children(&plan, i, error);
+  if (rc == CAI_OK && plan.count > 1U) {
+    children = calloc(plan.count - 1U, sizeof(*children));
+    if (children == NULL)
+      rc = cai_cli_error(error, CAI_ERR_NOMEM, "allocate child session guards");
+  }
+  for (i = 1U; rc == CAI_OK && i < plan.count; i++)
+    rc = session_guard_open(pouch, plan.items[i].id, 1, &children[i - 1U], NULL,
+                            error);
+  if (rc == CAI_OK)
+    rc = pouch_guard_check(guard, error);
   /* Local cleanup fails before any collection is dropped. Metadata stays
    * available until each session's collections have been removed, so
    * interrupted cleanup can be retried by ID. */
@@ -224,10 +234,12 @@ int cai_cli_pouch_delete(cai_cli_pouch *pouch, const char *id,
       rc = cleanup(context, plan.items[i].id, error);
   for (i = plan.count; rc == CAI_OK && i > 0U; i--)
     rc = deletion_one(pouch, &plan.items[i - 1U], error);
-  if (rc == CAI_OK && unlinkat(guard->directory, id, 0) != 0 && errno != ENOENT)
-    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "remove session use lock");
+  if (children != NULL)
+    for (i = 1U; i < plan.count; i++)
+      lc_pouch_guard_close(children[i - 1U]);
+  free(children);
   free(plan.items);
   free(root);
-  session_guard_close(guard);
+  lc_pouch_guard_close(guard);
   return rc;
 }

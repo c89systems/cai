@@ -625,6 +625,7 @@ int main(int argc, char **argv) {
     collection_lease_contracts();
     collection_lease_failures();
     collection_crash_takeover();
+    collection_guard_restore();
     return 0;
   }
   if (argc == 3) {

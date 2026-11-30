@@ -103,6 +103,7 @@ int main(int argc, char **argv) {
   cai_source *source;
   lc_lease *lease = NULL;
   char endpoint[PATH_MAX + 160];
+  char path[PATH_MAX];
   struct stat container;
   size_t offset;
   int i;
@@ -131,7 +132,8 @@ int main(int argc, char **argv) {
    */
   for (i = 0; i < 24; i++)
     write_document(&pouch, "compaction-fixture", &error);
-  assert(stat(pouch.root_path, &container) == 0 && S_ISREG(container.st_mode));
+  assert(endpoint_root(endpoint, path, sizeof(path), &error) == CAI_OK);
+  assert(stat(path, &container) == 0 && S_ISREG(container.st_mode));
   fprintf(stderr, "Container capacity after 24 replacements: %lld bytes\n",
           (long long)container.st_size);
   assert(container.st_size > 0 &&

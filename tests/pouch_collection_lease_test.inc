@@ -49,7 +49,6 @@ static int fail_collection_release(lc_collection *collection, lc_error *error) {
 
 static void collection_lease_failures(void) {
   cai_cli_pouch *pouch = calloc(1U, sizeof(*pouch));
-  cai_cli_lease_guard *guard = NULL;
   lc_collection *public = NULL, *owned = NULL, *foreign = NULL;
   lc_collection_info before, after;
   lc_collection_lease_req request;
@@ -69,22 +68,18 @@ static void collection_lease_failures(void) {
                                &error) != CAI_OK &&
          owned == NULL);
   clear_lease_error(&error);
-  assert(lease_guard_open(pouch, pouch->sessions_namespace,
-                          "!collection.events.lease-failures", 0L, &guard,
-                          &error) == CAI_OK);
-  assert(ftruncate(guard->fd, 0) == 0 && write(guard->fd, "bad", 3U) == 3);
-  lease_guard_close(guard);
-  assert(collection_owner_open(pouch, "lease-failures", "events", 0, 0, &owned,
-                               &error) != CAI_OK &&
-         owned == NULL);
-  assert(strstr(error.message, "damaged") != NULL);
-  clear_lease_error(&error);
   assert(foreign->describe(foreign, &before, &local) == LC_OK &&
          before.lease.active);
   assert(foreign->release(foreign, &local) == LC_OK);
-  /* A damaged marker is repairable once there is no live SDK lease. */
+  /* An abandoned lease from an older CAI can be recovered after cutover. */
+  request.owner = "cai:0123456789abcdef0123456789abcdef";
+  assert(public->acquire(public, &request, &foreign, &local) == LC_OK);
+  assert(foreign->describe(foreign, &before, &local) == LC_OK);
+  lc_collection_close(foreign);
   assert(collection_owner_open(pouch, "lease-failures", "events", 0, 0, &owned,
                                &error) == CAI_OK);
+  assert(owned->describe(owned, &after, &local) == LC_OK);
+  assert(after.lease.fencing_token > before.lease.fencing_token);
   assert(owned->describe(owned, &before, &local) == LC_OK);
   owned->release = fail_collection_release;
   collection_owner_remove(pouch, owned);
@@ -316,5 +311,46 @@ static void collection_crash_takeover(void) {
   cai_cli_pouch_close(pouch);
   cai_error_cleanup(&error);
   lc_error_cleanup(&local);
+  free(pouch);
+}
+
+static void collection_guard_restore(void) {
+  cai_cli_pouch *pouch = calloc(1U, sizeof(*pouch));
+  lc_pouch_restore_options restore = {0};
+  lc_error local = {0};
+  cai_error error = {0};
+  cai_agent_session_event event = {0};
+  char archive[PATH_MAX];
+  assert(pouch != NULL);
+  assert(cai_cli_pouch_open(pouch, NULL, NULL, NULL, &error) == CAI_OK);
+  assert(snprintf(archive, sizeof(archive), "%s/guard-backup",
+                  pouch->state_directory) < (int)sizeof(archive));
+  cai_cli_pouch_begin_use(pouch);
+  save(pouch, "/work/guard-restore", "guard-restore", &error);
+  assert(pouch->sessions->pouch_backup(pouch->sessions, archive, NULL,
+                                       &local) == LC_OK);
+  assert(pouch->sessions->pouch_restore(pouch->sessions, archive, &restore,
+                                        NULL, &local) == LC_ERR_PENDING);
+  assert(strcmp(local.server_code, "pouch_restore_guard_busy") == 0);
+  lc_error_cleanup(&local);
+  restore.force = 1;
+  assert(pouch->sessions->pouch_restore(pouch->sessions, archive, &restore,
+                                        NULL, &local) == LC_OK);
+  event.sequence = 2U;
+  event.type = "assistant_text_delta";
+  event.data = "stale owner";
+  assert(append_event(pouch, "/work/guard-restore", "guard-restore", &event,
+                      &error) != CAI_OK);
+  assert(error.message != NULL && strstr(error.message, "root was replaced"));
+  clear_lease_error(&error);
+  cai_cli_pouch_end_use(pouch);
+  cai_cli_pouch_begin_use(pouch);
+  event.data = "new owner";
+  assert(append_event(pouch, "/work/guard-restore", "guard-restore", &event,
+                      &error) == CAI_OK);
+  cai_cli_pouch_close(pouch);
+  assert(unlink(archive) == 0);
+  lc_error_cleanup(&local);
+  cai_error_cleanup(&error);
   free(pouch);
 }

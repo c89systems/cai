@@ -1,79 +1,29 @@
-/* SDK leases are the mutation authority. The native guard establishes only
- * process liveness, allowing conditional takeover of our own abandoned lease.
- * The persisted random label bridges a crash during acquire/takeover itself;
- * neither a PID nor a common application name is evidence of ownership. */
-/* Keep ownership for the running context without frequent durable heartbeats.
- * The liveness guard permits immediate recovery despite this long TTL. */
+/* SDK leases fence durable mutations. A Pouch writer guard provides
+ * process lifetime and authorizes recovery of an abandoned CAI lease. */
 #define COLLECTION_LEASE_SECONDS (24L * 3600L)
 #define COLLECTION_RENEW_SECONDS (23L * 3600L)
 
 typedef struct cai_cli_collection_owner {
   struct cai_cli_collection_owner *next;
   lc_collection *collection;
-  cai_cli_lease_guard *guard;
+  lc_pouch_guard *guard;
   char name[192];
   int dropped;
 } cai_cli_collection_owner;
 
-static int collection_guard_owner(cai_cli_pouch *pouch,
-                                  cai_cli_lease_guard *guard, const char *id,
-                                  const char *kind, char owner[129],
-                                  cai_error *error) {
-  char token[33];
-  unsigned char random[16];
-  struct stat info;
-  size_t i, offset;
-  ssize_t count;
-  int valid = 0;
-  if (fstat(guard->fd, &info) != 0)
-    return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                         "read collection liveness guard");
-  if (info.st_size == 32 && pread(guard->fd, token, 32U, 0) == 32) {
-    token[32] = '\0';
-    valid = strspn(token, "0123456789abcdef") == 32U;
-  }
-  if (!valid && info.st_size != 0) {
-    lc_collection *collection = NULL;
-    lc_collection_info observed;
-    lc_error local;
-    int rc;
-    lc_error_init(&local);
-    rc = open_history_collection(pouch, id, kind, 0, 1, &collection, error);
-    if (rc == CAI_OK && collection != NULL) {
-      if (collection->describe(collection, &observed, &local) != LC_OK)
-        rc = cai_cli_lc_error(error, &local);
-      else if (observed.lease.active)
-        rc =
-            cai_cli_error(error, CAI_ERR_INVALID,
-                          "Collection liveness record is damaged; wait for the "
-                          "current lease to expire before reopening");
-    }
-    lc_collection_close(collection);
-    lc_error_cleanup(&local);
-    if (rc != CAI_OK)
-      return rc;
-  }
-  if (!valid) {
-    if (RAND_bytes(random, sizeof(random)) != 1)
-      return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                           "create collection owner identity");
-    for (i = 0U; i < sizeof(random); i++)
-      snprintf(token + i * 2U, sizeof(token) - i * 2U, "%02x",
-               (unsigned int)random[i]);
-    for (offset = 0U; offset < 32U; offset += (size_t)count) {
-      do {
-        count = pwrite(guard->fd, token + offset, 32U - offset, (off_t)offset);
-      } while (count < 0 && errno == EINTR);
-      if (count <= 0)
-        return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                             "write collection owner identity");
-    }
-    if (ftruncate(guard->fd, 32) != 0 || fsync(guard->fd) != 0)
-      return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                           "persist collection owner identity");
-  }
-  snprintf(owner, 129U, "%s:%s", pouch->program_name, token);
-  return CAI_OK;
+/* CAI reserves this owner label on its event and prompt collections.
+ * Older CAI builds used the same prefix followed by a 32-digit token. Their
+ * lock directories are removed under exclusive store admission at upgrade. */
+static int collection_owned_by_cai(const cai_cli_pouch *pouch,
+                                   const char *observed) {
+  size_t prefix = strlen(pouch->program_name);
+  const char *label;
+  if (strncmp(observed, pouch->program_name, prefix) != 0 ||
+      observed[prefix] != ':')
+    return 0;
+  label = observed + prefix + 1U;
+  return strcmp(label, "pouch-guard") == 0 ||
+         (strlen(label) == 32U && strspn(label, "0123456789abcdef") == 32U);
 }
 
 static void collection_owner_failed(cai_cli_pouch *pouch,
@@ -106,9 +56,11 @@ static void collection_owners_renew(cai_cli_pouch *pouch) {
   lc_error_init(&local);
   for (entry = pouch->collection_owners;
        entry != NULL && !pouch->ownership_failed; entry = entry->next)
-    if (!entry->dropped && entry->collection->keepalive(
-                               entry->collection, COLLECTION_LEASE_SECONDS,
-                               &info, &local) != LC_OK)
+    if (!entry->dropped &&
+        (lc_pouch_guard_check(entry->guard, &local) != LC_OK ||
+         entry->collection->keepalive(entry->collection,
+                                      COLLECTION_LEASE_SECONDS, &info,
+                                      &local) != LC_OK))
       collection_owner_failed(pouch, &local);
   lc_error_cleanup(&local);
 }
@@ -206,7 +158,7 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
   lc_collection_info info;
   lc_collection_lease_req request;
   lc_error local;
-  char name[192], key[208], owner[129];
+  char name[192], owner[129];
   int rc, created = 0;
   *out = NULL;
   rc = journal_write_ready(pouch, error);
@@ -215,7 +167,6 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
   if (rc != CAI_OK)
     return rc;
   snprintf(name, sizeof(name), "%s.%s", kind, id);
-  snprintf(key, sizeof(key), "!collection.%s", name);
   pthread_mutex_lock(&pouch->ownership_lock);
   if (pouch->ownership_failed) {
     rc = cai_cli_error(error, CAI_ERR_TRANSPORT, pouch->ownership_error);
@@ -224,9 +175,11 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
   }
   for (entry = pouch->collection_owners; entry != NULL; entry = entry->next)
     if (strcmp(entry->name, name) == 0) {
-      *out = entry->collection;
+      rc = pouch_guard_check(entry->guard, error);
+      if (rc == CAI_OK)
+        *out = entry->collection;
       pthread_mutex_unlock(&pouch->ownership_lock);
-      return CAI_OK;
+      return rc;
     }
   entry = calloc(1U, sizeof(*entry));
   if (entry == NULL) {
@@ -234,15 +187,12 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate collection ownership");
   }
   lc_error_init(&local);
-  rc = lease_guard_open(pouch, pouch->sessions_namespace, key, 0L,
-                        &entry->guard, error);
-  if (rc == CAI_ERR_INVALID && error != NULL && error->message != NULL &&
-      strstr(error->message, "live CAI context") != NULL)
-    rc = cai_cli_error(error, CAI_ERR_INVALID,
-                       "Session collection is owned by another live CAI "
-                       "context; close that instance before resuming");
-  if (rc == CAI_OK)
-    rc = collection_guard_owner(pouch, entry->guard, id, kind, owner, error);
+  rc = pouch_guard_open(pouch, pouch->sessions_namespace, name,
+                        LC_POUCH_GUARD_WRITER, 1, 0L,
+                        "Session collection is owned by another live CAI "
+                        "context; close that instance before resuming",
+                        &entry->guard, NULL, error);
+  snprintf(owner, sizeof(owner), "%s:pouch-guard", pouch->program_name);
   lc_collection_lease_req_init(&request);
   request.owner = owner;
   request.ttl_seconds = COLLECTION_LEASE_SECONDS;
@@ -256,7 +206,7 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
     } else {
       rc = plain->describe(plain, &info, &local);
       if (rc == LC_OK && info.lease.active &&
-          strcmp(info.lease.owner, owner) == 0)
+          collection_owned_by_cai(pouch, info.lease.owner))
         rc = plain->takeover(plain, &request, info.lease.lease_id, &owned,
                              &local);
       else if (rc == LC_OK)
@@ -265,6 +215,8 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
         rc = cai_cli_lc_error(error, &local);
     }
   }
+  if (rc == CAI_OK && owned != NULL)
+    rc = pouch_guard_check(entry->guard, error);
   if (rc == CAI_OK && owned != NULL) {
     entry->collection = owned;
     strcpy(entry->name, name);
@@ -287,7 +239,7 @@ static int collection_owner_open(cai_cli_pouch *pouch, const char *id,
   if (rc != CAI_OK || owned == NULL) {
     if (owned != NULL && owned->release(owned, &local) != LC_OK)
       lc_collection_close(owned);
-    lease_guard_close(entry->guard);
+    lc_pouch_guard_close(entry->guard);
     free(entry);
   }
   lc_collection_close(plain);
@@ -323,7 +275,7 @@ static void collection_owner_remove(cai_cli_pouch *pouch,
       lc_collection_close(collection);
     }
     lc_error_cleanup(&local);
-    lease_guard_close(entry->guard);
+    lc_pouch_guard_close(entry->guard);
     free(entry);
   }
   pthread_mutex_unlock(&pouch->ownership_lock);

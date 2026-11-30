@@ -16,7 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,7 +41,7 @@ typedef struct cai_cli_journal_context {
   struct cai_cli_journal_context *next;
   cai_cli_session session;
   lc_collection *collection;
-  struct cai_cli_session_guard *guard;
+  lc_pouch_guard *guard;
 } cai_cli_journal_context;
 
 static cai_cli_journal_context *journal_context_find(cai_cli_pouch *pouch,
@@ -55,6 +54,7 @@ static cai_cli_journal_context *journal_context_find(cai_cli_pouch *pouch,
 }
 static void journal_contexts_close(cai_cli_pouch *pouch);
 static void collection_owners_close(cai_cli_pouch *pouch);
+static int pouch_guard_check(lc_pouch_guard *guard, cai_error *error);
 
 static int same_pouch_options(const char *a, const char *b) {
   size_t na, nb;
@@ -65,17 +65,7 @@ static int same_pouch_options(const char *a, const char *b) {
   return na == nb && memcmp(a, b, na) == 0;
 }
 
-static int relocate_legacy_guards(const char *, cai_error *);
-
-static int legacy_guards_block_migration(const lc_error *error) {
-  const char *entry =
-      error->detail != NULL ? strrchr(error->detail, '/') : NULL;
-  return error->server_code != NULL &&
-         strcmp(error->server_code, "pouch_migration_layout") == 0 &&
-         entry != NULL &&
-         (strcmp(entry + 1, ".session-locks") == 0 ||
-          strcmp(entry + 1, ".lease-guards") == 0);
-}
+#include "pouch_obsolete_locks.inc"
 
 static int shared_client_open(cai_cli_pouch *pouch,
                               const lc_client_config *config, const char *root,
@@ -87,12 +77,6 @@ static int shared_client_open(cai_cli_pouch *pouch,
   int exists, rc;
   pthread_mutex_lock(&clients_lock);
   exists = local && stat(root, &storage) == 0;
-  if (exists && S_ISREG(storage.st_mode) && storage.st_nlink != 1) {
-    pthread_mutex_unlock(&clients_lock);
-    return cai_cli_error(error, CAI_ERR_INVALID,
-                         "Pouch file must have one filesystem link for CAI "
-                         "ownership locks");
-  }
   for (entry = clients; entry != NULL; entry = entry->next) {
     if (entry->local != local ||
         (local ? !exists || entry->device != storage.st_dev ||
@@ -125,6 +109,13 @@ static int shared_client_open(cai_cli_pouch *pouch,
                          "pouch.key is missing for the existing encrypted "
                          "store; restore the original key");
   }
+  if (exists && (S_ISREG(storage.st_mode) || S_ISDIR(storage.st_mode))) {
+    rc = remove_legacy_sidecar(config, root, error);
+    if (rc != CAI_OK) {
+      pthread_mutex_unlock(&clients_lock);
+      return rc;
+    }
+  }
   entry = calloc(1U, sizeof(*entry));
   if (entry != NULL) {
     entry->endpoint = strdup(config->endpoints[0]);
@@ -141,8 +132,8 @@ static int shared_client_open(cai_cli_pouch *pouch,
   }
   lc_error_init(&detail);
   rc = lc_client_open(config, &entry->client, &detail);
-  if (rc != LC_OK && local && legacy_guards_block_migration(&detail)) {
-    rc = relocate_legacy_guards(root, error);
+  if (rc != LC_OK && local && legacy_locks_block_migration(&detail)) {
+    rc = remove_legacy_multifile_locks(root, error);
     if (rc == CAI_OK) {
       lc_error_cleanup(&detail);
       lc_error_init(&detail);
@@ -767,6 +758,8 @@ static int history_collection(cai_cli_pouch *pouch, const char *id,
 static int journal_write_ready(cai_cli_pouch *pouch, cai_error *error) {
   int uncertain;
   int rc = cai_cli_pouch_ownership_check(pouch, error);
+  if (rc == CAI_OK)
+    rc = pouch_guard_check(pouch->use_guard, error);
   if (rc != CAI_OK)
     return rc;
   pthread_mutex_lock(&clients_lock);
@@ -982,7 +975,6 @@ int cai_cli_pouch_session(cai_cli_pouch *pouch, const char *id,
 #include "pouch_guard.inc"
 #include "pouch_lease_guard.inc"
 
-/* Collection ownership reuses the native liveness-guard helpers above. */
 #include "pouch_collection_owner.inc"
 
 static int acquire_wait(cai_cli_pouch *pouch, const char *ns, const char *key,
@@ -993,9 +985,19 @@ static int acquire_wait(cai_cli_pouch *pouch, const char *ns, const char *key,
   int rc;
   *out = NULL;
   ns = ns != NULL ? ns : pouch->sessions_namespace;
-  rc = lease_guard_open(pouch, ns, key, wait_seconds, &guard, error);
-  if (rc != CAI_OK)
-    return rc;
+  if (pouch->connection != NULL && pouch->connection->local) {
+    guard = calloc(1U, sizeof(*guard));
+    if (guard == NULL)
+      return cai_cli_error(error, CAI_ERR_NOMEM, "retain Pouch metadata guard");
+    rc = pouch_guard_open(pouch, ns, key, LC_POUCH_GUARD_METADATA, 1,
+                          wait_seconds,
+                          "metadata is owned by another live CAI context",
+                          &guard->guard, NULL, error);
+    if (rc != CAI_OK) {
+      lease_guard_close(guard);
+      return rc;
+    }
+  }
   lc_acquire_req_init(&request);
   lc_error_init(&local);
   request.ns = ns;
@@ -1009,9 +1011,19 @@ static int acquire_wait(cai_cli_pouch *pouch, const char *ns, const char *key,
   if (rc == LC_ERR_INVALID && guard != NULL) {
     lc_error_cleanup(&local);
     lc_error_init(&local);
-    rc = lease_guard_recover(pouch, ns, key, &local);
+    rc = lease_guard_recover(pouch, ns, key, guard->guard, &local);
     if (rc == LC_OK)
       rc = pouch->sessions->acquire(pouch->sessions, &request, out, &local);
+  }
+  if (rc == LC_OK && guard != NULL) {
+    rc = lc_pouch_guard_check(guard->guard, &local);
+    if (rc != LC_OK) {
+      lc_release_req rollback = {0};
+      rollback.rollback = 1;
+      if ((*out)->release(*out, &rollback, NULL) != LC_OK)
+        lc_lease_close(*out);
+      *out = NULL;
+    }
   }
   if (rc == LC_OK && guard != NULL) {
     guard->lease = *out;
@@ -1047,6 +1059,13 @@ static int release_mode(lc_lease *lease, int rollback, int rc,
   if (lease == NULL)
     return rc;
   guard = lease_guard_take(lease);
+  result = pouch_guard_check(guard != NULL ? guard->guard : NULL,
+                             rc == CAI_OK ? error : NULL);
+  if (result != CAI_OK) {
+    rollback = 1;
+    if (rc == CAI_OK)
+      rc = result;
+  }
   lc_release_req_init(&request);
   request.rollback = rollback;
   lc_error_init(&local);
@@ -2830,7 +2849,6 @@ done:
 typedef struct cai_cli_pouch_open_options_scratch {
   char path[PATH_MAX];
   char root[PATH_MAX];
-  char init_path[PATH_MAX];
 } cai_cli_pouch_open_options_scratch;
 static int cai_cli_pouch_open_options_with_scratch(
     cai_cli_pouch *pouch, const cai_cli_options *options, pslog_logger *logger,
@@ -2848,9 +2866,6 @@ static int cai_cli_pouch_open_options_with_scratch(
   lc_client_config config;
   lc_pouch_settings settings;
   lc_error local;
-  struct stat status;
-  int lock_fd;
-  int root_exists;
   int local_pouch;
   int rc;
   memset(pouch, 0, sizeof(*pouch));
@@ -2923,10 +2938,7 @@ static int cai_cli_pouch_open_options_with_scratch(
       ensure_parents(pouch->key_path, error) != CAI_OK)
     return cai_cli_error(error, CAI_ERR_INVALID, "invalid pouch key path");
   if (snprintf(scratch->root, sizeof(scratch->root), "%s/pouch",
-               pouch->state_directory) >= (int)sizeof(scratch->root) ||
-      snprintf(scratch->init_path, sizeof(scratch->init_path),
-               "%s/pouch.init.lock",
-               pouch->state_directory) >= (int)sizeof(scratch->init_path))
+               pouch->state_directory) >= (int)sizeof(scratch->root))
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "application state path too long");
   local_pouch = selected_endpoint == NULL ||
@@ -2937,14 +2949,6 @@ static int cai_cli_pouch_open_options_with_scratch(
     if (rc != CAI_OK)
       return rc;
   }
-  lock_fd =
-      open(scratch->init_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (lock_fd < 0 || flock(lock_fd, LOCK_EX) != 0) {
-    if (lock_fd >= 0)
-      close(lock_fd);
-    return cai_cli_error(error, CAI_ERR_TRANSPORT, "lock pouch initialization");
-  }
-  root_exists = lstat(scratch->root, &status) == 0;
   lc_error_init(&local);
   endpoint = NULL;
   if (selected_endpoint != NULL) {
@@ -2969,7 +2973,7 @@ static int cai_cli_pouch_open_options_with_scratch(
   settings.query_indexing_enabled = 1;
   settings.query_engine = "index";
   settings.crypto_key_file = pouch->key_path;
-  settings.crypto_generate_key_file = !root_exists;
+  settings.crypto_generate_key_file = 1;
   endpoints[0] = endpoint;
   config.endpoints = endpoints;
   config.endpoint_count = 1U;
@@ -2984,14 +2988,9 @@ static int cai_cli_pouch_open_options_with_scratch(
     rc = cai_cli_lc_error(error, &local);
   lc_pouch_endpoint_free(endpoint);
   lc_error_cleanup(&local);
-  close(lock_fd);
   if (rc != CAI_OK) {
     cai_cli_pouch_close(pouch);
     return rc;
-  }
-  if (local_pouch && realpath(scratch->root, pouch->root_path) == NULL) {
-    cai_cli_pouch_close(pouch);
-    return cai_cli_error(error, CAI_ERR_TRANSPORT, "resolve shared Pouch root");
   }
   if (pthread_mutex_init(&pouch->history_lock, NULL) != 0) {
     cai_cli_pouch_close(pouch);

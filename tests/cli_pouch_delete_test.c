@@ -215,6 +215,7 @@ int main(int argc, char **argv) {
   cai_source *source = NULL;
   unsigned long long sequence;
   cleanup_state state;
+  lc_pouch_guard *child_reader = NULL;
   int parent, eligible;
   assert(argc == 2);
   assert(snprintf(root, sizeof(root), "%s/cai-delete.XXXXXX", argv[1]) <
@@ -252,6 +253,14 @@ int main(int argc, char **argv) {
   cai_error_cleanup(&error);
   cai_error_init(&error);
   cai_cli_pouch_end_use(&pouch);
+  assert(cai_cli_pouch_begin_read(&pouch, "leaf-child", &child_reader,
+                                  &error) == CAI_OK);
+  assert(cai_cli_pouch_delete(&pouch, "parent", cleanup, &state, &error) ==
+         CAI_ERR_INVALID);
+  assert(state.calls == 0 && collections(&pouch) == 6);
+  cai_cli_pouch_end_read(child_reader);
+  cai_error_cleanup(&error);
+  cai_error_init(&error);
   metadata_identity(&pouch, "parent", "/workspace", "survivor");
   assert(cai_cli_pouch_delete(&pouch, "parent", cleanup, &state, &error) ==
          CAI_ERR_INVALID);
