@@ -27596,6 +27596,7 @@ static void test_agent_runtime_failed_subagent_resume(test_state *state) {
   runtime_event_state events;
   runtime_session_store_state store_state;
   cai_error error;
+  struct timespec deadline = {0, 0}, now;
   int i;
   int saw_handoff_marker;
   int saw_assistant_text;
@@ -27671,13 +27672,18 @@ static void test_agent_runtime_failed_subagent_resume(test_state *state) {
                cai_agent_runtime_submit(runtime, "delegate this task", &error),
                CAI_OK);
     run_state = CAI_AGENT_SAMPLING;
-    for (i = 0; i < 30 && run_state != CAI_AGENT_COMPLETED &&
-                run_state != CAI_AGENT_FAILED;
-         i++) {
+    (void)clock_gettime(CLOCK_MONOTONIC, &deadline);
+    now = deadline;
+    deadline.tv_sec += 2;
+    while (run_state != CAI_AGENT_COMPLETED && run_state != CAI_AGENT_FAILED &&
+           (now.tv_sec < deadline.tv_sec || (now.tv_sec == deadline.tv_sec &&
+                                             now.tv_nsec < deadline.tv_nsec))) {
       expect_int(state, "agent_runtime_failed_subagent_pump",
                  cai_agent_runtime_pump(runtime, 100L, &error), CAI_OK);
       expect_int(state, "agent_runtime_failed_subagent_state",
                  cai_agent_runtime_state(runtime, &run_state, &error), CAI_OK);
+      if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        break;
     }
     expect_int(state, "agent_runtime_failed_subagent_completed", run_state,
                CAI_AGENT_COMPLETED);
