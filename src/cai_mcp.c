@@ -1,4 +1,5 @@
 #include "cai_internal.h"
+#include "cai_mcp_roundtrip.h"
 #include "cai_mcp_server_review.h"
 
 #include <cai/mcp.h>
@@ -58,6 +59,7 @@ typedef struct cai_mcp_tool_stream_context {
   size_t total;
   int began;
   int value_open;
+  int modern;
 } cai_mcp_tool_stream_context;
 
 typedef struct cai_mcp_sse_sink_context {
@@ -344,11 +346,21 @@ static lonejson_status cai_mcp_writer_tool_content(lonejson_writer *writer,
 }
 
 static lonejson_status
-cai_mcp_writer_tool_success_begin(lonejson_writer *writer,
-                                  lonejson_error *json_error) {
-  lonejson_status status;
+cai_mcp_writer_result_object(lonejson_writer *writer, int modern,
+                             lonejson_error *json_error) {
+  lonejson_status status = writer->begin_object(writer, json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_key(writer, "resultType", json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_string_cstr(writer, "complete", json_error);
+  return status;
+}
 
-  status = writer->begin_object(writer, json_error);
+static lonejson_status
+cai_mcp_writer_tool_success_begin(lonejson_writer *writer, int modern,
+                                  lonejson_error *json_error) {
+  lonejson_status status =
+      cai_mcp_writer_result_object(writer, modern, json_error);
   if (status == LONEJSON_STATUS_OK) {
     status = cai_mcp_writer_tool_content(writer, "structured JSON result",
                                          json_error);
@@ -377,7 +389,7 @@ cai_mcp_writer_tool_success_end(lonejson_writer *writer,
 static int cai_mcp_write_tool_result(cai_sink *sink, const lonejson_spooled *id,
                                      const lonejson_spooled *structured,
                                      const char *error_text, int is_error,
-                                     cai_error *error) {
+                                     int modern, cai_error *error) {
   lonejson_writer writer;
   lonejson_error json_error;
   lonejson_status status;
@@ -389,7 +401,7 @@ static int cai_mcp_write_tool_result(cai_sink *sink, const lonejson_spooled *id,
     status = cai_mcp_writer_begin_result(&writer, id, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status = writer.begin_object(&writer, &json_error);
+    status = cai_mcp_writer_result_object(&writer, modern, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
     status = cai_mcp_writer_tool_content(
@@ -438,8 +450,8 @@ static int cai_mcp_tool_stream_begin(cai_mcp_tool_stream_context *stream,
                                          &stream->json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status =
-        cai_mcp_writer_tool_success_begin(&stream->writer, &stream->json_error);
+    status = cai_mcp_writer_tool_success_begin(&stream->writer, stream->modern,
+                                               &stream->json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
     status = stream->value_stream.open(&stream->value_stream, &stream->writer,
@@ -717,7 +729,7 @@ static int cai_mcp_write_error(cai_sink *sink, const lonejson_spooled *id,
 
 static int cai_mcp_write_initialize(cai_mcp_handler_impl *handler,
                                     cai_sink *sink, const lonejson_spooled *id,
-                                    cai_error *error) {
+                                    int modern, cai_error *error) {
   lonejson_writer writer;
   lonejson_error json_error;
   lonejson_status status;
@@ -729,15 +741,31 @@ static int cai_mcp_write_initialize(cai_mcp_handler_impl *handler,
     status = cai_mcp_writer_begin_result(&writer, id, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status = writer.begin_object(&writer, &json_error);
+    status = cai_mcp_writer_result_object(&writer, modern, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status = cai_mcp_writer_key(&writer, "protocolVersion", &json_error);
+    status = cai_mcp_writer_key(
+        &writer, modern ? "supportedVersions" : "protocolVersion", &json_error);
   }
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = writer.begin_array(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_string_cstr(&writer, CAI_MCP_PROTOCOL_VERSION_MR,
+                                        &json_error);
   if (status == LONEJSON_STATUS_OK) {
     status = cai_mcp_writer_string_cstr(&writer, handler->protocol_version,
                                         &json_error);
   }
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = writer.end_array(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_key(&writer, "ttlMs", &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = writer.u64(&writer, 0U, &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_key(&writer, "cacheScope", &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_string_cstr(&writer, "private", &json_error);
   if (status == LONEJSON_STATUS_OK) {
     status = cai_mcp_writer_key(&writer, "capabilities", &json_error);
   }
@@ -762,9 +790,13 @@ static int cai_mcp_write_initialize(cai_mcp_handler_impl *handler,
   if (status == LONEJSON_STATUS_OK) {
     status = writer.end_object(&writer, &json_error);
   }
-  if (status == LONEJSON_STATUS_OK) {
-    status = cai_mcp_writer_key(&writer, "serverInfo", &json_error);
-  }
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = cai_mcp_writer_key(&writer, "_meta", &json_error);
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = writer.begin_object(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = cai_mcp_writer_key(
+        &writer, modern ? CAI_MCP_META_SERVER : "serverInfo", &json_error);
   if (status == LONEJSON_STATUS_OK) {
     status = writer.begin_object(&writer, &json_error);
   }
@@ -783,6 +815,8 @@ static int cai_mcp_write_initialize(cai_mcp_handler_impl *handler,
   if (status == LONEJSON_STATUS_OK) {
     status = writer.end_object(&writer, &json_error);
   }
+  if (status == LONEJSON_STATUS_OK && modern)
+    status = writer.end_object(&writer, &json_error);
   if (status == LONEJSON_STATUS_OK) {
     status = writer.end_object(&writer, &json_error);
   }
@@ -798,7 +832,7 @@ static int cai_mcp_write_initialize(cai_mcp_handler_impl *handler,
 }
 
 static int cai_mcp_write_ping(cai_sink *sink, const lonejson_spooled *id,
-                              cai_error *error) {
+                              int modern, cai_error *error) {
   lonejson_writer writer;
   lonejson_error json_error;
   lonejson_status status;
@@ -810,7 +844,7 @@ static int cai_mcp_write_ping(cai_sink *sink, const lonejson_spooled *id,
     status = cai_mcp_writer_begin_result(&writer, id, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status = writer.begin_object(&writer, &json_error);
+    status = cai_mcp_writer_result_object(&writer, modern, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
     status = writer.end_object(&writer, &json_error);
@@ -828,7 +862,7 @@ static int cai_mcp_write_ping(cai_sink *sink, const lonejson_spooled *id,
 
 static int cai_mcp_write_tools_list(cai_mcp_handler_impl *handler,
                                     cai_sink *sink, const lonejson_spooled *id,
-                                    cai_error *error) {
+                                    int modern, cai_error *error) {
   size_t i;
   size_t count;
   lonejson_writer writer;
@@ -842,7 +876,7 @@ static int cai_mcp_write_tools_list(cai_mcp_handler_impl *handler,
     status = cai_mcp_writer_begin_result(&writer, id, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
-    status = writer.begin_object(&writer, &json_error);
+    status = cai_mcp_writer_result_object(&writer, modern, &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
     status = cai_mcp_writer_key(&writer, "tools", &json_error);
@@ -975,7 +1009,8 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
                             const lonejson_spooled *params_spool,
                             const cai_mcp_http_request *request,
                             const char *session_id, unsigned int modes,
-                            cai_sink *sse_body, cai_error *error) {
+                            cai_sink *sse_body, cai_mcp_review_round *round,
+                            cai_error *error) {
   lonejson_spooled arguments;
   lonejson_spooled output;
   lonejson *spool_runtime;
@@ -1003,13 +1038,25 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
 
   cai_error_init(&review_error);
   rc = cai_mcp_review_run(handler->review, request, session_id, modes, sse_body,
-                          name, &arguments, &review_error);
+                          name, &arguments, round, &review_error);
+  if (round != NULL && round->sent && rc != CAI_OK)
+    rc = cai_set_error(error, rc, review_error.message);
   cai_error_cleanup(&review_error);
+  if (round != NULL && round->sent) {
+    cai_free_mem(NULL, name);
+    arguments.cleanup(&arguments);
+    return rc;
+  }
   if (rc != CAI_OK) {
     cai_free_mem(NULL, name);
     arguments.cleanup(&arguments);
-    return cai_mcp_write_tool_result(
-        sink, id, NULL, "MCP tool review failed or was declined", 1, error);
+    if (round != NULL && rc == CAI_ERR_PROTOCOL &&
+        (round->state != NULL || round->answers != NULL))
+      return cai_mcp_write_error(sink, id, -32602,
+                                 "Invalid or expired MCP continuation", error);
+    return cai_mcp_write_tool_result(sink, id, NULL,
+                                     "MCP tool review failed or was declined",
+                                     1, round != NULL, error);
   }
 
   if (handler->tool_output_max_bytes == CAI_MCP_TOOL_OUTPUT_UNLIMITED) {
@@ -1017,6 +1064,7 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
     lonejson_writer_value_stream_init(&stream_context.value_stream);
     stream_context.response = sink;
     stream_context.id = id;
+    stream_context.modern = round != NULL;
     callbacks.write = cai_mcp_tool_stream_write;
     callbacks.close = NULL;
     callbacks.context = &stream_context;
@@ -1038,10 +1086,11 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
                                      error != NULL && error->message != NULL
                                          ? error->message
                                          : "tool failed",
-                                     1, error);
+                                     1, round != NULL, error);
     } else {
       if (!stream_context.began) {
-        rc = cai_mcp_write_tool_result(sink, id, NULL, NULL, 0, error);
+        rc = cai_mcp_write_tool_result(sink, id, NULL, NULL, 0, round != NULL,
+                                       error);
       }
       if (stream_context.began) {
         rc = cai_mcp_tool_stream_finish(&stream_context, error);
@@ -1079,9 +1128,10 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
                                    error != NULL && error->message != NULL
                                        ? error->message
                                        : "tool failed",
-                                   1, error);
+                                   1, round != NULL, error);
   } else {
-    rc = cai_mcp_write_tool_result(sink, id, &output, NULL, 0, error);
+    rc = cai_mcp_write_tool_result(sink, id, &output, NULL, 0, round != NULL,
+                                   error);
   }
   cai_free_mem(NULL, name);
   arguments.cleanup(&arguments);
@@ -1277,6 +1327,152 @@ int cai_mcp_handler_new(const cai_mcp_handler_config *config,
   return CAI_OK;
 }
 
+static int target_matches(const char *header, const char *target) {
+  static const char prefix[] = "=?base64?";
+  unsigned char *decoded;
+  size_t len, decoded_len, target_len;
+  lonejson_error json_error;
+  int equal;
+  if (header == NULL)
+    return 0;
+  len = strlen(header);
+  if (len < sizeof(prefix) + 1U || strcmp(header + len - 2U, "?=") != 0 ||
+      strncmp(header, prefix, sizeof(prefix) - 1U) != 0) {
+    size_t i;
+    for (i = 0U; i < len; ++i)
+      if ((unsigned char)header[i] < 0x20U || (unsigned char)header[i] > 0x7eU)
+        return 0;
+    return strcmp(header, target) == 0;
+  }
+  target_len = strlen(target);
+  decoded = cai_alloc(NULL, target_len != 0U ? target_len : 1U);
+  if (decoded == NULL)
+    return 0;
+  lonejson_error_init(&json_error);
+  equal = lonejson_base64_decode(
+              header + sizeof(prefix) - 1U, len - sizeof(prefix) - 1U,
+              LONEJSON_BASE64_STANDARD, decoded, target_len, &decoded_len,
+              &json_error) == LONEJSON_STATUS_OK &&
+          decoded_len == target_len && memcmp(decoded, target, target_len) == 0;
+  cai_free_mem(NULL, decoded);
+  return equal;
+}
+
+static int round_http_meta(const cai_mcp_http_request *request,
+                           const char *method, const cai_mcp_members *params,
+                           unsigned int *modes, cai_error *error) {
+  cai_mcp_members meta = {0}, client = {0};
+  const char *header = cai_mcp_header(request, "mcp-method");
+  const char *target = cai_mcp_round_target_key(method);
+  const lonejson_json_value *caps;
+  char *version = NULL, *name = NULL, *client_name = NULL,
+       *client_version = NULL;
+  int rc;
+  if (header == NULL || strcmp(header, method) != 0)
+    return cai_set_error(error, CAI_ERR_PROTOCOL, "MCP method header mismatch");
+  rc = cai_mcp_member_object(cai_mcp_member_get(params, "_meta"), 128U, &meta,
+                             error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_member_string(cai_mcp_member_get(&meta, CAI_MCP_META_VERSION),
+                               &version, error);
+  if (rc == CAI_OK && strcmp(version, CAI_MCP_PROTOCOL_VERSION_MR) != 0)
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "MCP protocol header mismatch");
+  if (rc == CAI_OK && target != NULL)
+    rc =
+        cai_mcp_member_string(cai_mcp_member_get(params, target), &name, error);
+  if (rc == CAI_OK && target != NULL &&
+      !target_matches(cai_mcp_header(request, "mcp-name"), name))
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "MCP target header mismatch");
+  if (rc == CAI_OK)
+    rc = cai_mcp_member_object(cai_mcp_member_get(&meta, CAI_MCP_META_CLIENT),
+                               16U, &client, error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_member_string(cai_mcp_member_get(&client, "name"),
+                               &client_name, error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_member_string(cai_mcp_member_get(&client, "version"),
+                               &client_version, error);
+  caps = cai_mcp_member_get(&meta, CAI_MCP_META_CAPS);
+  if (rc == CAI_OK && (*client_name == '\0' || *client_version == '\0' ||
+                       caps == NULL || caps->kind == LONEJSON_JSON_VALUE_NULL))
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "missing MCP client metadata");
+  if (rc == CAI_OK)
+    rc = cai_mcp_review_capabilities(caps, modes, error);
+  cai_free_mem(NULL, version);
+  cai_free_mem(NULL, name);
+  cai_free_mem(NULL, client_name);
+  cai_free_mem(NULL, client_version);
+  cai_mcp_members_close(&client);
+  cai_mcp_members_close(&meta);
+  return rc;
+}
+
+static int handle_round_http(cai_mcp_handler_impl *handler,
+                             const cai_mcp_http_request *request,
+                             cai_mcp_http_response *response,
+                             const char *method, const lonejson_spooled *id,
+                             const lonejson_spooled *params, int sse,
+                             cai_error *error) {
+  cai_mcp_members members = {0};
+  cai_mcp_review_round round = {0};
+  cai_mcp_sse_sink_context sse_context;
+  cai_sink *body = response->body, *wrapper = NULL;
+  const char *failure = NULL;
+  unsigned int modes = 0U;
+  int code = -32600, rc;
+  if (method == NULL || !*method || id->size_fn(id) == 0U) {
+    failure = "MCP requires a JSON-RPC request";
+  } else {
+    cai_error local;
+    cai_error_init(&local);
+    rc = cai_mcp_members_open_limit(params, 256U, handler->request_max_bytes,
+                                    &members, &local);
+    if (rc == CAI_OK)
+      rc = round_http_meta(request, method, &members, &modes, &local);
+    cai_error_cleanup(&local);
+    if (rc != CAI_OK) {
+      code = -32020;
+      failure = "Invalid MCP request metadata or mismatched HTTP headers";
+    }
+  }
+  if (failure != NULL) {
+    response->status = 400;
+    cai_mcp_set_header(response, "content-type", "application/json", error);
+    rc = cai_mcp_write_error(body, id, code, failure, error);
+  } else {
+    if (sse) {
+      rc = cai_mcp_set_sse_headers(response, error);
+      if (rc == CAI_OK)
+        rc = cai_mcp_wrap_sse_sink(body, &wrapper, &sse_context, error);
+      if (rc == CAI_OK)
+        body = wrapper;
+    } else {
+      rc = cai_mcp_set_header(response, "content-type", "application/json",
+                              error);
+    }
+    if (rc == CAI_OK && strcmp(method, "server/discover") == 0)
+      rc = cai_mcp_write_initialize(handler, body, id, 1, error);
+    else if (rc == CAI_OK && strcmp(method, "ping") == 0)
+      rc = cai_mcp_write_ping(body, id, 1, error);
+    else if (rc == CAI_OK && strcmp(method, "tools/list") == 0)
+      rc = cai_mcp_write_tools_list(handler, body, id, 1, error);
+    else if (rc == CAI_OK && strcmp(method, "tools/call") == 0) {
+      round.rpc_id = id;
+      round.sink = body;
+      round.state = cai_mcp_member_get(&members, "requestState");
+      round.answers = cai_mcp_member_get(&members, "inputResponses");
+      rc = cai_mcp_run_tool(handler, body, id, params, request, NULL, modes,
+                            NULL, &round, error);
+    } else if (rc == CAI_OK) {
+      response->status = 404;
+      rc = cai_mcp_write_error(body, id, -32601, "Method not found", error);
+    }
+  }
+  cai_sink_close(wrapper);
+  cai_mcp_members_close(&members);
+  return rc;
+}
+
 int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
                                 const cai_mcp_http_request *request,
                                 cai_mcp_http_response *response,
@@ -1301,6 +1497,7 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
   int accepts_sse;
   int have_session;
   int use_sse_response;
+  int modern;
   int rc;
 
   if (handler == NULL || request == NULL || response == NULL ||
@@ -1310,12 +1507,15 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
         "MCP handler, request, and response body are required");
   }
   impl = cai_mcp_handler_impl_from_public(handler);
+  version = cai_mcp_header(request, "mcp-protocol-version");
+  modern = version != NULL && strcmp(version, CAI_MCP_PROTOCOL_VERSION_MR) == 0;
   response->status = 200;
   reply_sink = response->body;
   sse_sink = NULL;
   memset(&sse_context, 0, sizeof(sse_context));
-  rc = cai_mcp_set_header(response, "mcp-protocol-version",
-                          impl->protocol_version, error);
+  rc = cai_mcp_set_header(
+      response, "mcp-protocol-version",
+      modern ? CAI_MCP_PROTOCOL_VERSION_MR : impl->protocol_version, error);
   if (rc != CAI_OK) {
     return rc;
   }
@@ -1327,6 +1527,13 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     cai_mcp_set_header(response, "content-type", "application/json", error);
     return cai_mcp_write_error(response->body, NULL, -32000, "Forbidden origin",
                                error);
+  }
+  if (modern &&
+      (request->method == NULL || strcmp(request->method, "POST") != 0)) {
+    response->status = 405;
+    cai_mcp_set_header(response, "content-type", "application/json", error);
+    return cai_mcp_write_error(response->body, NULL, -32600,
+                               "MCP handler only supports POST", error);
   }
   if (request->method != NULL && strcmp(request->method, "DELETE") == 0) {
     if (!cai_mcp_session_enabled(impl)) {
@@ -1416,7 +1623,6 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     return cai_mcp_write_error(response->body, NULL, -32600,
                                "MCP Accept must allow JSON or SSE", error);
   }
-  version = cai_mcp_header(request, "mcp-protocol-version");
   if ((version == NULL || version[0] == '\0') &&
       impl->require_protocol_version) {
     response->status = 400;
@@ -1424,7 +1630,7 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     return cai_mcp_write_error(response->body, NULL, -32600,
                                "Missing MCP protocol version", error);
   }
-  if (version != NULL && version[0] != '\0' &&
+  if (!modern && version != NULL && version[0] != '\0' &&
       strcmp(version, impl->protocol_version) != 0 &&
       strcmp(version, "2025-03-26") != 0) {
     response->status = 400;
@@ -1461,6 +1667,20 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     cai_mcp_set_header(response, "content-type", "application/json", error);
     rc = cai_mcp_write_error(response->body, &id_spool, -32600,
                              "Invalid JSON-RPC version", error);
+    goto done;
+  }
+  if (modern) {
+    if (result_spool.size_fn(&result_spool) != 0U ||
+        error_spool.size_fn(&error_spool) != 0U) {
+      response->status = 400;
+      cai_mcp_set_header(response, "content-type", "application/json", error);
+      rc = cai_mcp_write_error(response->body, &id_spool, -32600,
+                               "MCP requires a JSON-RPC request", error);
+    } else {
+      rc =
+          handle_round_http(impl, request, response, doc.method, &id_spool,
+                            &params_spool, accepts_sse && !accepts_json, error);
+    }
     goto done;
   }
   if (cai_mcp_session_enabled(impl) &&
@@ -1654,17 +1874,17 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
         goto done;
       }
     }
-    rc = cai_mcp_write_initialize(impl, reply_sink, &id_spool, error);
+    rc = cai_mcp_write_initialize(impl, reply_sink, &id_spool, 0, error);
   } else if (strcmp(doc.method, "ping") == 0) {
-    rc = cai_mcp_write_ping(reply_sink, &id_spool, error);
+    rc = cai_mcp_write_ping(reply_sink, &id_spool, 0, error);
   } else if (strcmp(doc.method, "tools/list") == 0) {
-    rc = cai_mcp_write_tools_list(impl, reply_sink, &id_spool, error);
+    rc = cai_mcp_write_tools_list(impl, reply_sink, &id_spool, 0, error);
   } else if (strcmp(doc.method, "tools/call") == 0) {
-    rc = cai_mcp_run_tool(impl, reply_sink, &id_spool, &params_spool, request,
-                          have_session && session_state.initialized ? session_id
-                                                                    : NULL,
-                          session_state.elicitation_modes,
-                          use_sse_response ? response->body : NULL, error);
+    rc = cai_mcp_run_tool(
+        impl, reply_sink, &id_spool, &params_spool, request,
+        have_session && session_state.initialized ? session_id : NULL,
+        session_state.elicitation_modes,
+        use_sse_response ? response->body : NULL, NULL, error);
   } else {
     rc = cai_mcp_write_error(reply_sink, &id_spool, -32601, "Method not found",
                              error);

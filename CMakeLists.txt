@@ -793,6 +793,7 @@ set(CAI_SOURCES
   src/cai_mcp.c
   src/cai_mcp_form.c
   src/cai_mcp_members.c
+  src/cai_mcp_roundtrip.c
   src/cai_mcp_server_review.c
   src/cai_mcp_client.c
   src/cai_mcp_search.c

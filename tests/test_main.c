@@ -6423,6 +6423,171 @@ done:
   cai_error_cleanup(&error);
 }
 
+static void test_mcp_handler_roundtrip(test_state *state) {
+  static const char meta[] =
+      "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\","
+      "\"io.modelcontextprotocol/"
+      "clientInfo\":{\"name\":\"fixture\",\"version\":\"1\"},"
+      "\"io.modelcontextprotocol/"
+      "clientCapabilities\":{\"elicitation\":{\"form\":{}}}}";
+  static const struct {
+    const char *answer;
+    const char *result;
+    int calls;
+  } cases[] = {{"{\"action\":\"accept\",\"content\":{\"count\":2}}",
+                "\"isError\":false", 1},
+               {"{\"action\":\"decline\"}", "\"isError\":true", 0},
+               {"{\"action\":\"cancel\"}", "\"isError\":true", 0},
+               {"{\"action\":\"accept\",\"content\":{\"count\":1}}",
+                "\"code\":-32602", 0},
+               {"null", "\"code\":-32602", 0},
+               {NULL, "\"code\":-32602", 0}};
+  mcp_header_pair headers[] = {
+      {"content-type", "application/json"},
+      {"accept", "application/json, text/event-stream"},
+      {"mcp-protocol-version", CAI_MCP_PROTOCOL_VERSION_MR},
+      {"mcp-method", "server/discover"},
+      {"mcp-name", "guarded"},
+      {"fixture-principal", "operator"}};
+  cai_mcp_handler_config config;
+  cai_tool_registry *tools = NULL;
+  cai_error error;
+  mcp_review_test test = {0};
+  mcp_header_state received;
+  char request[768], token[33];
+  const char *found;
+  struct timespec expiry = {0, 100000000L};
+  size_t i;
+  int status;
+  cai_error_init(&error);
+  cai_mcp_handler_config_init(&config);
+  test.test = state;
+  test.stream = calloc(1U, sizeof(*test.stream));
+  if (test.stream == NULL || cai_tool_registry_new(&tools, &error) != CAI_OK ||
+      cai_tool_registry_register_raw(tools, "guarded", "A guarded tool",
+                                     "{\"type\":\"object\"}", 0,
+                                     test_review_tool, &test, &error) != CAI_OK)
+    goto setup_failed;
+  config.tools = tools;
+  config.user_context = &test;
+  config.review_tool = test_review_callback;
+  config.review_identity = test_review_identity;
+  config.elicitation_timeout_ms = 80L;
+  config.tool_output_max_bytes = CAI_MCP_TOOL_OUTPUT_UNLIMITED;
+  if (cai_mcp_handler_new(&config, &test.handler, &error) != CAI_OK)
+    goto setup_failed;
+  snprintf(request, sizeof(request),
+           "{\"jsonrpc\":\"2.0\",\"id\":1,"
+           "\"method\":\"server/discover\",\"params\":{%s}}",
+           meta);
+  expect_int(state, "roundtrip_discover",
+             test_mcp_handle(test.handler, headers, 6U, request, test.stream,
+                             &received, &status, &error),
+             CAI_OK);
+  expect_int(state, "roundtrip_discover_status", status, 200);
+  expect_valid_json(state, "roundtrip_discover_json", test.stream->buffer);
+  expect_substr(state, "roundtrip_discover_versions", test.stream->buffer,
+                "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"]");
+  expect_int(state, "roundtrip_no_session",
+             test_mcp_response_header(&received, "mcp-session-id") != NULL, 0);
+  headers[3].value = "tools/call";
+  for (i = 0U; i < sizeof(cases) / sizeof(*cases); ++i) {
+    test.calls = test.reviews = 0;
+    snprintf(request, sizeof(request),
+             "{\"jsonrpc\":\"2.0\",\"id\":2,"
+             "\"method\":\"tools/call\",\"params\":{\"name\":\"guarded\","
+             "\"arguments\":{},%s}}",
+             meta);
+    if (i == 0U) {
+      headers[4].value = "wrong-target";
+      expect_int(state, "roundtrip_header_mismatch",
+                 test_mcp_handle(test.handler, headers, 6U, request,
+                                 test.stream, &received, &status, &error),
+                 CAI_OK);
+      expect_int(state, "roundtrip_header_mismatch_status", status, 400);
+      expect_substr(state, "roundtrip_header_mismatch_code",
+                    test.stream->buffer, "\"code\":-32020");
+      expect_int(state, "roundtrip_header_mismatch_review", test.reviews, 0);
+      headers[4].value = "=?base64?Z3VhcmRlZA==?=";
+    }
+    expect_int(state, "roundtrip_first_post",
+               test_mcp_handle(test.handler, headers, 6U, request, test.stream,
+                               &received, &status, &error),
+               CAI_OK);
+    expect_int(state, "roundtrip_first_status", status, 200);
+    expect_int(state, "roundtrip_first_tool_calls", test.calls, 0);
+    expect_valid_json(state, "roundtrip_challenge_json", test.stream->buffer);
+    expect_substr(state, "roundtrip_challenge_type", test.stream->buffer,
+                  "\"resultType\":\"input_required\"");
+    found = strstr(test.stream->buffer, "\"requestState\":\"");
+    if (found == NULL || strlen(found) < 49U) {
+      test_fail(state, "roundtrip_request_state", "missing continuation token");
+      break;
+    }
+    memcpy(token, found + sizeof("\"requestState\":\"") - 1U, 32U);
+    token[32] = '\0';
+    snprintf(request, sizeof(request),
+             "{\"jsonrpc\":\"2.0\",\"id\":3,"
+             "\"method\":\"tools/call\",\"params\":{\"name\":\"guarded\","
+             "\"arguments\":%s,\"requestState\":\"%s\",\"inputResponses\":"
+             "{\"%s\":%s},%s}}",
+             i == 0U ? "{\"altered\":true}" : "{}", token, token,
+             cases[i].answer != NULL
+                 ? cases[i].answer
+                 : "{\"action\":\"accept\",\"content\":{\"count\":2}}",
+             meta);
+    if (i == 0U) {
+      expect_int(state, "roundtrip_changed_args",
+                 test_mcp_handle(test.handler, headers, 6U, request,
+                                 test.stream, &received, &status, &error),
+                 CAI_OK);
+      expect_substr(state, "roundtrip_changed_args_result", test.stream->buffer,
+                    "\"code\":-32602");
+      snprintf(request, sizeof(request),
+               "{\"jsonrpc\":\"2.0\",\"id\":4,"
+               "\"method\":\"tools/call\",\"params\":{\"name\":\"guarded\","
+               "\"arguments\":{ },\"requestState\":\"%s\",\"inputResponses\":"
+               "{\"%s\":%s},%s}}",
+               token, token, cases[i].answer, meta);
+      headers[5].value = "other-operator";
+      expect_int(state, "roundtrip_wrong_identity",
+                 test_mcp_handle(test.handler, headers, 6U, request,
+                                 test.stream, &received, &status, &error),
+                 CAI_OK);
+      expect_substr(state, "roundtrip_wrong_identity_result",
+                    test.stream->buffer, "\"code\":-32602");
+      expect_int(state, "roundtrip_wrong_identity_tool_calls", test.calls, 0);
+      headers[5].value = "operator";
+    }
+    if (cases[i].answer == NULL)
+      (void)nanosleep(&expiry, NULL);
+    expect_int(state, "roundtrip_answer",
+               test_mcp_handle(test.handler, headers, 6U, request, test.stream,
+                               &received, &status, &error),
+               CAI_OK);
+    expect_substr(state, "roundtrip_answer_result", test.stream->buffer,
+                  cases[i].result);
+    expect_int(state, "roundtrip_tool_calls", test.calls, cases[i].calls);
+    expect_int(state, "roundtrip_replay",
+               test_mcp_handle(test.handler, headers, 6U, request, test.stream,
+                               &received, &status, &error),
+               CAI_OK);
+    expect_substr(state, "roundtrip_replay_result", test.stream->buffer,
+                  "\"code\":-32602");
+    expect_int(state, "roundtrip_replay_tool_calls", test.calls,
+               cases[i].calls);
+  }
+  goto done;
+setup_failed:
+  test_fail(state, "roundtrip_handler_setup",
+            error.message != NULL ? error.message : "allocation failed");
+done:
+  cai_mcp_handler_destroy(test.handler);
+  cai_tool_registry_destroy(tools);
+  free(test.stream);
+  cai_error_cleanup(&error);
+}
+
 static void test_mcp_handler(test_state *state) {
   static const mcp_header_pair headers[] = {
       {"content-type", "application/json"},
@@ -20743,6 +20908,197 @@ static void test_mcp_streamable_http_elicitation(test_state *state) {
   cai_mcp_client_destroy(client);
   cai_error_cleanup(&error);
   expect_child_exit(state, "mcp_elicitation_mock", server.pid,
+                    &server.child_status);
+}
+
+static void test_mcp_streamable_http_roundtrip(test_state *state) {
+  static const char discovery[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\","
+      "\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}}}"
+      "}";
+  static const char state_only[] = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{"
+                                   "\"requestState\":\"opaque\\u0000state\","
+                                   "\"resultType\":\"input_required\"}}";
+  static const char questions[] =
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"result\":{\"resultType\":\"input_required\","
+      "\"inputRequests\":{\"form.1\":{\"method\":\"elicitation/create\","
+      "\"params\":{\"message\":\"Name?\",\"requestedSchema\":{\"type\":"
+      "\"object\","
+      "\"properties\":{\"name\":{\"type\":\"string\"}}}}},"
+      "\"url.1\":{\"method\":\"elicitation/"
+      "create\",\"params\":{\"mode\":\"url\","
+      "\"message\":\"Visit\",\"url\":\"https://example.com/start\"}}},"
+      "\"requestState\":\"two inputs\"},\"id\":3}\n\n";
+  static const char finished[] =
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"resultType\":\"complete\","
+      "\"content\":[{\"type\":\"text\",\"text\":\"final\"}]}}\n\n";
+  static const char bad_state[] = "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{"
+                                  "\"resultType\":\"input_required\","
+                                  "\"requestState\":{\"forged\":true}}}";
+  static const char wrong_id[] = "{\"jsonrpc\":\"2.0\",\"id\":43,\"result\":{"
+                                 "\"resultType\":\"input_required\","
+                                 "\"requestState\":\"wrong request\"}}";
+  static const char wrong_method[] = "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":"
+                                     "{\"resultType\":\"input_required\","
+                                     "\"requestState\":\"ping cannot ask\"}}";
+  static const char resource_question[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"resultType\":\"input_"
+      "required\","
+      "\"inputRequests\":{\"resource-form\":{\"method\":\"elicitation/create\","
+      "\"params\":{\"message\":\"Decline\",\"requestedSchema\":{\"type\":"
+      "\"object\","
+      "\"properties\":{}}}}}}}";
+  static const char resource_done[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"resultType\":\"complete\","
+      "\"contents\":[{\"uri\":\"notes://item\",\"text\":\"resource "
+      "result\"}]}}";
+  static const char prompt_question[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"resultType\":\"input_"
+      "required\","
+      "\"inputRequests\":{\"prompt-url\":{\"method\":\"elicitation/create\","
+      "\"params\":{\"mode\":\"url\",\"message\":\"Visit\","
+      "\"url\":\"https://example.com/start\"}}}}}";
+  static const char prompt_done[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"resultType\":\"complete\","
+      "\"description\":\"prompt result\",\"messages\":[]}}";
+  static const char *discover[] = {
+      "MCP-Protocol-Version: 2026-07-28", "Mcp-Method: server/discover",
+      "\"io.modelcontextprotocol/"
+      "clientCapabilities\":{\"elicitation\":{\"form\":{},\"url\":{}}}",
+      "\"io.modelcontextprotocol/clientInfo\":"};
+  static const char *call[] = {"Mcp-Method: tools/call", "Mcp-Name: review",
+                               "\"arguments\":{\"a\":\"same\"}"};
+  static const char *retry1[] = {"Mcp-Name: review", "\"id\":3",
+                                 "\"arguments\":{\"a\":\"same\"}",
+                                 "\"requestState\":\"opaque\\u0000state\""};
+  static const char *retry2[] = {
+      "Mcp-Name: review",
+      "\"id\":4",
+      "\"arguments\":{\"a\":\"same\"}",
+      "\"requestState\":\"two inputs\"",
+      "\"form.1\":{\"action\":\"accept\",\"content\":{\"name\":\"Ada\"}}",
+      "\"url.1\":{\"action\":\"cancel\"}"};
+  static const char *ping[] = {"Mcp-Method: ping", "\"id\":7"};
+  static const char *resource[] = {"Mcp-Method: resources/read",
+                                   "Mcp-Name: notes://item", "\"id\":8"};
+  static const char *resource_retry[] = {
+      "Mcp-Method: resources/read", "Mcp-Name: notes://item", "\"id\":9",
+      "\"inputResponses\":{\"resource-form\":{\"action\":\"decline\"}}"};
+  static const char *prompt[] = {
+      "Mcp-Method: prompts/get",
+      "Mcp-Name: =?base64?IHJldmlldyA=?=", "\"id\":10"};
+  static const char *prompt_retry[] = {
+      "Mcp-Method: prompts/get",
+      "Mcp-Name: =?base64?IHJldmlldyA=?=", "\"id\":11",
+      "\"inputResponses\":{\"prompt-url\":{\"action\":\"cancel\"}}"};
+  static const char *no_session[] = {"MCP-Session-Id:"};
+#define REPLY(need, content_type, body)                                        \
+  {                                                                            \
+    "POST /v1/mcp HTTP/", need, sizeof(need) / sizeof(*need), no_session, 1U,  \
+        200, "OK", content_type, NULL, body                                    \
+  }
+  static const mock_http_expectation script[] = {
+      REPLY(discover, "application/json", discovery),
+      REPLY(call, "application/json", state_only),
+      REPLY(retry1, "text/event-stream", questions),
+      REPLY(retry2, "text/event-stream", finished),
+      REPLY(call, "application/json", bad_state),
+      REPLY(call, "application/json", wrong_id),
+      REPLY(ping, "application/json", wrong_method),
+      REPLY(resource, "application/json", resource_question),
+      REPLY(resource_retry, "application/json", resource_done),
+      REPLY(prompt, "application/json", prompt_question),
+      REPLY(prompt_retry, "application/json", prompt_done)};
+#undef REPLY
+  http_mock_server server = {0};
+  cai_mcp_streamable_http_client_config config;
+  cai_mcp_client *client = NULL;
+  cai_sink *sink = NULL;
+  cai_sink_callbacks callbacks = {0};
+  lonejson_spooled arguments;
+  lonejson_error json_error;
+  cai_error error;
+  mcp_elicitation_test test = {0};
+  static const char original[] = "{\"a\":\"same\"}";
+  char url[192];
+  write_state *output = calloc(1U, sizeof(*output));
+  if (output == NULL) {
+    test_fail(state, "roundtrip_client_setup", "allocation failed");
+    return;
+  }
+  test.state = state;
+  if (http_mock_server_open_script(state, "mcp_roundtrip_mock", script,
+                                   sizeof(script) / sizeof(*script),
+                                   &server) != 0) {
+    free(output);
+    return;
+  }
+  snprintf(url, sizeof(url), "%s/mcp", server.base_url);
+  cai_mcp_streamable_http_client_config_init(&config);
+  config.url = url;
+  config.protocol_version = CAI_MCP_PROTOCOL_VERSION_MR;
+  config.timeout_ms = 1000L;
+  config.elicitation_modes = CAI_MCP_ELICITATION_FORM | CAI_MCP_ELICITATION_URL;
+  config.elicitation = test_mcp_collect_elicitation;
+  config.elicitation_context = &test;
+  callbacks.context = output;
+  callbacks.write = test_write;
+  cai_error_init(&error);
+  lonejson_error_init(&json_error);
+  CAI_LJ->spooled_init(CAI_LJ, &arguments);
+  expect_int(state, "roundtrip_client_arguments",
+             arguments.append(&arguments, original, sizeof(original) - 1U,
+                              &json_error),
+             LONEJSON_STATUS_OK);
+  expect_int(state, "roundtrip_client_sink",
+             cai_sink_from_callbacks(&callbacks, &sink, &error), CAI_OK);
+  expect_int(state, "roundtrip_client_open",
+             cai_mcp_streamable_http_client_open(&config, &client, &error),
+             CAI_OK);
+  expect_int(
+      state, "roundtrip_tool_success",
+      cai_mcp_client_call_tool(client, "review", &arguments, sink, &error),
+      CAI_OK);
+  expect_int(state, "roundtrip_callbacks", test.calls, 2);
+  expect_str(state, "roundtrip_output", output->buffer,
+             "{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\","
+             "\"text\":\"final\"}]}");
+  output->length = 0U;
+  expect_int(
+      state, "roundtrip_bad_state",
+      cai_mcp_client_call_tool(client, "review", &arguments, sink, &error),
+      CAI_ERR_PROTOCOL);
+  cai_error_cleanup(&error);
+  expect_int(
+      state, "roundtrip_wrong_id",
+      cai_mcp_client_call_tool(client, "review", &arguments, sink, &error),
+      CAI_ERR_PROTOCOL);
+  cai_error_cleanup(&error);
+  expect_int(state, "roundtrip_bad_method", cai_mcp_client_ping(client, &error),
+             CAI_ERR_PROTOCOL);
+  expect_int(state, "roundtrip_rejections_no_callbacks", test.calls, 2);
+  expect_int(state, "roundtrip_rejections_no_output", (long)output->length, 0L);
+  cai_error_cleanup(&error);
+  expect_int(state, "roundtrip_resource_read",
+             cai_mcp_client_read_resource(client, "notes://item", sink, &error),
+             CAI_OK);
+  expect_substr(state, "roundtrip_resource_result", output->buffer,
+                "resource result");
+  output->length = 0U;
+  expect_int(state, "roundtrip_prompt_get",
+             cai_mcp_client_get_prompt(client, " review ", NULL, sink, &error),
+             CAI_OK);
+  expect_substr(state, "roundtrip_prompt_result", output->buffer,
+                "prompt result");
+  expect_int(state, "roundtrip_all_callbacks", test.calls, 4L);
+  arguments.cleanup(&arguments);
+  cai_sink_close(sink);
+  free(output);
+  cai_mcp_client_destroy(client);
+  cai_error_cleanup(&error);
+  expect_child_exit(state, "mcp_roundtrip_mock", server.pid,
                     &server.child_status);
 }
 
@@ -55646,6 +56002,7 @@ static const test_entry test_entries[] = {
     {"mcp_streamable_http_server_ping_request",
      test_mcp_streamable_http_server_ping_request},
     {"mcp_streamable_http_elicitation", test_mcp_streamable_http_elicitation},
+    {"mcp_streamable_http_roundtrip", test_mcp_streamable_http_roundtrip},
     {"mcp_streamable_http_session_recovery",
      test_mcp_streamable_http_session_recovery},
     {"mcp_streamable_http_session_recovery_preserves_request_id",
@@ -55659,6 +56016,7 @@ static const test_entry test_entries[] = {
     {"mcp_handler", test_mcp_handler},
     {"mcp_form_schema", test_mcp_form_schema},
     {"mcp_handler_review", test_mcp_handler_review},
+    {"mcp_handler_roundtrip", test_mcp_handler_roundtrip},
     {"client_open", test_client_open},
     {"client_environment", test_client_environment},
     {"environment_tools", test_environment_tools},

@@ -205,6 +205,13 @@ class Peer(http.server.BaseHTTPRequestHandler):
         name = self.path.split('/')[-1]
         spec = config.get('mcp', {}).get(name, {})
         method = request.get('method')
+        modern = self.headers.get('MCP-Protocol-Version') == '2026-07-28'
+        params = request.get('params', {})
+        if modern and (self.headers.get('Mcp-Method') != method or
+                       params.get('_meta', {}).get('io.modelcontextprotocol/protocolVersion') != '2026-07-28' or
+                       (method == 'tools/call' and self.headers.get('Mcp-Name') != params.get('name'))):
+            self.send_error(400)
+            return
         with (root / 'mcp_requests.jsonl').open('a') as output:
             output.write(json.dumps(dict(server=name, request=request,
                                           authorization=self.headers.get('Authorization'),
@@ -232,14 +239,18 @@ class Peer(http.server.BaseHTTPRequestHandler):
         self.send_response(spec.get('status', spec.get('notification_status', 202) if method == 'notifications/initialized' else 200))
         notify = method == 'tools/call' and spec.get('notify_tools_changed')
         elicitation = spec.get('elicitation') if method == 'tools/call' else None
-        self.send_header('Content-Type', 'text/event-stream' if notify or elicitation is not None else 'application/json')
+        sse = notify or (elicitation is not None and not modern)
+        self.send_header('Content-Type', 'text/event-stream' if sse else 'application/json')
         self.end_headers()
         if method == 'notifications/initialized':
             return
         if spec.get('malformed'):
             self.wfile.write(b'{broken')
             return
-        if method == 'initialize':
+        if method == 'server/discover' and modern:
+            result = dict(supportedVersions=['2026-07-28'], capabilities={'tools': {}},
+                          cacheScope='private', ttlMs=0)
+        elif method == 'initialize':
             result = dict(protocolVersion=request['params']['protocolVersion'],
                           capabilities={'tools': {}}, serverInfo={'name': name, 'version': '1'})
         elif method == 'tools/list':
@@ -261,7 +272,11 @@ class Peer(http.server.BaseHTTPRequestHandler):
         elif method == 'tools/call':
             time.sleep(spec.get('call_delay_ms', 0) / 1000)
             result = spec.get('call_result', dict(content=[{'type': 'text', 'text': 'MCP TOOL RESULT ' + json.dumps(request['params'])}]))
-            if elicitation is not None:
+            if elicitation is not None and modern and 'requestState' not in params:
+                question = {key: value for key, value in elicitation.items() if key != 'elicitationId'}
+                result = dict(resultType='input_required', requestState='fixture-' + str(request['id']),
+                              inputRequests={'approval': dict(method='elicitation/create', params=question)})
+            elif elicitation is not None and not modern:
                 suffix = str(request['id'])
                 reply = root / ('elicitation-' + suffix)
                 question = dict(jsonrpc='2.0', id='elicit-' + suffix,
@@ -275,8 +290,11 @@ class Peer(http.server.BaseHTTPRequestHandler):
                 result = dict(content=[{'type': 'text', 'text': json.dumps(answer)}])
         else:
             result = {}
+        if modern:
+            result = dict(resultType=result.get('resultType', 'complete'), **{
+                key: value for key, value in result.items() if key != 'resultType'})
         response = dict(jsonrpc='2.0', id=request.get('id'), result=result)
-        if elicitation is not None:
+        if elicitation is not None and not modern:
             self.wfile.write(('data: ' + json.dumps(response) + '\n\n').encode())
         elif notify:
             notice = dict(jsonrpc='2.0', method='notifications/tools/list_changed')

@@ -9,6 +9,7 @@ extern "C" {
 
 /** MCP protocol version advertised by the cai MCP handler. */
 #define CAI_MCP_PROTOCOL_VERSION "2025-11-25"
+#define CAI_MCP_PROTOCOL_VERSION_MR "2026-07-28"
 /** Maximum bytes, including terminator, for MCP session ids. */
 #define CAI_MCP_SESSION_ID_MAX 128
 /** Maximum bytes, including terminator, for session protocol version. */

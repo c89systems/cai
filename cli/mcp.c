@@ -609,6 +609,10 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
              (unsigned long)strlen(server->name), server->name);
     cai_mcp_streamable_http_client_config_init(&client_config);
     client_config.url = endpoint;
+    client_config.protocol_version =
+        cai_config_get(config, section, "protocol_version");
+    if (!has_setting(client_config.protocol_version))
+      client_config.protocol_version = NULL;
     client_config.client_name = cai_config_get(config, section, "client_name");
     if (client_config.client_name == NULL ||
         client_config.client_name[0] == '\0')

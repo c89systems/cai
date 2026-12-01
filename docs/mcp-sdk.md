@@ -47,3 +47,12 @@ Use form mode for ordinary typed values and URL mode for credentials or
 other out-of-band interaction. The review callback receives the validated
 accepted values. It can write a replacement arguments object for the
 registered tool after its final review step.
+
+For `2026-07-28`, set the client's `protocol_version` to
+`CAI_MCP_PROTOCOL_VERSION_MR`. The handler serves that revision on the
+same route. It returns an `input_required` result and collects answers
+on a subsequent POST. Provide `review_identity` for both requests.
+Continuation state is short-lived, tied to the caller and tool arguments,
+and consumed once. Route both POSTs to the same handler instance.
+Send `resultType` early in large results so clients can stream the rest
+as it arrives. CAI bounds continuation metadata to 1 MiB.

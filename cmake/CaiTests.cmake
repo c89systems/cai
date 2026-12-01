@@ -540,6 +540,7 @@ if(CAI_BUILD_TESTS)
     mcp_streamable_http_server_request_unsupported
     mcp_streamable_http_server_ping_request
     mcp_streamable_http_elicitation
+    mcp_streamable_http_roundtrip
     mcp_streamable_http_session_recovery
     mcp_streamable_http_session_recovery_preserves_request_id
     mcp_streamable_http_session_recovery_chunked_result
@@ -548,6 +549,7 @@ if(CAI_BUILD_TESTS)
     mcp_handler
     mcp_form_schema
     mcp_handler_review
+    mcp_handler_roundtrip
     client_open
     client_environment
     environment_tools

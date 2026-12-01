@@ -25,7 +25,10 @@
     add_test(NAME cai_cli_mcp_forms COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_mcp_forms_test.sh"
       "$<TARGET_FILE:cai_cli_mock_fixture>")
-    set_tests_properties(cai_cli_mcp_forms PROPERTIES TIMEOUT 30
+    add_test(NAME cai_cli_mcp_forms_roundtrip COMMAND bash
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_mcp_forms_test.sh"
+      "$<TARGET_FILE:cai_cli_mock_fixture>" "2026-07-28")
+    set_tests_properties(cai_cli_mcp_forms cai_cli_mcp_forms_roundtrip PROPERTIES TIMEOUT 30
       LABELS "cli;local;offline"
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
     add_test(NAME cai_cli_timestamps COMMAND bash

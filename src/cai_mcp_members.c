@@ -149,8 +149,9 @@ static int parse_values(member_storage *storage, lonejson_spooled *cursor,
   return CAI_OK;
 }
 
-int cai_mcp_members_open(const lonejson_spooled *json, size_t max_members,
-                         cai_mcp_members *members, cai_error *error) {
+int cai_mcp_members_open_limit(const lonejson_spooled *json, size_t max_members,
+                               size_t max_bytes, cai_mcp_members *members,
+                               cai_error *error) {
   lonejson_path_value_visitor visitor;
   lonejson_error json_error;
   lonejson_spooled cursor;
@@ -158,7 +159,7 @@ int cai_mcp_members_open(const lonejson_spooled *json, size_t max_members,
   int rc;
   memset(members, 0, sizeof(*members));
   if (json == NULL || json->size_fn == NULL || json->size_fn(json) == 0U ||
-      json->size_fn(json) > 1024U * 1024U || max_members == 0U ||
+      json->size_fn(json) > max_bytes || max_members == 0U ||
       max_members > 256U)
     return cai_set_error(error, CAI_ERR_LIMIT,
                          "invalid MCP metadata object size");
@@ -192,6 +193,23 @@ int cai_mcp_members_open(const lonejson_spooled *json, size_t max_members,
                                 json_error.message);
   }
   return CAI_OK;
+}
+
+int cai_mcp_members_open(const lonejson_spooled *json, size_t max_members,
+                         cai_mcp_members *members, cai_error *error) {
+  return cai_mcp_members_open_limit(json, max_members, 1024U * 1024U, members,
+                                    error);
+}
+
+int cai_mcp_member_object(const lonejson_json_value *value, size_t max_members,
+                          cai_mcp_members *members, cai_error *error) {
+  lonejson_spooled spool = {0};
+  int rc = cai_mcp_member_spool(value, &spool, error);
+  if (rc == CAI_OK) {
+    rc = cai_mcp_members_open(&spool, max_members, members, error);
+    spool.cleanup(&spool);
+  }
+  return rc;
 }
 
 const lonejson_json_value *cai_mcp_member_get(const cai_mcp_members *members,

@@ -1,5 +1,6 @@
 #include "cai_internal.h"
 #include "cai_mcp_members.h"
+#include "cai_mcp_roundtrip.h"
 
 #include <cai/mcp.h>
 
@@ -132,6 +133,7 @@ typedef struct cai_mcp_streamable_http_client_impl {
   char *session_id;
   char *server_instructions;
   int initialized;
+  int modern;
   long long next_id;
   long long active_request_id;
   int has_active_request;
@@ -324,7 +326,10 @@ typedef struct cai_mcp_raw_request {
   lonejson_spooled input;
   lonejson_generator generator;
   cai_buffer_builder prefix;
+  cai_buffer_builder round_suffix;
   char suffix[96];
+  const char *name;
+  size_t id_length;
   size_t prefix_offset;
   size_t suffix_offset;
   size_t body_offset;
@@ -340,6 +345,9 @@ typedef struct cai_mcp_raw_request {
 
 static int cai_mcp_raw_request_rewind(cai_mcp_raw_request *request,
                                       cai_error *error);
+static int cai_mcp_raw_request_round(cai_mcp_streamable_http_client_impl *,
+                                     cai_mcp_raw_request *, long long,
+                                     const cai_mcp_round_reply *, cai_error *);
 static size_t cai_mcp_raw_upload_read(char *ptr, size_t size, size_t nmemb,
                                       void *user);
 static int cai_mcp_streamable_call_tool_raw(cai_mcp_client *client,
@@ -353,6 +361,8 @@ typedef struct cai_mcp_streaming_post_context {
   cai_stream_cancel_scope *cancel_scope;
   const lonejson_spooled *request;
   cai_mcp_raw_request *raw_request;
+  const char *method;
+  const char *name;
   size_t request_len;
   cai_mcp_http_response_capture *response;
   const char *last_event_id;
@@ -3344,7 +3354,7 @@ cai_mcp_append_session_headers(cai_mcp_streamable_http_client_impl *impl,
                                struct curl_slist **headers, cai_error *error) {
   int rc;
 
-  if (impl == NULL || !impl->initialized) {
+  if (impl == NULL || !impl->initialized || impl->modern) {
     return CAI_OK;
   }
   rc = cai_mcp_append_prefixed_header(
@@ -3361,6 +3371,33 @@ cai_mcp_append_session_headers(cai_mcp_streamable_http_client_impl *impl,
 static int cai_mcp_parse_jsonrpc_id(const lonejson_spooled *json,
                                     cai_mcp_jsonrpc_id_doc *doc,
                                     const char *operation, cai_error *error);
+
+static int cai_mcp_append_round_headers(struct curl_slist **headers,
+                                        const char *method, const char *name,
+                                        cai_error *error) {
+  char *encoded = NULL;
+  const unsigned char *p;
+  int rc;
+  if (method == NULL || *method == '\0')
+    return cai_set_error(error, CAI_ERR_PROTOCOL, "missing MCP method");
+  for (p = (const unsigned char *)method; *p != '\0'; ++p)
+    if (*p < 0x21U || *p > 0x7eU)
+      return cai_set_error(error, CAI_ERR_PROTOCOL,
+                           "invalid MCP method header");
+  rc = cai_mcp_append_prefixed_header(
+      headers, "MCP-Protocol-Version: ", CAI_MCP_PROTOCOL_VERSION_MR,
+      "allocate MCP protocol header", error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_append_prefixed_header(headers, "Mcp-Method: ", method,
+                                        "allocate MCP method header", error);
+  if (rc == CAI_OK && name != NULL)
+    rc = cai_mcp_round_header(name, &encoded, error);
+  if (rc == CAI_OK && encoded != NULL)
+    rc = cai_mcp_append_prefixed_header(headers, "Mcp-Name: ", encoded,
+                                        "allocate MCP target header", error);
+  cai_free_mem(NULL, encoded);
+  return rc;
+}
 
 static int cai_mcp_request_id_i64(const lonejson_spooled *request,
                                   long long *out, cai_error *error) {
@@ -3422,7 +3459,7 @@ static int cai_mcp_request_id_i64(const lonejson_spooled *request,
 
 static int cai_mcp_post_ex(cai_mcp_streamable_http_client_impl *impl,
                            const lonejson_spooled *request, size_t request_len,
-                           int is_request,
+                           int is_request, const cai_mcp_round_request *wire,
                            cai_mcp_http_response_capture *response,
                            cai_error *error) {
   CURL *curl;
@@ -3451,6 +3488,9 @@ static int cai_mcp_post_ex(cai_mcp_streamable_http_client_impl *impl,
   if (rc == CAI_OK) {
     rc = cai_mcp_append_session_headers(impl, &headers, error);
   }
+  if (rc == CAI_OK && wire != NULL)
+    rc =
+        cai_mcp_append_round_headers(&headers, wire->method, wire->name, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_append_auth_header(impl, &headers, error);
   }
@@ -3526,6 +3566,8 @@ static int cai_mcp_post_ex(cai_mcp_streamable_http_client_impl *impl,
   if (rc == CAI_OK && is_request && cai_mcp_response_is_sse(response)) {
     rc = cai_mcp_sse_normalize_response(impl, response, 1, error);
   }
+  if (rc == CAI_OK && is_request && impl->modern)
+    rc = cai_mcp_round_complete_response(&response->body, error);
   if (is_request) {
     impl->has_active_request = 0;
     impl->has_active_progress = 0;
@@ -3537,9 +3579,28 @@ static int cai_mcp_post(cai_mcp_streamable_http_client_impl *impl,
                         const lonejson_spooled *request, size_t request_len,
                         int is_request, cai_mcp_http_response_capture *response,
                         cai_error *error) {
-  int rc;
+  cai_mcp_round_request wire = {0};
+  lonejson_spooled modern_request = {0};
+  long long id = 0LL;
+  int rc = CAI_OK;
+  if (impl->modern) {
+    rc = cai_mcp_round_request_open(request, &wire, error);
+    if (rc == CAI_OK && is_request)
+      rc = cai_mcp_request_id_i64(request, &id, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_round_write_request(
+          &wire, impl->client_name, impl->client_version,
+          impl->elicitation_modes, id, NULL, &modern_request, error);
+    if (rc != CAI_OK) {
+      cai_mcp_round_request_close(&wire);
+      return rc;
+    }
+    request = &modern_request;
+    request_len = request->size_fn(request);
+  }
   impl->auth_retry_ready = 0;
-  rc = cai_mcp_post_ex(impl, request, request_len, is_request, response, error);
+  rc = cai_mcp_post_ex(impl, request, request_len, is_request,
+                       impl->modern ? &wire : NULL, response, error);
   if (rc != CAI_OK && response->status == 401L && impl->auth_retry_ready) {
     /* This path owns a rewindable JSON-RPC document. Raw producer-to-socket
      * uploads use a separate path and are never replayed after a 401. */
@@ -3547,9 +3608,11 @@ static int cai_mcp_post(cai_mcp_streamable_http_client_impl *impl,
     cai_mcp_http_response_capture_cleanup(response);
     cai_error_cleanup(error);
     cai_error_init(error);
-    rc = cai_mcp_post_ex(impl, request, request_len, is_request, response,
-                         error);
+    rc = cai_mcp_post_ex(impl, request, request_len, is_request,
+                         impl->modern ? &wire : NULL, response, error);
   }
+  cai_mcp_spooled_cleanup_if_initialized(&modern_request);
+  cai_mcp_round_request_close(&wire);
   return rc;
 }
 
@@ -3610,6 +3673,9 @@ static void *cai_mcp_streaming_post_thread(void *user) {
     rc = cai_mcp_append_session_headers(context->impl, &headers,
                                         &context->error);
   }
+  if (rc == CAI_OK && context->impl->modern)
+    rc = cai_mcp_append_round_headers(&headers, context->method, context->name,
+                                      &context->error);
   if (rc == CAI_OK) {
     rc = cai_mcp_append_auth_header(context->impl, &headers, &context->error);
   }
@@ -4657,6 +4723,9 @@ cai_mcp_handle_server_request(cai_mcp_streamable_http_client_impl *impl,
   size_t response_len;
   int rc;
 
+  if (impl->modern)
+    return cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "MCP server request must use input_required");
   memset(&ack, 0, sizeof(ack));
   memset(&response, 0, sizeof(response));
   response_len = 0U;
@@ -9368,11 +9437,148 @@ cai_mcp_streamed_jsonrpc_is_valid(const cai_buffer_builder *jsonrpc_json,
   return CAI_OK;
 }
 
+typedef struct cai_mcp_round_result_target {
+  cai_buffer_builder *prefix;
+  cai_sink *output;
+  size_t *sent;
+  size_t key_bytes;
+  int complete;
+} cai_mcp_round_result_target;
+
+static int cai_mcp_round_result_write(void *context, const void *bytes,
+                                      size_t length, cai_error *error) {
+  cai_mcp_round_result_target *target = context;
+  int rc;
+  if (target->key_bytes != 0U) {
+    if (length > 8192U - target->key_bytes)
+      return cai_set_error(error, CAI_ERR_LIMIT,
+                           "MCP result member name is too large");
+    target->key_bytes += length;
+  }
+  if (target->complete && target->output != NULL) {
+    rc = cai_sink_write(target->output, bytes, length, error);
+    if (rc == CAI_OK)
+      *target->sent += length;
+    return rc;
+  }
+  if (!target->complete &&
+      length > CAI_MCP_ROUND_METADATA_MAX - target->prefix->length)
+    return cai_set_error(error, CAI_ERR_LIMIT,
+                         "MCP result type or continuation exceeds 1 MiB");
+  return cai_buffer_append(target->prefix, bytes, length, error);
+}
+
+static int cai_mcp_round_read_result(cai_mcp_stream_char_reader *reader,
+                                     cai_sink *output, size_t *sent,
+                                     cai_buffer_builder *buffer, int *pending,
+                                     cai_error *error) {
+  cai_mcp_round_result_target target;
+  cai_sink_callbacks callbacks = {0};
+  cai_sink *sink = NULL;
+  cai_buffer_builder token = {0};
+  lonejson_json_value raw;
+  char *key = NULL, *type = NULL;
+  int ch, rc, member = 0, found = 0;
+  memset(&target, 0, sizeof(target));
+  target.output = output;
+  target.prefix = buffer;
+  target.sent = sent;
+  callbacks.context = &target;
+  callbacks.write = cai_mcp_round_result_write;
+  rc = cai_sink_from_callbacks(&callbacks, &sink, error);
+  if (rc == CAI_OK &&
+      (cai_mcp_stream_skip_ws(reader, &ch, error) <= 0 || ch != '{'))
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "MCP result must be an object");
+  if (rc == CAI_OK)
+    rc = cai_sink_write(sink, "{", 1U, error);
+  while (rc == CAI_OK) {
+    if (cai_mcp_stream_skip_ws(reader, &ch, error) <= 0)
+      break;
+    if (ch == '}' && member == 0) {
+      rc = cai_sink_write(sink, "}", 1U, error);
+      goto done;
+    }
+    if (ch != '"')
+      break;
+    token.length = 0U;
+    target.key_bytes = 1U;
+    rc = cai_mcp_stream_emit(sink, &token, NULL, ch, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_stream_string_tail(reader, sink, &token, NULL, error);
+    target.key_bytes = 0U;
+    if (rc != CAI_OK)
+      break;
+    memset(&raw, 0, sizeof(raw));
+    raw.kind = LONEJSON_JSON_VALUE_BUFFER;
+    raw.json = token.data;
+    raw.len = token.length;
+    rc = cai_mcp_member_string(&raw, &key, error);
+    if (rc != CAI_OK)
+      break;
+    if (found && strcmp(key, "resultType") == 0) {
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL, "duplicate MCP resultType");
+      break;
+    }
+    if (cai_mcp_stream_skip_ws(reader, &ch, error) <= 0 || ch != ':')
+      break;
+    rc = cai_sink_write(sink, ":", 1U, error);
+    token.length = 0U;
+    if (rc == CAI_OK)
+      rc = cai_mcp_stream_value(reader, sink,
+                                strcmp(key, "resultType") == 0 ? &token : NULL,
+                                NULL, error);
+    if (rc == CAI_OK && strcmp(key, "resultType") == 0) {
+      raw.json = token.data;
+      raw.len = token.length;
+      rc = cai_mcp_member_string(&raw, &type, error);
+      found = rc == CAI_OK;
+      if (rc == CAI_OK && strcmp(type, "complete") == 0) {
+        target.complete = 1;
+        if (output != NULL) {
+          rc = cai_mcp_round_result_write(&target, buffer->data, buffer->length,
+                                          error);
+          buffer->length = 0U;
+        }
+      } else if (rc == CAI_OK && strcmp(type, "input_required") != 0) {
+        rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                           "unsupported MCP resultType");
+      }
+    }
+    cai_free_mem(NULL, key);
+    key = NULL;
+    if (rc != CAI_OK)
+      break;
+    if (cai_mcp_stream_skip_ws(reader, &ch, error) <= 0)
+      break;
+    if (ch == '}') {
+      rc = cai_sink_write(sink, "}", 1U, error);
+      goto done;
+    }
+    if (ch != ',')
+      break;
+    rc = cai_sink_write(sink, ",", 1U, error);
+    member = 1;
+  }
+  if (rc == CAI_OK)
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "invalid MCP result object");
+done:
+  if (rc == CAI_OK && !found)
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "missing MCP resultType");
+  if (rc == CAI_OK)
+    *pending = !target.complete;
+  cai_free_mem(NULL, key);
+  cai_free_mem(NULL, type);
+  cai_free_mem(NULL, token.data);
+  cai_sink_close(sink);
+  return rc;
+}
+
 static int cai_mcp_parse_streamed_result_response(
     cai_mcp_streamable_http_client_impl *impl,
     lonejson_read_result (*read_fn)(void *, unsigned char *, size_t),
     void *read_user, long long request_id, int require_result_object,
-    cai_sink *output, int *result_seen, cai_error *error) {
+    cai_sink *output, int *result_seen, cai_buffer_builder *pending,
+    cai_error *error) {
   cai_mcp_stream_char_reader reader;
   cai_mcp_jsonrpc_error_doc error_doc;
   cai_buffer_builder jsonrpc_json;
@@ -9391,6 +9597,7 @@ static int cai_mcp_parse_streamed_result_response(
   int has_method;
   int has_params;
   int result_streamed;
+  int input_required;
   int closed;
   int ch;
   int rc;
@@ -9416,6 +9623,7 @@ next_message:
   has_method = 0;
   has_params = 0;
   result_streamed = 0;
+  input_required = 0;
   closed = 0;
   rc = CAI_OK;
   rc = cai_mcp_stream_skip_ws(&reader, &ch, error);
@@ -9508,7 +9716,15 @@ next_message:
         break;
       }
       cai_mcp_stream_unread_char(&reader, ch);
-      if (has_id && has_jsonrpc) {
+      if (impl->modern) {
+        cai_sink *sink = has_id && has_jsonrpc ? output : NULL;
+        rc = cai_mcp_round_read_result(&reader, sink, &bytes_written,
+                                       &result_json, &input_required, error);
+        has_result = rc == CAI_OK;
+        result_streamed = has_result && !input_required && sink != NULL;
+        if (result_seen != NULL && bytes_written > 0U)
+          *result_seen = 1;
+      } else if (has_id && has_jsonrpc) {
         rc = cai_mcp_stream_value(&reader, output, NULL, &bytes_written, error);
         if (result_seen != NULL && bytes_written > 0U) {
           *result_seen = 1;
@@ -9624,7 +9840,16 @@ next_message:
       rc = CAI_OK;
     }
   }
-  if (rc == CAI_OK && !result_streamed && output != NULL &&
+  if (rc == CAI_OK && input_required) {
+    if (pending == NULL)
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "MCP method does not support input_required");
+    else {
+      *pending = result_json;
+      memset(&result_json, 0, sizeof(result_json));
+    }
+  }
+  if (rc == CAI_OK && !input_required && !result_streamed && output != NULL &&
       result_json.data != NULL && result_json.length != 0U) {
     rc = cai_sink_write(output, result_json.data, result_json.length, error);
   }
@@ -9828,6 +10053,46 @@ static int cai_mcp_streamable_initialize(cai_mcp_client *client,
   }
   memset(&response, 0, sizeof(response));
   memset(&request, 0, sizeof(request));
+  if (impl->modern) {
+    cai_mcp_members envelope = {0}, result = {0};
+    char *type = NULL, *instructions = NULL;
+    const lonejson_json_value *value;
+    rc = cai_mcp_generic_request(impl, "server/discover", NULL, &request,
+                                 &request_len, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_post(impl, &request, request_len, 1, &response, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_validate_response_envelope(&request, &response, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_members_open(&response.body, 16U, &envelope, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_member_object(cai_mcp_member_get(&envelope, "result"), 32U,
+                                 &result, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_member_string(cai_mcp_member_get(&result, "resultType"),
+                                 &type, error);
+    if (rc == CAI_OK && strcmp(type, "complete") != 0)
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "invalid MCP discovery result");
+    value = cai_mcp_member_get(&result, "instructions");
+    if (rc == CAI_OK && value != NULL)
+      rc = cai_mcp_member_string(value, &instructions, error);
+    if (rc == CAI_OK && instructions != NULL) {
+      impl->server_instructions = cai_strdup(&impl->allocator, instructions);
+      if (impl->server_instructions == NULL)
+        rc =
+            cai_set_error(error, CAI_ERR_NOMEM, "copy MCP server instructions");
+    }
+    if (rc == CAI_OK)
+      impl->initialized = 1;
+    cai_free_mem(NULL, type);
+    cai_free_mem(NULL, instructions);
+    cai_mcp_members_close(&result);
+    cai_mcp_members_close(&envelope);
+    cai_mcp_spooled_cleanup_if_initialized(&request);
+    cai_mcp_http_response_capture_cleanup(&response);
+    return rc;
+  }
   rc = cai_mcp_initialize_request(impl, &request, &request_len, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_post(impl, &request, request_len, 1, &response, error);
@@ -9929,7 +10194,8 @@ static int cai_mcp_stream_request_result_once(
     cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
     size_t request_len, cai_mcp_raw_request *raw_request, int allow_elicitation,
     int require_result_object, cai_sink *output,
-    cai_mcp_http_response_capture *response, cai_error *error) {
+    cai_mcp_http_response_capture *response, const char *method,
+    const char *name, cai_buffer_builder *pending, cai_error *error) {
   cai_mcp_streaming_post_context context;
   cai_mcp_review_clock review_clock;
   cai_mcp_pipe_reader reader;
@@ -9973,6 +10239,8 @@ static int cai_mcp_stream_request_result_once(
   memset(response, 0, sizeof(*response));
   memset(&context, 0, sizeof(context));
   context.impl = impl;
+  context.method = method;
+  context.name = name;
   context.review_clock = impl->review_clock;
   context.cancel_scope = cai_stream_get_thread_cancel_scope();
   context.request = request;
@@ -10007,9 +10275,9 @@ static int cai_mcp_stream_request_result_once(
   thread_started = 1;
   reader.fd = fds[0];
   impl->allow_elicitation = allow_elicitation;
-  rc = cai_mcp_parse_streamed_result_response(impl, cai_mcp_pipe_read, &reader,
-                                              request_id, require_result_object,
-                                              output, &result_seen, error);
+  rc = cai_mcp_parse_streamed_result_response(
+      impl, cai_mcp_pipe_read, &reader, request_id, require_result_object,
+      output, &result_seen, pending, error);
   if (rc != CAI_OK) {
     cai_mcp_drain_fd(fds[0]);
   }
@@ -10024,9 +10292,9 @@ static int cai_mcp_stream_request_result_once(
         error, CAI_ERR_PROTOCOL,
         "MCP streamed response must be application/json or text/event-stream");
   }
-  while (rc != CAI_OK && !result_seen && context.rc == CAI_OK &&
-         response->status >= 200L && response->status < 300L &&
-         cai_mcp_response_is_sse(response) &&
+  while (!impl->modern && rc != CAI_OK && !result_seen &&
+         context.rc == CAI_OK && response->status >= 200L &&
+         response->status < 300L && cai_mcp_response_is_sse(response) &&
          context.next_last_event_id != NULL &&
          context.next_last_event_id[0] != '\0' && !resume_attempted) {
     char *resume_event_id;
@@ -10073,7 +10341,7 @@ static int cai_mcp_stream_request_result_once(
     reader.fd = fds[0];
     rc = cai_mcp_parse_streamed_result_response(
         impl, cai_mcp_pipe_read, &reader, request_id, require_result_object,
-        output, &result_seen, error);
+        output, &result_seen, pending, error);
     if (rc != CAI_OK) {
       cai_mcp_drain_fd(fds[0]);
     }
@@ -10127,6 +10395,159 @@ static int cai_mcp_stream_request_result_once(
   return rc;
 }
 
+static int cai_mcp_collect_inputs(cai_mcp_streamable_http_client_impl *impl,
+                                  const cai_buffer_builder *pending,
+                                  cai_mcp_round_reply *reply,
+                                  cai_error *error) {
+  cai_mcp_members result = {0}, requests = {0}, question = {0};
+  lonejson_spooled storage = {0}, answer = {0};
+  lonejson_writer writer = {0};
+  lonejson_error json_error;
+  lonejson_status status = LONEJSON_STATUS_OK;
+  const lonejson_json_value *value;
+  char *method = NULL;
+  size_t i;
+  int rc;
+  CAI_LJ->spooled_init(CAI_LJ, &storage);
+  rc = cai_mcp_spooled_append_bytes(&storage, pending->data, pending->length,
+                                    "capture MCP continuation", error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_members_open(&storage, 64U, &result, error);
+  value = cai_mcp_member_get(&result, "requestState");
+  if (rc == CAI_OK && value != NULL)
+    rc = cai_mcp_round_capture_state(value, &reply->state, error);
+  value = cai_mcp_member_get(&result, "inputRequests");
+  if (rc == CAI_OK && value != NULL)
+    rc = cai_mcp_member_object(value, 32U, &requests, error);
+  if (rc == CAI_OK && requests.count == 0U && reply->state.cleanup == NULL)
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "empty MCP continuation");
+  lonejson_error_init(&json_error);
+  if (rc == CAI_OK && requests.count != 0U) {
+    CAI_LJ->spooled_init(CAI_LJ, &reply->answers);
+    status = CAI_LJ->writer_init_sink(CAI_LJ, &writer, cai_mcp_spool_sink,
+                                      &reply->answers, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.begin_object(&writer, &json_error);
+  }
+  for (i = 0U;
+       rc == CAI_OK && status == LONEJSON_STATUS_OK && i < requests.count;
+       ++i) {
+    const cai_mcp_member *input = &requests.entries[i];
+    if (cai_stream_thread_cancel_requested()) {
+      rc = cai_set_error(error, CAI_ERR_CANCELLED, "MCP request was cancelled");
+      break;
+    }
+    rc = cai_mcp_member_object(input->value, 16U, &question, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_member_string(cai_mcp_member_get(&question, "method"),
+                                 &method, error);
+    if (rc == CAI_OK &&
+        (strcmp(method, "elicitation/create") != 0 || !impl->elicitation))
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "unsupported MCP input request method");
+    if (rc == CAI_OK) {
+      CAI_LJ->spooled_init(CAI_LJ, &answer);
+      rc = cai_mcp_elicitation_result(
+          impl, cai_mcp_member_get(&question, "params"), 0, &answer, error);
+    }
+    if (rc == CAI_OK)
+      status = writer.key(&writer, input->key, strlen(input->key), &json_error);
+    if (rc == CAI_OK && status == LONEJSON_STATUS_OK)
+      status = writer.json_value_spooled(&writer, &answer, &json_error);
+    if (rc == CAI_OK &&
+        reply->answers.size_fn(&reply->answers) > CAI_MCP_ROUND_METADATA_MAX)
+      rc = cai_set_error(error, CAI_ERR_LIMIT,
+                         "MCP continuation answers exceed 1 MiB");
+    cai_mcp_spooled_cleanup_if_initialized(&answer);
+    cai_free_mem(NULL, method);
+    method = NULL;
+    cai_mcp_members_close(&question);
+  }
+  if (rc == CAI_OK && status == LONEJSON_STATUS_OK && requests.count != 0U) {
+    status = writer.end_object(&writer, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.finish(&writer, &json_error);
+  }
+  if (writer.cleanup != NULL)
+    writer.cleanup(&writer);
+  if (rc == CAI_OK && status != LONEJSON_STATUS_OK)
+    rc = cai_mcp_set_json_error(error, "encode MCP continuation answers",
+                                &json_error);
+  cai_mcp_members_close(&requests);
+  cai_mcp_members_close(&result);
+  storage.cleanup(&storage);
+  return rc;
+}
+
+static int cai_mcp_stream_round_trips(
+    cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
+    cai_mcp_raw_request *raw_request, const char *method,
+    int require_result_object, cai_sink *output,
+    cai_mcp_http_response_capture *response, cai_error *error) {
+  cai_mcp_round_request original = {0};
+  cai_mcp_round_reply reply = {0};
+  cai_buffer_builder pending = {0};
+  lonejson_spooled wire = {0};
+  long long id, retry_started = -1;
+  const char *target_key = cai_mcp_round_target_key(method);
+  int rc;
+  if (raw_request != NULL) {
+    id = raw_request->id;
+    rc = CAI_OK;
+  } else {
+    rc = cai_mcp_request_id_i64(request, &id, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_round_request_open(request, &original, error);
+  }
+  while (rc == CAI_OK) {
+    if (cai_stream_thread_cancel_requested()) {
+      rc = cai_set_error(error, CAI_ERR_CANCELLED, "MCP request was cancelled");
+      break;
+    }
+    if (raw_request != NULL) {
+      rc = cai_mcp_raw_request_round(impl, raw_request, id, &reply, error);
+    } else {
+      rc = cai_mcp_round_write_request(
+          &original, impl->client_name, impl->client_version,
+          impl->elicitation_modes, id, &reply, &wire, error);
+    }
+    cai_mcp_round_reply_close(&reply);
+    if (rc != CAI_OK)
+      break;
+    rc = cai_mcp_stream_request_result_once(
+        impl, raw_request != NULL ? NULL : &wire,
+        raw_request != NULL ? 0U : wire.size_fn(&wire), raw_request, 0,
+        require_result_object, output, response, method,
+        raw_request != NULL ? raw_request->name : original.name,
+        target_key != NULL ? &pending : NULL, error);
+    cai_mcp_spooled_cleanup_if_initialized(&wire);
+    if (rc != CAI_OK || pending.length == 0U)
+      break;
+    cai_mcp_http_response_capture_cleanup(response);
+    rc = cai_mcp_collect_inputs(impl, &pending, &reply, error);
+    cai_free_mem(NULL, pending.data);
+    memset(&pending, 0, sizeof(pending));
+    if (rc == CAI_OK && reply.answers.cleanup == NULL) {
+      long long now = cai_mcp_monotonic_ms();
+      if (retry_started < 0)
+        retry_started = now;
+      if (now < 0 || now - retry_started >= impl->timeout_ms)
+        rc = cai_set_error(error, CAI_ERR_TRANSPORT,
+                           "MCP continuation did not become ready");
+      else
+        cai_mcp_sleep_ms(100L);
+    } else {
+      retry_started = -1;
+    }
+    if (rc == CAI_OK)
+      id = ++impl->next_id;
+  }
+  cai_free_mem(NULL, pending.data);
+  cai_mcp_round_reply_close(&reply);
+  cai_mcp_round_request_close(&original);
+  return rc;
+}
+
 static int cai_mcp_stream_request_result_with_session_recovery(
     cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
     size_t request_len, cai_mcp_raw_request *raw_request, const char *method,
@@ -10139,10 +10560,14 @@ static int cai_mcp_stream_request_result_with_session_recovery(
   allow_elicitation = strcmp(method, "tools/call") == 0 ||
                       strcmp(method, "resources/read") == 0 ||
                       strcmp(method, "prompts/get") == 0;
+  if (impl != NULL && impl->modern)
+    return cai_mcp_stream_round_trips(impl, request, raw_request, method,
+                                      require_result_object, output, response,
+                                      error);
   had_session = impl != NULL && impl->initialized && impl->session_id != NULL;
   rc = cai_mcp_stream_request_result_once(
       impl, request, request_len, raw_request, allow_elicitation,
-      require_result_object, output, response, error);
+      require_result_object, output, response, NULL, NULL, NULL, error);
   if (rc == CAI_OK || rc == CAI_ERR_CANCELLED || !had_session ||
       response == NULL || response->status != 404L) {
     return rc;
@@ -10156,7 +10581,7 @@ static int cai_mcp_stream_request_result_with_session_recovery(
   }
   return cai_mcp_stream_request_result_once(
       impl, request, request_len, raw_request, allow_elicitation,
-      require_result_object, output, response, error);
+      require_result_object, output, response, NULL, NULL, NULL, error);
 }
 
 static int cai_mcp_request_result_with_session_recovery(
@@ -10841,6 +11266,9 @@ int cai_mcp_streamable_http_client_open(
       cai_strdup(&impl->allocator, effective->protocol_version != NULL
                                        ? effective->protocol_version
                                        : CAI_MCP_PROTOCOL_VERSION);
+  impl->modern =
+      effective->protocol_version != NULL &&
+      strcmp(effective->protocol_version, CAI_MCP_PROTOCOL_VERSION_MR) == 0;
   impl->timeout_ms = effective->timeout_ms > 0L ? effective->timeout_ms
                                                 : CAI_DEFAULT_HTTP_TIMEOUT_MS;
   impl->discovery_timeout_ms = effective->discovery_timeout_ms;
@@ -11317,6 +11745,7 @@ static int cai_mcp_raw_request_rewind(cai_mcp_raw_request *request,
 static size_t cai_mcp_raw_upload_read(char *ptr, size_t size, size_t nmemb,
                                       void *user) {
   cai_mcp_raw_request *request = (cai_mcp_raw_request *)user;
+  const char *suffix;
   size_t capacity = size * nmemb;
   size_t len;
   int eof;
@@ -11341,10 +11770,14 @@ static size_t cai_mcp_raw_upload_read(char *ptr, size_t size, size_t nmemb,
     return len;
   if (!eof)
     return CURL_READFUNC_ABORT;
-  len = strlen(request->suffix) - request->suffix_offset;
+  suffix = request->round_suffix.data != NULL ? request->round_suffix.data
+                                              : request->suffix;
+  len = (request->round_suffix.data != NULL ? request->round_suffix.length
+                                            : strlen(suffix)) -
+        request->suffix_offset;
   if (len > capacity)
     len = capacity;
-  memcpy(ptr, request->suffix + request->suffix_offset, len);
+  memcpy(ptr, suffix + request->suffix_offset, len);
   request->suffix_offset += len;
   return len;
 }
@@ -11576,7 +12009,9 @@ static int cai_mcp_raw_request_prepare_with_scratch(
                      values */
   }
   request->id = ++impl->next_id;
+  request->name = name;
   snprintf(id, sizeof(id), "%lld", request->id);
+  request->id_length = strlen(id);
   rc = cai_buffer_append_cstr(&request->prefix,
                               "{\"jsonrpc\":\"2.0\",\"id\":", error);
   if (rc == CAI_OK)
@@ -11603,6 +12038,68 @@ static int cai_mcp_raw_request_prepare_with_scratch(
     rc = cai_buffer_append_cstr(&request->prefix, ":", error);
   snprintf(request->suffix, sizeof(request->suffix),
            "},\"_meta\":{\"progressToken\":%lld}}}", request->id);
+  return rc;
+}
+
+static int cai_mcp_raw_request_round(cai_mcp_streamable_http_client_impl *impl,
+                                     cai_mcp_raw_request *request, long long id,
+                                     const cai_mcp_round_reply *reply,
+                                     cai_error *error) {
+  const size_t id_offset = sizeof("{\"jsonrpc\":\"2.0\",\"id\":") - 1U;
+  cai_buffer_builder updated = {0}, meta = {0};
+  lonejson_writer writer = {0};
+  lonejson_error json_error;
+  lonejson_status status;
+  char text[32];
+  int rc = CAI_OK;
+  if (request->id != id) {
+    snprintf(text, sizeof(text), "%lld", id);
+    rc = cai_buffer_append(&updated, request->prefix.data, id_offset, error);
+    if (rc == CAI_OK)
+      rc = cai_buffer_append_cstr(&updated, text, error);
+    if (rc == CAI_OK)
+      rc = cai_buffer_append(
+          &updated, request->prefix.data + id_offset + request->id_length,
+          request->prefix.length - id_offset - request->id_length, error);
+    if (rc != CAI_OK) {
+      cai_free_mem(NULL, updated.data);
+      return rc;
+    }
+    cai_free_mem(NULL, request->prefix.data);
+    request->prefix = updated;
+    request->id = id;
+    request->id_length = strlen(text);
+  }
+  lonejson_error_init(&json_error);
+  status = CAI_LJ->writer_init_sink(CAI_LJ, &writer, cai_mcp_buffer_sink, &meta,
+                                    &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = writer.begin_object(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = cai_mcp_round_write_meta(
+        &writer, impl->client_name, impl->client_version,
+        impl->elicitation_modes, id, NULL, &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = cai_mcp_round_write_answer_fields(&writer, reply, &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = writer.end_object(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK)
+    status = writer.finish(&writer, &json_error);
+  if (writer.cleanup != NULL)
+    writer.cleanup(&writer);
+  if (status != LONEJSON_STATUS_OK) {
+    rc = cai_mcp_set_json_error(error, "encode MCP raw call metadata",
+                                &json_error);
+  } else {
+    request->round_suffix.length = 0U;
+    rc = cai_buffer_append_cstr(&request->round_suffix, "},", error);
+    if (rc == CAI_OK)
+      rc = cai_buffer_append(&request->round_suffix, meta.data + 1U,
+                             meta.length - 1U, error);
+    if (rc == CAI_OK)
+      rc = cai_buffer_append_cstr(&request->round_suffix, "}", error);
+  }
+  cai_free_mem(NULL, meta.data);
   return rc;
 }
 
@@ -11712,6 +12209,7 @@ done:
   if (request.generator_initialized)
     request.generator.cleanup(&request.generator);
   cai_free_mem(NULL, request.prefix.data);
+  cai_free_mem(NULL, request.round_suffix.data);
   cai_mcp_http_response_capture_cleanup(&response);
   cai_raw_input_cleanup(NULL, &owned_mapping);
   cai_free_mem(NULL, owned_name);

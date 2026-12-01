@@ -33,6 +33,7 @@ peer_start
 cat >"$root/forms.ini" <<INI
 [mcp.forms]
 endpoint = "${endpoint%/v1}/mcp/forms"
+protocol_version = "2026-07-28"
 eager = true
 approval_timeout_ms = 5000
 INI
@@ -453,10 +454,11 @@ form_submit() {
 }
 form_submit Al
 wait_for satisfied 'return document.getElementById("request-fields").textContent.includes("Text length is outside the requested range");'
-jq -es 'all(.[]; .request.result.action? == null)' "$root/peer/mcp_requests.jsonl" >/dev/null
+jq -es 'all(.[]; .request.params.inputResponses? == null)' "$root/peer/mcp_requests.jsonl" >/dev/null
 form_submit Ada
 wait_for satisfied 'return document.getElementById("request-form").hidden &&
   document.getElementById("prompt").value === "Unsubmitted browser draft" &&
   document.getElementById("messages").textContent.includes("Reviewed form completed");'
-jq -es 'any(.[]; .request.result? == {action:"accept",content:{"user.name":"Ada",approved:false,tags:["beta"]}})' \
+jq -es 'any(.[]; .request.params.inputResponses.approval? ==
+  {action:"accept",content:{"user.name":"Ada",approved:false,tags:["beta"]}})' \
   "$root/peer/mcp_requests.jsonl" >/dev/null

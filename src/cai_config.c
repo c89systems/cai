@@ -101,6 +101,8 @@ static const cai_config_field globals[] = {
     {"mcp.*", "client_name", CAI_CONFIG_STRING, "",
      "Optional MCP client identity; the application defaults to program_name.",
      NULL, 0U},
+    {"mcp.*", "protocol_version", CAI_CONFIG_STRING, "2025-11-25",
+     "MCP protocol revision for this connection.", "2025-11-25|2026-07-28", 0U},
     {"mcp.*", "discovery_timeout_ms", CAI_CONFIG_INTEGER, "3000",
      "Whole initialize/tools-list discovery budget per server in milliseconds.",
      NULL, 0U},

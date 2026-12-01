@@ -24,3 +24,7 @@ then ask its own question during the approved call. The
 `approval_timeout_ms` setting gives each interaction two minutes by
 default. Approval requires an attached frontend with workspace control
 or an authorized shared WebUI. Unanswered approvals expire.
+
+Set `protocol_version = "2026-07-28"` in `[mcp.NAME]` for a server that
+uses `input_required`. The same forms collect the server's inputs, and
+CAI sends the answers as a continuation of the original request.
