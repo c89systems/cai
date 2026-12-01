@@ -5,7 +5,7 @@ endif()
 find_package(lockdc CONFIG REQUIRED COMPONENTS static)
 add_library(cai_app_owner_objects OBJECT cli/app_run.c)
 add_library(cai_app_server_objects OBJECT cli/server.c cli/identity.c cli/app_control.c
-  cli/workspace_host.c cli/image_upload.c cli/network_host.c cli/network_registry.c cli/commands.c cli/options.c cli/help.c cli/config.c
+  cli/workspace_host.c cli/image_upload.c cli/form_host.c cli/network_host.c cli/network_registry.c cli/commands.c cli/options.c cli/help.c cli/config.c
   cli/runtime_options.c cli/instructions.c cli/mcp.c cli/skills.c cli/status.c cli/shell.c cli/shell_text.c
   cli/startup.c cli/goal_input.c cli/command_help.c cli/review_report.c cli/pouch.c
   cli/pouch_stream.c cli/pouch_transcript.c cli/transcript.c cli/transcript_feed.c
@@ -154,6 +154,13 @@ if(CAI_BUILD_TESTS)
   endif()
   add_custom_target(cai_app_server_tests)
   if(TARGET cai_app_server_static)
+    add_executable(cai_form_host_test tests/form_host_test.c)
+    target_link_libraries(cai_form_host_test PRIVATE cai_app_server_static)
+    target_compile_options(cai_form_host_test PRIVATE -UNDEBUG)
+    cai_configure_cli_target(cai_form_host_test)
+    add_test(NAME cai_form_host COMMAND cai_form_host_test)
+    set_tests_properties(cai_form_host PROPERTIES LABELS "unit;local;offline" TIMEOUT 5)
+    add_dependencies(cai_app_server_tests cai_form_host_test)
     add_executable(cai_journal_projection_test tests/journal_projection_test.c)
     target_link_libraries(cai_journal_projection_test PRIVATE cai_app_server_static)
     target_link_options(cai_journal_projection_test PRIVATE -Wl,--wrap=malloc

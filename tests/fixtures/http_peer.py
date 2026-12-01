@@ -212,6 +212,18 @@ class Peer(http.server.BaseHTTPRequestHandler):
                                           product_sku=self.headers.get('X-OpenAI-Product-Sku'),
                                           originator=self.headers.get('originator'),
                                           time_ns=time.monotonic_ns())) + '\n')
+        if method is None and isinstance(request.get('id'), str) and request['id'].startswith('elicit-'):
+            suffix = request['id'][len('elicit-'):]
+            if not suffix.isdecimal():
+                self.send_error(400)
+                return
+            reply = root / ('elicitation-' + suffix)
+            staged = reply.with_suffix('.tmp')
+            staged.write_text(json.dumps(request))
+            staged.replace(reply)
+            self.send_response(202)
+            self.end_headers()
+            return
         if spec.get('gate'):
             deadline = time.monotonic() + 15
             while not (root / spec['gate']).exists() and time.monotonic() < deadline:
@@ -219,7 +231,8 @@ class Peer(http.server.BaseHTTPRequestHandler):
         time.sleep(spec.get('delay_ms', 0) / 1000 if method != 'notifications/initialized' else 0)
         self.send_response(spec.get('status', spec.get('notification_status', 202) if method == 'notifications/initialized' else 200))
         notify = method == 'tools/call' and spec.get('notify_tools_changed')
-        self.send_header('Content-Type', 'text/event-stream' if notify else 'application/json')
+        elicitation = spec.get('elicitation') if method == 'tools/call' else None
+        self.send_header('Content-Type', 'text/event-stream' if notify or elicitation is not None else 'application/json')
         self.end_headers()
         if method == 'notifications/initialized':
             return
@@ -248,10 +261,24 @@ class Peer(http.server.BaseHTTPRequestHandler):
         elif method == 'tools/call':
             time.sleep(spec.get('call_delay_ms', 0) / 1000)
             result = spec.get('call_result', dict(content=[{'type': 'text', 'text': 'MCP TOOL RESULT ' + json.dumps(request['params'])}]))
+            if elicitation is not None:
+                suffix = str(request['id'])
+                reply = root / ('elicitation-' + suffix)
+                question = dict(jsonrpc='2.0', id='elicit-' + suffix,
+                                method='elicitation/create', params=elicitation)
+                self.wfile.write(('data: ' + json.dumps(question) + '\n\n').encode())
+                self.wfile.flush()
+                deadline = time.monotonic() + 10
+                while not reply.exists() and time.monotonic() < deadline:
+                    time.sleep(.005)
+                answer = json.loads(reply.read_text()) if reply.exists() else {'timeout': True}
+                result = dict(content=[{'type': 'text', 'text': json.dumps(answer)}])
         else:
             result = {}
         response = dict(jsonrpc='2.0', id=request.get('id'), result=result)
-        if notify:
+        if elicitation is not None:
+            self.wfile.write(('data: ' + json.dumps(response) + '\n\n').encode())
+        elif notify:
             notice = dict(jsonrpc='2.0', method='notifications/tools/list_changed')
             self.wfile.write(('data: ' + json.dumps(notice) + '\n\n' +
                               'data: ' + json.dumps(response) + '\n\n').encode())

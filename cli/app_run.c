@@ -815,9 +815,9 @@ static int cli_sync_queue(cli_state *state, int at_boundary, size_t *revert,
  * entering the trusted host mailbox and outliving that authority. */
 static int cli_remote_cancel(void *context, cai_error *error) {
   cli_state *state = context;
+  int rc;
   if (cai_cli_export_job_active(state->export_job)) {
     cai_agent_goal_snapshot goal;
-    int rc;
     cai_cli_export_job_cancel(state->export_job);
     rc = cai_agent_runtime_get_goal(state->runtime, &goal, error);
     if (rc == CAI_OK && goal.has_goal && strcmp(goal.status, "active") == 0) {
@@ -831,9 +831,13 @@ static int cli_remote_cancel(void *context, cai_error *error) {
     cai_cli_shell_cancel(&state->shell);
     return CAI_OK;
   }
-  return cai_agent_runtime_cancel_turn(
+  rc = cai_agent_runtime_cancel_turn(
       state->review_runtime != NULL ? state->review_runtime : state->runtime,
       error);
+  if (rc == CAI_OK)
+    cai_cli_form_host_cancel(
+        cai_cli_workspace_host_forms(state->workspace_host));
+  return rc;
 }
 
 static void cli_log_event(cli_state *state,
@@ -2071,7 +2075,8 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
         state->options.program_name,
         state->options.mcp && !state->options.review,
         state->services->auth != NULL ? &state->services->shared_auth : NULL,
-        cli_logger(state), error);
+        cli_logger(state), cai_cli_workspace_host_forms(state->workspace_host),
+        error);
     if (rc != CAI_OK)
       return rc;
     state->services->mcp_initialized = 1;

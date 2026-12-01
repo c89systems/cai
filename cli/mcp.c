@@ -1,10 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mcp.h"
+#include "form_json.h"
 #include "pouch_stream.h"
+#include <cai/network_tools.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct server_tool_storage {
   cai_mcp_client_schema schema;
@@ -34,9 +38,27 @@ struct cai_cli_mcp_server {
   const char *provider;
   const char *key_env;
   int refresh_requested, applied_enabled, busy, visible_code;
+  int require_tool_approval;
+  long approval_timeout_ms;
+  pthread_mutex_t connection_lock;
+  int connection_lock_initialized;
   size_t visible_count;
   char diagnostic[640];
 };
+
+static int lock_connection(cai_cli_mcp_server *server, cai_error *error) {
+  const struct timespec delay = {0, 10000000L};
+  int rc;
+  while ((rc = pthread_mutex_trylock(&server->connection_lock)) == EBUSY) {
+    if (cai_network_tool_cancel_requested())
+      return cai_cli_error(error, CAI_ERR_CANCELLED,
+                           "MCP tool call was cancelled");
+    (void)nanosleep(&delay, NULL);
+  }
+  if (rc != 0)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT, "Lock MCP connection");
+  return CAI_OK;
+}
 /* Preserve ordinary readable aliases. Other MCP names are mapped losslessly
  * through a separate alias domain, never by replacing punctuation with '_'. */
 static int server_alias(cai_cli_mcp_server *server, const char *remote,
@@ -163,6 +185,7 @@ static int server_refresh(cai_mcp_client *client, cai_error *error) {
   server->attempted = 1;
   server->applied_enabled = server->enabled;
   pthread_mutex_unlock(&server->owner->lock);
+  pthread_mutex_lock(&server->connection_lock);
   server_tools_clear(server);
   cai_error_cleanup(&server->error);
   cai_error_init(&server->error);
@@ -236,6 +259,7 @@ static int server_refresh(cai_mcp_client *client, cai_error *error) {
                            "server=%s tools=%lu", server->name,
                            (unsigned long)server->count);
 published:
+  pthread_mutex_unlock(&server->connection_lock);
   pthread_mutex_lock(&server->owner->lock);
   server->busy = 0;
   server->visible_code = server->error.code;
@@ -266,26 +290,193 @@ static const char *remote_name(cai_cli_mcp_server *server, const char *name) {
       return server->storage[i].remote_name;
   return NULL;
 }
-static int server_call(cai_mcp_client *client, const char *name,
-                       struct lonejson_spooled *arguments, cai_sink *output,
-                       cai_error *error) {
-  cai_cli_mcp_server *server = client->impl;
-  const char *remote = remote_name(server, name);
-  if (remote == NULL)
-    return cai_cli_error(error, CAI_ERR_INVALID, "invalid MCP tool alias");
-  return cai_mcp_client_call_tool(server->remote, remote, arguments, output,
-                                  error);
+
+typedef struct operator_answer {
+  const cai_mcp_form_schema *schema;
+  lonejson_spooled *content;
+  cai_mcp_elicitation_action action;
+} operator_answer;
+
+static int validate_answer(void *context, const char *bytes, size_t length,
+                           unsigned int *field, cai_error *error) {
+  operator_answer *answer = context;
+  cai_cli_form_packet packet;
+  lonejson_error json_error;
+  int rc = cai_cli_form_packet_open(bytes, length, &packet, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (!packet.has_action || packet.action > CAI_MCP_ELICITATION_ACCEPT ||
+      packet.source != NULL || packet.message != NULL || packet.url != NULL ||
+      packet.url_host != NULL) {
+    rc = cai_cli_error(error, CAI_ERR_INVALID, "Invalid operator decision");
+  } else if (packet.action == CAI_MCP_ELICITATION_ACCEPT &&
+             answer->schema != NULL) {
+    rc = cai_mcp_form_schema_validate(answer->schema, &packet.data, field,
+                                      error);
+    if (rc == CAI_OK) {
+      lonejson_error_init(&json_error);
+      if (packet.data.write_to_sink(&packet.data, cai_cli_form_spool_append,
+                                    answer->content,
+                                    &json_error) != LONEJSON_STATUS_OK) {
+        answer->content->reset(answer->content);
+        rc =
+            cai_cli_error(error, CAI_ERR_NOMEM, "Store operator form response");
+      }
+    }
+  } else if (packet.data.size_fn(&packet.data) != 0U) {
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "Unexpected operator form values");
+  }
+  if (rc == CAI_OK)
+    answer->action = (cai_mcp_elicitation_action)packet.action;
+  cai_cli_form_packet_close(&packet);
+  return rc;
 }
+
+static int operator_interaction(cai_cli_mcp_server *server,
+                                const cai_mcp_elicitation_request *request,
+                                operator_answer *answer, cai_error *error) {
+  cai_cli_form_document document;
+  size_t i;
+  int rc;
+  if (request->message == NULL || strlen(request->message) > 128U * 1024U ||
+      strlen(server->name) > 256U)
+    return cai_cli_error(error, CAI_ERR_LIMIT,
+                         "MCP interaction preview is too large");
+  if (cai_mcp_form_schema_count(request->form_schema) > 12U)
+    return cai_cli_error(error, CAI_ERR_LIMIT,
+                         "MCP form exceeds the editor's 12-field limit");
+  for (i = 0U; i < cai_mcp_form_schema_count(request->form_schema); i++)
+    if (cai_mcp_form_schema_at(request->form_schema, i)->option_count > 32U)
+      return cai_cli_error(
+          error, CAI_ERR_LIMIT,
+          "MCP form choice exceeds the editor's 32-option limit");
+  answer->schema = request->form_schema;
+  rc = cai_cli_form_offer_json(server->name, request, &document, error);
+  if (rc == CAI_OK) {
+    rc = cai_cli_form_host_wait(server->owner->forms, document.data,
+                                document.used, server->approval_timeout_ms,
+                                request->cancelled, validate_answer, answer,
+                                error);
+    cai_cli_form_document_clear(&document);
+  }
+  return rc;
+}
+
+static int server_elicitation(void *context,
+                              const cai_mcp_elicitation_request *request,
+                              cai_mcp_elicitation_action *action,
+                              lonejson_spooled *content, cai_error *error) {
+  operator_answer answer;
+  int rc;
+  memset(&answer, 0, sizeof(answer));
+  answer.content = content;
+  rc = operator_interaction(context, request, &answer, error);
+  if (rc == CAI_ERR_CANCELLED && !request->cancelled()) {
+    cai_error_cleanup(error);
+    rc = CAI_OK;
+  }
+  if (rc == CAI_OK)
+    *action = answer.action;
+  return rc;
+}
+
+static int tool_approval(cai_cli_mcp_server *server, const char *name,
+                         const lonejson_spooled *arguments, cai_error *error) {
+  static const char heading[] = "Allow this MCP tool call?\n\nTool: ";
+  cai_mcp_elicitation_request request;
+  operator_answer answer;
+  char *message;
+  size_t written, offset,
+      length = arguments == NULL ? 2U : arguments->size_fn(arguments);
+  int rc = CAI_OK;
+  if (!server->require_tool_approval)
+    return CAI_OK;
+  if (strlen(name) + sizeof(heading) + length + 4U > 128U * 1024U)
+    return cai_cli_error(error, CAI_ERR_LIMIT,
+                         "MCP tool input is too large to approve");
+  message = malloc(strlen(name) + sizeof(heading) + length + 4U);
+  if (message == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate MCP tool review");
+  written = (size_t)sprintf(message, "%s%s\n\n", heading, name);
+  if (arguments == NULL) {
+    memcpy(message + written, "{}", 2U);
+  } else {
+    lonejson_spooled cursor = *arguments;
+    lonejson_error json_error;
+    lonejson_error_init(&json_error);
+    if (cursor.rewind(&cursor, &json_error) != LONEJSON_STATUS_OK)
+      rc = CAI_ERR_INVALID;
+    for (offset = 0U; rc == CAI_OK && offset < length;) {
+      lonejson_read_result result =
+          cursor.read(&cursor, (unsigned char *)message + written + offset,
+                      length - offset);
+      if (result.error_code || result.bytes_read == 0U)
+        rc = CAI_ERR_INVALID;
+      else
+        offset += result.bytes_read;
+    }
+  }
+  message[written + length] = '\0';
+  if (rc != CAI_OK || memchr(message + written, '\0', length) != NULL) {
+    free(message);
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "MCP tool input cannot be reviewed as text");
+  }
+  memset(&request, 0, sizeof(request));
+  memset(&answer, 0, sizeof(answer));
+  request.mode = CAI_MCP_ELICITATION_FORM;
+  request.message = message;
+  request.cancelled = cai_network_tool_cancel_requested;
+  rc = operator_interaction(server, &request, &answer, error);
+  free(message);
+  if (rc == CAI_OK && answer.action != CAI_MCP_ELICITATION_ACCEPT)
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "operator did not approve the MCP tool call");
+  if (rc == CAI_OK && request.cancelled())
+    rc = cai_cli_error(error, CAI_ERR_CANCELLED, "MCP tool call was cancelled");
+  return rc;
+}
+
+static int server_invoke(cai_mcp_client *client, const char *name,
+                         const cai_tool_raw_input *mapping,
+                         lonejson_spooled *input, cai_sink *output,
+                         cai_error *error) {
+  cai_cli_mcp_server *server = client->impl;
+  int rc = lock_connection(server, error);
+  const char *remote;
+  if (rc != CAI_OK)
+    return rc;
+  remote = remote_name(server, name);
+  if (remote == NULL || server->remote == NULL)
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "MCP tool is no longer available");
+  else if (cai_network_tool_cancel_requested())
+    rc = cai_cli_error(error, CAI_ERR_CANCELLED, "MCP tool call was cancelled");
+  else
+    rc = tool_approval(server, remote, input, error);
+  if (rc == CAI_OK) {
+    rc = mapping == NULL
+             ? cai_mcp_client_call_tool(server->remote, remote, input, output,
+                                        error)
+             : cai_mcp_client_call_tool_raw(server->remote, remote, mapping,
+                                            input, output, error);
+  }
+  pthread_mutex_unlock(&server->connection_lock);
+  return rc;
+}
+
+static int server_call(cai_mcp_client *client, const char *name,
+                       lonejson_spooled *arguments, cai_sink *output,
+                       cai_error *error) {
+  return server_invoke(client, name, NULL, arguments, output, error);
+}
+
 static int server_call_raw(cai_mcp_client *client, const char *name,
                            const cai_tool_raw_input *mapping,
-                           struct lonejson_spooled *input, cai_sink *output,
+                           lonejson_spooled *input, cai_sink *output,
                            cai_error *error) {
-  cai_cli_mcp_server *server = client->impl;
-  const char *remote = remote_name(server, name);
-  if (remote == NULL)
-    return cai_cli_error(error, CAI_ERR_INVALID, "invalid MCP tool alias");
-  return cai_mcp_client_call_tool_raw(server->remote, remote, mapping, input,
-                                      output, error);
+  return server_invoke(client, name, mapping, input, output, error);
 }
 void cai_cli_mcp_close(cai_cli_mcp *mcp) {
   size_t i;
@@ -295,6 +486,8 @@ void cai_cli_mcp_close(cai_cli_mcp *mcp) {
     cai_mcp_client_destroy(server->remote);
     free(server->prefix);
     cai_error_cleanup(&server->error);
+    if (server->connection_lock_initialized)
+      pthread_mutex_destroy(&server->connection_lock);
   }
   free(mcp->servers);
   free(mcp->clients);
@@ -307,10 +500,11 @@ void cai_cli_mcp_close(cai_cli_mcp *mcp) {
 int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
                      const char *program_name, int enabled,
                      cai_chatgpt_auth *chatgpt_auth, pslog_logger *logger,
-                     cai_error *error) {
+                     cai_cli_form_host *forms, cai_error *error) {
   size_t i, count = cai_config_section_count(config);
   int configured_chatgpt = 0, rc;
   memset(mcp, 0, sizeof(*mcp));
+  mcp->forms = forms;
   rc = cai_config_environment(config, &mcp->environment, error);
   if (rc != CAI_OK)
     return rc;
@@ -340,7 +534,7 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
     const char *section =
         i == count ? "mcp.chatgpt" : cai_config_section_at(config, i);
     const char *endpoint, *provider;
-    long long timeout, discovery;
+    long long timeout, discovery, approval;
     cai_mcp_streamable_http_client_config client_config;
     cai_cli_mcp_server *server;
     size_t length;
@@ -350,6 +544,12 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
     if (strncmp(section, "mcp.", 4U) != 0)
       continue;
     server = &mcp->servers[mcp->count++];
+    if (pthread_mutex_init(&server->connection_lock, NULL) != 0) {
+      cai_cli_mcp_close(mcp);
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "Initialize MCP connection lock");
+    }
+    server->connection_lock_initialized = 1;
     server->name = section + 4U;
     mcp->options[mcp->client_count].name = server->name;
     mcp->options[mcp->client_count].description =
@@ -379,9 +579,11 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
     timeout = cai_config_get_integer(config, section, "timeout_ms", 30000);
     discovery =
         cai_config_get_integer(config, section, "discovery_timeout_ms", 3000);
+    approval =
+        cai_config_get_integer(config, section, "approval_timeout_ms", 120000);
     if (((endpoint == NULL || endpoint[0] == '\0') && server->enabled) ||
-        timeout <= 0 || discovery <= 0 || timeout > LONG_MAX ||
-        discovery > LONG_MAX) {
+        timeout <= 0 || discovery <= 0 || approval <= 0 || timeout > LONG_MAX ||
+        discovery > LONG_MAX || approval > INT_MAX) {
       char message[256];
       snprintf(message, sizeof(message),
                "[%s] requires an endpoint and positive HTTP/discovery timeouts",
@@ -414,6 +616,15 @@ int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
     client_config.timeout_ms = (long)timeout;
     client_config.discovery_timeout_ms = (long)discovery;
     client_config.logger = logger;
+    server->require_tool_approval =
+        cai_config_get_bool(config, section, "require_tool_approval", 0);
+    server->approval_timeout_ms = (long)approval;
+    if (forms != NULL) {
+      client_config.elicitation_modes =
+          CAI_MCP_ELICITATION_FORM | CAI_MCP_ELICITATION_URL;
+      client_config.elicitation = server_elicitation;
+      client_config.elicitation_context = server;
+    }
     client_config.ca_bundle_path =
         cai_config_get(config, "client", "ca_bundle_path");
     client_config.ca_path = cai_config_get(config, "client", "ca_path");

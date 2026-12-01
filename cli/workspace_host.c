@@ -35,6 +35,9 @@ typedef struct host_peer {
   uint64_t attachment;
   cai_cli_input_wire_decoder *decoder;
   cai_cli_network_decoder *network_decoder;
+  cai_cli_form_decoder *form_decoder;
+  cai_cli_form_document form_answer;
+  int form_subscribed;
   cai_cli_transcript_decoder *transcript_decoder;
   cai_input_connection *input;
   unsigned long long producer, draft_ticket, draft_offer;
@@ -99,6 +102,7 @@ struct cai_cli_workspace_host {
   char session[129];
   uint64_t generation, controller;
   cai_cli_network_host *network;
+  cai_cli_form_host *forms;
   cai_cli_network_host_config network_config;
   char network_instance[33];
   cai_app_view status;
@@ -123,6 +127,34 @@ static int output_write(void *context, const c89cbor_token *token,
 static int output_end(void *context, cai_error *error) {
   host_peer *peer = context;
   return cai_workspace_server_end(peer->host->server, peer->attachment, error);
+}
+static int publish_form(void *context, const cai_cli_form_frame *frame,
+                        cai_error *error) {
+  cai_cli_workspace_host *host = context;
+  cai_cli_input_wire_output output;
+  size_t i, pending;
+  int rc;
+  for (i = 0U; i < CAI_ATTACHMENT_LIMIT; i++) {
+    host_peer *peer = &host->peers[i];
+    if (peer->attachment != frame->header.attachment || peer->detached)
+      continue;
+    rc = cai_workspace_server_pending(host->server, peer->attachment, &pending,
+                                      error);
+    if (rc != CAI_OK)
+      return rc;
+    if (pending > 65536U && frame->operation != CAI_CLI_FORM_DISMISS &&
+        frame->operation != CAI_CLI_FORM_ERROR)
+      return CAI_ERR_LIMIT;
+    output.context = peer;
+    output.begin = output_begin;
+    output.write = output_write;
+    output.end = output_end;
+    return cai_cli_form_wire_write(&output, frame, error);
+  }
+  return CAI_ERR_INVALID;
+}
+cai_cli_form_host *cai_cli_workspace_host_forms(cai_cli_workspace_host *host) {
+  return host != NULL ? host->forms : NULL;
 }
 static int send_message(host_peer *peer, const cai_cli_input_wire_message *m,
                         cai_error *error) {
@@ -773,6 +805,47 @@ static int image_request(host_peer *peer, const cai_cli_input_wire_message *m,
   return rc;
 }
 
+static int receive_form(host_peer *peer, const cai_protocol_event *event,
+                        cai_error *error) {
+  cai_cli_workspace_host *host = peer->host;
+  const cai_cli_form_frame *frame = NULL;
+  unsigned long long conversation;
+  int rc;
+  if (peer->form_decoder == NULL) {
+    rc = cai_cli_form_decoder_open(&peer->form_decoder, error);
+    if (rc != CAI_OK)
+      return rc;
+  }
+  rc = cai_cli_form_decode(peer->form_decoder, event, &frame, error);
+  if (rc != CAI_OK || frame == NULL)
+    return rc;
+  if (frame->operation == CAI_CLI_FORM_SUBSCRIBE) {
+    peer->form_subscribed = 1;
+    return CAI_OK;
+  }
+  if (frame->operation < CAI_CLI_FORM_ANSWER_BEGIN ||
+      frame->operation > CAI_CLI_FORM_ANSWER_END)
+    return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                         "unexpected workspace form action");
+  if (!peer->form_subscribed || peer->input == NULL || host->input == NULL ||
+      peer->binding ||
+      authorize_session_control(peer, frame->header.generation, NULL) !=
+          CAI_OK ||
+      cai_input_controller_conversation(host->input, &conversation, NULL) !=
+          CAI_OK ||
+      frame->header.conversation != conversation) {
+    cai_cli_form_document_clear(&peer->form_answer);
+    return CAI_OK;
+  }
+  rc = cai_cli_form_document_read(&peer->form_answer, frame,
+                                  CAI_CLI_FORM_ANSWER_BEGIN, error);
+  if (rc == CAI_OK && frame->operation == CAI_CLI_FORM_ANSWER_END) {
+    cai_cli_form_host_answer(host->forms, peer->attachment, &peer->form_answer);
+    cai_cli_form_document_clear(&peer->form_answer);
+  }
+  return rc;
+}
+
 static int expire_image(host_peer *peer, const cai_attachment_state *state,
                         uint64_t now, cai_error *error) {
   cai_protocol_header h;
@@ -1415,6 +1488,8 @@ static int message(void *context, const cai_workspace_server_event *event,
   if (peer == NULL || peer->detached)
     return cai_cli_error(error, CAI_ERR_PROTOCOL,
                          "workspace input attachment is unavailable");
+  if (event->message->header->kind == CAI_PROTOCOL_FORM)
+    return receive_form(peer, event->message, error);
   if (event->message->header->kind == CAI_PROTOCOL_NETWORK) {
     const cai_app_network_event *network = NULL;
     if (peer->network_decoder == NULL) {
@@ -1839,6 +1914,8 @@ int cai_cli_workspace_host_open(
   rc = cai_cli_private_directory(runtime_directory, error);
   if (rc == CAI_OK)
     rc = cai_workspace_server_open(&config, &host->server, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_form_host_open(publish_form, host, &host->forms, error);
   if (rc == CAI_OK && bridge != NULL && bridge->terminal_lifetime)
     rc = cai_workspace_server_allow_passive(host->server, error);
   if (rc == CAI_OK && bridge != NULL && bridge->web != NULL)
@@ -2020,6 +2097,8 @@ int cai_cli_workspace_host_prepare(cai_cli_workspace_host *host,
                                     count, &deadline, error);
   if (rc != CAI_OK)
     return rc;
+  fds[*count].fd = cai_cli_form_host_fd(host->forms);
+  fds[(*count)++].events = POLLIN;
   if (host->network != NULL) {
     uint64_t network_deadline = cai_cli_network_host_deadline(host->network);
     fds[*count].fd = cai_cli_network_host_fd(host->network);
@@ -2156,6 +2235,25 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
       }
   host->generation = snapshot.generation;
   host->controller = snapshot.controller;
+  {
+    uint64_t audience[CAI_ATTACHMENT_LIMIT];
+    unsigned long long conversation = 0U;
+    size_t count = 0U;
+    if (host->input != NULL && snapshot.phase == CAI_ATTACHMENT_READY) {
+      rc = cai_input_controller_conversation(host->input, &conversation, error);
+      if (rc != CAI_OK)
+        return rc;
+      for (i = 0U; i < CAI_ATTACHMENT_LIMIT; i++) {
+        host_peer *peer = &host->peers[i];
+        if (peer->attachment != 0U && !peer->detached &&
+            peer->form_subscribed && peer->input != NULL && !peer->binding &&
+            (peer->shared || peer->attachment == snapshot.controller))
+          audience[count++] = peer->attachment;
+      }
+    }
+    cai_cli_form_host_pump(host->forms, snapshot.generation, conversation,
+                           audience, count);
+  }
   rc = cai_cli_network_host_pump(host->network, error);
   if (rc != CAI_OK)
     return rc;
@@ -2173,6 +2271,8 @@ int cai_cli_workspace_host_pump(cai_cli_workspace_host *host, int *stopping,
       rc = release_peer(peer, error);
       cai_cli_input_wire_decoder_close(peer->decoder);
       cai_cli_network_decoder_close(peer->network_decoder);
+      cai_cli_form_decoder_close(peer->form_decoder);
+      cai_cli_form_document_clear(&peer->form_answer);
       cai_cli_transcript_decoder_close(peer->transcript_decoder);
       memset(peer, 0, sizeof(*peer));
       if (rc != CAI_OK)
@@ -2271,6 +2371,7 @@ void cai_cli_workspace_host_admission(cai_cli_workspace_host *host,
 }
 void cai_cli_workspace_host_stop(cai_cli_workspace_host *host) {
   if (host != NULL) {
+    cai_cli_form_host_stop(host->forms);
     (void)cai_workspace_server_stop(host->server, NULL);
     (void)publish(host, NULL);
   }
@@ -2280,6 +2381,7 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
   size_t i;
   if (host != NULL) {
     cai_cli_workspace_host_network_close(host);
+    cai_cli_form_host_close(host->forms);
     cai_cli_transcript_feed_close(host->history);
     for (i = 0U; i < CAI_ATTACHMENT_LIMIT; ++i) {
       close_image(&host->peers[i]);
@@ -2291,6 +2393,8 @@ void cai_cli_workspace_host_close(cai_cli_workspace_host *host) {
       cai_input_connection_close(host->peers[i].input);
       cai_cli_input_wire_decoder_close(host->peers[i].decoder);
       cai_cli_network_decoder_close(host->peers[i].network_decoder);
+      cai_cli_form_decoder_close(host->peers[i].form_decoder);
+      cai_cli_form_document_clear(&host->peers[i].form_answer);
       cai_cli_transcript_decoder_close(host->peers[i].transcript_decoder);
     }
     cai_workspace_server_close(host->server);

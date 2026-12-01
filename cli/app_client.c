@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "catalog_wire.h"
 #include "error.h"
+#include "form_wire.h"
 #include "input_wire.h"
 #include "network_wire.h"
 #include "status_wire.h"
@@ -17,6 +18,9 @@ typedef struct catalog_cursor {
 } catalog_cursor;
 
 struct cai_app_client {
+  cai_cli_form_decoder *form_decoder;
+  cai_cli_form_receiver form_handler;
+  void *form_context;
   cai_cli_network_decoder *network_decoder;
   cai_app_network_event_fn network_handler;
   void *network_context;
@@ -151,6 +155,36 @@ static int receive(void *context, const cai_protocol_event *event,
   const cai_cli_input_wire_message *m = NULL;
   cai_input_observation o;
   int rc;
+  if (event->header->kind == CAI_PROTOCOL_FORM) {
+    const cai_cli_form_frame *frame = NULL;
+    if (client->form_handler == NULL ||
+        event->header->attachment != client->state.transport.attachment)
+      return invalid(error);
+    if (client->form_decoder == NULL) {
+      rc = cai_cli_form_decoder_open(&client->form_decoder, error);
+      if (rc != CAI_OK)
+        return rc;
+    }
+    rc = cai_cli_form_decode(client->form_decoder, event, &frame, error);
+    if (rc != CAI_OK || frame == NULL)
+      return rc;
+    if (frame->operation == CAI_CLI_FORM_SUBSCRIBE ||
+        (frame->operation >= CAI_CLI_FORM_ANSWER_BEGIN &&
+         frame->operation <= CAI_CLI_FORM_ANSWER_END))
+      return invalid(error);
+    if (frame->operation >= CAI_CLI_FORM_SHOW_BEGIN &&
+        frame->operation <= CAI_CLI_FORM_SHOW_END) {
+      rc = cai_workspace_client_get_state(client->socket,
+                                          &client->state.transport, error);
+      if (rc != CAI_OK)
+        return rc;
+      if (!client->state.bound ||
+          frame->header.generation != client->state.transport.generation ||
+          frame->header.conversation != client->state.conversation)
+        return CAI_OK;
+    }
+    return client->form_handler(client->form_context, frame, error);
+  }
   if (event->header->kind == CAI_PROTOCOL_NETWORK) {
     const cai_app_network_event *network = NULL;
     if (client->network_decoder == NULL) {
@@ -570,6 +604,37 @@ static int send(cai_app_client *client, const cai_cli_input_wire_message *m,
   output.write = output_write;
   output.end = output_end;
   return cai_cli_input_wire_write(&output, m, error);
+}
+int cai_cli_app_client_form_write(cai_app_client *client,
+                                  const cai_cli_form_frame *frame,
+                                  cai_error *error) {
+  cai_cli_input_wire_output output;
+  int rc = valid(client, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (frame == NULL || (frame->operation != CAI_CLI_FORM_SUBSCRIBE &&
+                        (frame->operation < CAI_CLI_FORM_ANSWER_BEGIN ||
+                         frame->operation > CAI_CLI_FORM_ANSWER_END)))
+    return invalid(error);
+  output.context = client;
+  output.begin = output_begin;
+  output.write = output_write;
+  output.end = output_end;
+  return cai_cli_form_wire_write(&output, frame, error);
+}
+int cai_cli_app_client_form_subscribe(cai_app_client *client,
+                                      cai_cli_form_receiver receive_form,
+                                      void *context, cai_error *error) {
+  cai_cli_form_frame frame;
+  int rc;
+  memset(&frame, 0, sizeof(frame));
+  frame.header.kind = CAI_PROTOCOL_FORM;
+  rc = cai_cli_app_client_form_write(client, &frame, error);
+  if (rc == CAI_OK) {
+    client->form_handler = receive_form;
+    client->form_context = context;
+  }
+  return rc;
 }
 int cai_cli_app_client_commands(cai_app_client *client,
                                 cai_cli_commands_fn receive_commands,
@@ -1276,6 +1341,7 @@ void cai_app_client_close(cai_app_client *client) {
   cai_cli_input_wire_decoder_close(client->decoder);
   cai_cli_catalog_decoder_close(client->catalog_decoder);
   cai_cli_network_decoder_close(client->network_decoder);
+  cai_cli_form_decoder_close(client->form_decoder);
   cai_cli_transcript_decoder_close(client->transcript_decoder);
   cai_cli_status_decoder_close(client->status_decoder);
   cai_cli_status_cleanup(&client->view);

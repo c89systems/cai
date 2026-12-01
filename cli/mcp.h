@@ -1,5 +1,6 @@
 #ifndef CAI_CLI_MCP_H
 #define CAI_CLI_MCP_H
+#include "form_host.h"
 #include <cai/config.h>
 #include <cai/mcp.h>
 #include <pslog.h>
@@ -17,6 +18,7 @@ typedef struct cai_cli_mcp {
   int lock_initialized;
   int catalog_pending;
   int discovery_started;
+  cai_cli_form_host *forms;
 } cai_cli_mcp;
 
 /* Config/auth/logger outlive this collection, which outlives every borrowing
@@ -29,7 +31,7 @@ typedef struct cai_cli_mcp {
 int cai_cli_mcp_open(cai_cli_mcp *mcp, const cai_config *config,
                      const char *program_name, int enabled,
                      cai_chatgpt_auth *chatgpt_auth, pslog_logger *logger,
-                     cai_error *error);
+                     cai_cli_form_host *forms, cai_error *error);
 void cai_cli_mcp_close(cai_cli_mcp *mcp);
 void cai_cli_mcp_start(cai_cli_mcp *mcp);
 int cai_cli_mcp_ready(cai_cli_mcp *mcp);

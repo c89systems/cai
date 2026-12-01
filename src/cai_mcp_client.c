@@ -1,4 +1,5 @@
 #include "cai_internal.h"
+#include "cai_mcp_members.h"
 
 #include <cai/mcp.h>
 
@@ -86,6 +87,11 @@ typedef struct cai_mcp_client_prompt_impl {
   cai_mcp_client_icon *icons;
 } cai_mcp_client_prompt_impl;
 
+typedef struct cai_mcp_review_clock {
+  pthread_mutex_t lock;
+  long long started, waiting_since, total_wait;
+} cai_mcp_review_clock;
+
 typedef struct cai_mcp_streamable_http_client_impl {
   cai_mcp_client public_client;
   cai_allocator allocator;
@@ -118,6 +124,9 @@ typedef struct cai_mcp_streamable_http_client_impl {
   lonejson_http_provider auth_http_provider;
   lonejson_oauth2_token_flow oauth2_flow;
   cai_mcp_client_receiver receiver;
+  unsigned int elicitation_modes;
+  cai_mcp_elicitation_fn elicitation;
+  void *elicitation_context;
   struct pslog_logger *logger;
   int logger_disabled;
   char *session_id;
@@ -126,6 +135,8 @@ typedef struct cai_mcp_streamable_http_client_impl {
   long long next_id;
   long long active_request_id;
   int has_active_request;
+  int allow_elicitation;
+  cai_mcp_review_clock *review_clock;
   int has_active_progress;
   double active_progress;
   cai_mcp_client_tool_impl *tools;
@@ -350,6 +361,8 @@ typedef struct cai_mcp_streaming_post_context {
   int write_fd;
   int is_request;
   int has_next_retry;
+  cai_mcp_review_clock *review_clock;
+  int timed_out;
   CURLcode curl_rc;
   cai_error error;
   int rc;
@@ -689,6 +702,27 @@ typedef struct cai_mcp_cancelled_params_doc {
   lonejson_json_value request_id;
   char *reason;
 } cai_mcp_cancelled_params_doc;
+
+typedef struct cai_mcp_elicitation_params_doc {
+  char *mode;
+  char *message;
+  char *url;
+  char *elicitation_id;
+  lonejson_json_value requested_schema;
+} cai_mcp_elicitation_params_doc;
+
+static const lonejson_field cai_mcp_elicitation_params_fields[] = {
+    LONEJSON_FIELD_STRING_ALLOC(cai_mcp_elicitation_params_doc, mode, "mode"),
+    LONEJSON_FIELD_STRING_ALLOC_REQ(cai_mcp_elicitation_params_doc, message,
+                                    "message"),
+    LONEJSON_FIELD_STRING_ALLOC(cai_mcp_elicitation_params_doc, url, "url"),
+    LONEJSON_FIELD_STRING_ALLOC(cai_mcp_elicitation_params_doc, elicitation_id,
+                                "elicitationId"),
+    LONEJSON_FIELD_JSON_VALUE(cai_mcp_elicitation_params_doc, requested_schema,
+                              "requestedSchema")};
+LONEJSON_MAP_DEFINE(cai_mcp_elicitation_params_map,
+                    cai_mcp_elicitation_params_doc,
+                    cai_mcp_elicitation_params_fields);
 
 typedef struct cai_mcp_progress_params_doc {
   lonejson_json_value progress_token;
@@ -1789,6 +1823,42 @@ static int cai_mcp_curl_cancel_progress(void *user, curl_off_t down_total,
   return cai_stream_thread_cancel_requested() ||
          (impl != NULL && impl->discovery_deadline_ms != 0 &&
           cai_mcp_monotonic_ms() >= impl->discovery_deadline_ms);
+}
+
+static int cai_mcp_review_clock_progress(void *user, curl_off_t down_total,
+                                         curl_off_t down_now,
+                                         curl_off_t up_total,
+                                         curl_off_t up_now) {
+  cai_mcp_streaming_post_context *context = user;
+  cai_mcp_review_clock *clock = context->review_clock;
+  long long now = cai_mcp_monotonic_ms();
+  long long elapsed;
+  if (cai_mcp_curl_cancel_progress(context->impl, down_total, down_now,
+                                   up_total, up_now))
+    return 1;
+  pthread_mutex_lock(&clock->lock);
+  elapsed = (clock->waiting_since != 0 ? clock->waiting_since : now) -
+            clock->started - clock->total_wait;
+  pthread_mutex_unlock(&clock->lock);
+  context->timed_out = elapsed >= context->impl->timeout_ms;
+  return context->timed_out;
+}
+
+static void cai_mcp_review_clock_wait(cai_mcp_review_clock *clock,
+                                      int waiting) {
+  long long now;
+  if (clock == NULL)
+    return;
+  now = cai_mcp_monotonic_ms();
+  pthread_mutex_lock(&clock->lock);
+  if (waiting) {
+    clock->waiting_since = now;
+  } else {
+    if (now >= clock->waiting_since)
+      clock->total_wait += now - clock->waiting_since;
+    clock->waiting_since = 0;
+  }
+  pthread_mutex_unlock(&clock->lock);
 }
 
 static void
@@ -3608,6 +3678,12 @@ static void *cai_mcp_streaming_post_thread(void *user) {
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, cai_mcp_header_callback);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, context->response);
   cai_mcp_configure_curl_common(curl, context->impl);
+  if (context->review_clock != NULL) {
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION,
+                     cai_mcp_review_clock_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, context);
+  }
   cai_mcp_log_http_request_start(
       context->impl,
       (context->request != NULL || context->raw_request != NULL) ? "POST"
@@ -3639,6 +3715,9 @@ static void *cai_mcp_streaming_post_thread(void *user) {
     if (cai_stream_thread_cancel_requested())
       context->rc = cai_set_error(&context->error, CAI_ERR_CANCELLED,
                                   "MCP request was cancelled");
+    else if (context->timed_out)
+      context->rc = cai_set_error(&context->error, CAI_ERR_TRANSPORT,
+                                  "MCP HTTP request timed out");
     else if (context->raw_request != NULL && context->raw_request->utf8_invalid)
       context->rc = cai_set_error_detail(
           &context->error, CAI_ERR_INVALID, "MCP raw input is not valid UTF-8",
@@ -4326,6 +4405,135 @@ static int cai_mcp_write_jsonrpc_error(lonejson_spooled *response,
   return rc;
 }
 
+static int cai_mcp_elicitation_result(cai_mcp_streamable_http_client_impl *impl,
+                                      const lonejson_json_value *params,
+                                      int require_url_id,
+                                      lonejson_spooled *result,
+                                      cai_error *error) {
+  static const char *const actions[] = {"cancel", "decline", "accept"};
+  cai_mcp_elicitation_params_doc doc;
+  cai_mcp_elicitation_request request;
+  cai_mcp_form_schema *form = NULL;
+  cai_mcp_elicitation_action action = CAI_MCP_ELICITATION_CANCEL;
+  lonejson_spooled storage = {0}, schema = {0}, content = {0};
+  cai_mcp_spooled_reader reader;
+  lonejson_error json_error;
+  lonejson_writer writer;
+  char *host = NULL;
+  int rc;
+
+  if (params == NULL || params->kind == LONEJSON_JSON_VALUE_NULL)
+    return cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "MCP elicitation params must be an object");
+  memset(&doc, 0, sizeof(doc));
+  memset(&request, 0, sizeof(request));
+  rc = cai_mcp_json_value_to_spooled(params, &storage, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (storage.size_fn(&storage) > 1024U * 1024U) {
+    rc = cai_set_error(error, CAI_ERR_LIMIT, "MCP elicitation exceeds 1 MiB");
+    goto done;
+  }
+  reader.cursor = storage;
+  lonejson_error_init(&json_error);
+  CAI_LJ->spooled_init(CAI_LJ, &schema);
+  if (CAI_LJ->init(CAI_LJ, &cai_mcp_elicitation_params_map, &doc,
+                   &json_error) != LONEJSON_STATUS_OK ||
+      doc.requested_schema.methods->set_parse_sink(
+          &doc.requested_schema, cai_mcp_spool_sink, &schema, &json_error) !=
+          LONEJSON_STATUS_OK ||
+      CAI_LJ->parse_reader(CAI_LJ, &cai_mcp_elicitation_params_map, &doc,
+                           cai_mcp_spooled_read, &reader,
+                           &json_error) != LONEJSON_STATUS_OK) {
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                       "invalid MCP elicitation params");
+    goto done;
+  }
+  request.message = doc.message;
+  request.cancelled = cai_stream_thread_cancel_requested;
+  if (doc.mode == NULL || strcmp(doc.mode, "form") == 0) {
+    request.mode = CAI_MCP_ELICITATION_FORM;
+    rc = cai_mcp_spooled_root_is(
+        &schema, '{', "MCP form elicitation requires an object schema", error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_form_schema_open(&schema, &form, error);
+    if (rc == CAI_ERR_INVALID)
+      rc = CAI_ERR_PROTOCOL;
+    request.requested_schema = &schema;
+    request.form_schema = form;
+  } else if (strcmp(doc.mode, "url") == 0) {
+    request.mode = CAI_MCP_ELICITATION_URL;
+    if (require_url_id &&
+        (doc.elicitation_id == NULL || !*doc.elicitation_id)) {
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "MCP URL elicitation requires an elicitationId");
+      goto done;
+    }
+    rc = cai_mcp_elicitation_destination(doc.url, &host, error);
+    request.url = doc.url;
+    request.url_host = host;
+    request.elicitation_id = doc.elicitation_id;
+  } else {
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL, "unknown MCP elicitation mode");
+  }
+  if (rc != CAI_OK)
+    goto done;
+  if ((impl->elicitation_modes & (unsigned int)request.mode) == 0U) {
+    rc =
+        cai_set_error(error, CAI_ERR_PROTOCOL,
+                      "MCP elicitation mode is unavailable on this connection");
+    goto done;
+  }
+  CAI_LJ->spooled_init(CAI_LJ, &content);
+  cai_mcp_review_clock_wait(impl->review_clock, 1);
+  rc = impl->elicitation(impl->elicitation_context, &request, &action, &content,
+                         error);
+  cai_mcp_review_clock_wait(impl->review_clock, 0);
+  if (rc != CAI_OK)
+    goto done;
+  if (action < CAI_MCP_ELICITATION_CANCEL ||
+      action > CAI_MCP_ELICITATION_ACCEPT) {
+    rc =
+        cai_set_error(error, CAI_ERR_INVALID, "invalid MCP elicitation action");
+    goto done;
+  }
+  rc = cai_mcp_write_cstr(result, "{\"action\":", error);
+  if (rc == CAI_OK)
+    rc = cai_mcp_write_json_string(result, actions[action], error);
+  if (rc == CAI_OK && action == CAI_MCP_ELICITATION_ACCEPT &&
+      request.mode == CAI_MCP_ELICITATION_FORM) {
+    if (content.size_fn(&content) == 0U)
+      rc = cai_mcp_write_cstr(&content, "{}", error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_form_schema_validate(form, &content, NULL, error);
+    if (rc == CAI_OK)
+      rc = cai_mcp_write_cstr(result, ",\"content\":", error);
+    if (rc == CAI_OK) {
+      lonejson_status status;
+      memset(&writer, 0, sizeof(writer));
+      status = CAI_LJ->writer_init_sink(CAI_LJ, &writer, cai_mcp_spool_sink,
+                                        result, &json_error);
+      if (status == LONEJSON_STATUS_OK)
+        status = writer.json_value_spooled(&writer, &content, &json_error);
+      if (writer.cleanup != NULL)
+        writer.cleanup(&writer);
+      if (status != LONEJSON_STATUS_OK)
+        rc = cai_mcp_set_json_error(error, "invalid MCP elicitation content",
+                                    &json_error);
+    }
+  }
+  if (rc == CAI_OK)
+    rc = cai_mcp_write_cstr(result, "}", error);
+done:
+  cai_mcp_form_schema_close(form);
+  curl_free(host);
+  cai_mcp_spooled_cleanup_if_initialized(&content);
+  cai_mcp_spooled_cleanup_if_initialized(&schema);
+  storage.cleanup(&storage);
+  CAI_LJ->cleanup(CAI_LJ, &cai_mcp_elicitation_params_map, &doc, NULL);
+  return rc;
+}
+
 static int
 cai_mcp_server_request_response(cai_mcp_streamable_http_client_impl *impl,
                                 const cai_mcp_jsonrpc_message_doc *doc,
@@ -4340,7 +4548,6 @@ cai_mcp_server_request_response(cai_mcp_streamable_http_client_impl *impl,
   int preserve_error;
   int rc;
 
-  (void)impl;
   memset(&result, 0, sizeof(result));
   jsonrpc_error_code = -32603;
   preserve_error = 1;
@@ -4362,6 +4569,15 @@ cai_mcp_server_request_response(cai_mcp_streamable_http_client_impl *impl,
       rc = cai_mcp_write_cstr(&result, "{}", error);
     }
     result_error_message = "failed to write MCP ping result";
+  } else if (strcmp(doc->method, "elicitation/create") == 0 &&
+             impl->elicitation_modes != 0U && impl->initialized &&
+             impl->has_active_request && impl->allow_elicitation) {
+    CAI_LJ->spooled_init(CAI_LJ, &result);
+    rc = cai_mcp_elicitation_result(impl, &doc->params, 1, &result, error);
+    if (rc == CAI_ERR_PROTOCOL || rc == CAI_ERR_LIMIT)
+      jsonrpc_error_code = -32602;
+    preserve_error = rc == CAI_ERR_CANCELLED;
+    result_error_message = "failed to write MCP elicitation result";
   } else {
     rc = cai_mcp_write_jsonrpc_error(
         response, &doc->id, -32601,
@@ -5139,6 +5355,15 @@ static int cai_mcp_initialize_request(cai_mcp_streamable_http_client_impl *impl,
   }
   if (rc == CAI_OK) {
     rc = cai_mcp_write_cstr(spool, ",\"capabilities\":{", error);
+  }
+  if (rc == CAI_OK && impl->elicitation_modes != 0U) {
+    const char *capability =
+        impl->elicitation_modes == CAI_MCP_ELICITATION_FORM
+            ? "\"elicitation\":{\"form\":{}}"
+        : impl->elicitation_modes == CAI_MCP_ELICITATION_URL
+            ? "\"elicitation\":{\"url\":{}}"
+            : "\"elicitation\":{\"form\":{},\"url\":{}}";
+    rc = cai_mcp_write_cstr(spool, capability, error);
   }
   if (rc == CAI_OK) {
     rc = cai_mcp_write_cstr(spool, "},\"clientInfo\":{\"name\":", error);
@@ -9702,10 +9927,11 @@ static void cai_mcp_drain_fd(int fd) {
 
 static int cai_mcp_stream_request_result_once(
     cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
-    size_t request_len, cai_mcp_raw_request *raw_request,
+    size_t request_len, cai_mcp_raw_request *raw_request, int allow_elicitation,
     int require_result_object, cai_sink *output,
     cai_mcp_http_response_capture *response, cai_error *error) {
   cai_mcp_streaming_post_context context;
+  cai_mcp_review_clock review_clock;
   cai_mcp_pipe_reader reader;
   pthread_t thread;
   long long request_id;
@@ -9733,9 +9959,21 @@ static int cai_mcp_stream_request_result_once(
     return cai_set_error(error, CAI_ERR_TRANSPORT,
                          "failed to create MCP streaming pipe");
   }
+  if (allow_elicitation && impl->elicitation != NULL) {
+    memset(&review_clock, 0, sizeof(review_clock));
+    review_clock.started = cai_mcp_monotonic_ms();
+    if (review_clock.started < 0 ||
+        pthread_mutex_init(&review_clock.lock, NULL) != 0) {
+      close(fds[0]);
+      close(fds[1]);
+      return cai_set_error(error, CAI_ERR_TRANSPORT, "time MCP HTTP request");
+    }
+    impl->review_clock = &review_clock;
+  }
   memset(response, 0, sizeof(*response));
   memset(&context, 0, sizeof(context));
   context.impl = impl;
+  context.review_clock = impl->review_clock;
   context.cancel_scope = cai_stream_get_thread_cancel_scope();
   context.request = request;
   context.raw_request = raw_request;
@@ -9759,11 +9997,16 @@ static int cai_mcp_stream_request_result_once(
     cai_error_cleanup(&context.error);
     impl->has_active_request = 0;
     impl->has_active_progress = 0;
+    if (impl->review_clock != NULL) {
+      pthread_mutex_destroy(&review_clock.lock);
+      impl->review_clock = NULL;
+    }
     return cai_set_error(error, CAI_ERR_TRANSPORT,
                          "failed to start MCP streaming request");
   }
   thread_started = 1;
   reader.fd = fds[0];
+  impl->allow_elicitation = allow_elicitation;
   rc = cai_mcp_parse_streamed_result_response(impl, cai_mcp_pipe_read, &reader,
                                               request_id, require_result_object,
                                               output, &result_seen, error);
@@ -9809,6 +10052,7 @@ static int cai_mcp_stream_request_result_once(
     cai_error_cleanup(&context.error);
     memset(&context, 0, sizeof(context));
     context.impl = impl;
+    context.review_clock = impl->review_clock;
     context.cancel_scope = cai_stream_get_thread_cancel_scope();
     context.response = response;
     context.last_event_id = resume_event_id;
@@ -9836,6 +10080,11 @@ static int cai_mcp_stream_request_result_once(
     close(fds[0]);
     pthread_join(thread, NULL);
     cai_free_mem(NULL, resume_event_id);
+  }
+  impl->allow_elicitation = 0;
+  if (impl->review_clock != NULL) {
+    pthread_mutex_destroy(&review_clock.lock);
+    impl->review_clock = NULL;
   }
   impl->has_active_request = 0;
   impl->has_active_progress = 0;
@@ -9880,16 +10129,20 @@ static int cai_mcp_stream_request_result_once(
 
 static int cai_mcp_stream_request_result_with_session_recovery(
     cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
-    size_t request_len, cai_mcp_raw_request *raw_request,
+    size_t request_len, cai_mcp_raw_request *raw_request, const char *method,
     int require_result_object, cai_sink *output,
     cai_mcp_http_response_capture *response, cai_error *error) {
   int had_session;
+  int allow_elicitation;
   int rc;
 
+  allow_elicitation = strcmp(method, "tools/call") == 0 ||
+                      strcmp(method, "resources/read") == 0 ||
+                      strcmp(method, "prompts/get") == 0;
   had_session = impl != NULL && impl->initialized && impl->session_id != NULL;
-  rc = cai_mcp_stream_request_result_once(impl, request, request_len,
-                                          raw_request, require_result_object,
-                                          output, response, error);
+  rc = cai_mcp_stream_request_result_once(
+      impl, request, request_len, raw_request, allow_elicitation,
+      require_result_object, output, response, error);
   if (rc == CAI_OK || rc == CAI_ERR_CANCELLED || !had_session ||
       response == NULL || response->status != 404L) {
     return rc;
@@ -9901,22 +10154,23 @@ static int cai_mcp_stream_request_result_with_session_recovery(
   if (rc != CAI_OK) {
     return rc;
   }
-  return cai_mcp_stream_request_result_once(impl, request, request_len,
-                                            raw_request, require_result_object,
-                                            output, response, error);
+  return cai_mcp_stream_request_result_once(
+      impl, request, request_len, raw_request, allow_elicitation,
+      require_result_object, output, response, error);
 }
 
 static int cai_mcp_request_result_with_session_recovery(
     cai_mcp_streamable_http_client_impl *impl, const lonejson_spooled *request,
-    size_t request_len, int require_result_object, cai_sink *output,
-    cai_mcp_http_response_capture *response, cai_error *error) {
+    size_t request_len, const char *method, int require_result_object,
+    cai_sink *output, cai_mcp_http_response_capture *response,
+    cai_error *error) {
   if (impl == NULL || request == NULL || response == NULL || output == NULL) {
     return cai_set_error(error, CAI_ERR_INVALID,
                          "MCP client request and output sink are required");
   }
   return cai_mcp_stream_request_result_with_session_recovery(
-      impl, request, request_len, NULL, require_result_object, output, response,
-      error);
+      impl, request, request_len, NULL, method, require_result_object, output,
+      response, error);
 }
 
 static int cai_mcp_streamable_ping(cai_mcp_client *client, cai_error *error) {
@@ -10068,7 +10322,7 @@ static int cai_mcp_streamable_call_tool(cai_mcp_client *client,
                             error);
   if (rc == CAI_OK) {
     rc = cai_mcp_request_result_with_session_recovery(
-        impl, &request, request_len, 1, output, &response, error);
+        impl, &request, request_len, "tools/call", 1, output, &response, error);
   }
   cai_mcp_spooled_cleanup_if_initialized(&request);
   cai_mcp_http_response_capture_cleanup(&response);
@@ -10162,7 +10416,8 @@ static int cai_mcp_streamable_read_resource(cai_mcp_client *client,
   rc = cai_mcp_resource_read_request(impl, uri, &request, &request_len, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_request_result_with_session_recovery(
-        impl, &request, request_len, 1, output, &response, error);
+        impl, &request, request_len, "resources/read", 1, output, &response,
+        error);
   }
   cai_mcp_spooled_cleanup_if_initialized(&request);
   cai_mcp_http_response_capture_cleanup(&response);
@@ -10324,7 +10579,8 @@ static int cai_mcp_streamable_get_prompt(cai_mcp_client *client,
                                   &request_len, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_request_result_with_session_recovery(
-        impl, &request, request_len, 1, output, &response, error);
+        impl, &request, request_len, "prompts/get", 1, output, &response,
+        error);
   }
   cai_mcp_spooled_cleanup_if_initialized(&request);
   cai_mcp_http_response_capture_cleanup(&response);
@@ -10360,7 +10616,8 @@ static int cai_mcp_streamable_complete(cai_mcp_client *client,
                                   &request, &request_len, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_request_result_with_session_recovery(
-        impl, &request, request_len, 1, output, &response, error);
+        impl, &request, request_len, "completion/complete", 1, output,
+        &response, error);
   }
   cai_mcp_spooled_cleanup_if_initialized(&request);
   cai_mcp_http_response_capture_cleanup(&response);
@@ -10392,7 +10649,7 @@ static int cai_mcp_streamable_send_request(cai_mcp_client *client,
                                &request_len, error);
   if (rc == CAI_OK) {
     rc = cai_mcp_request_result_with_session_recovery(
-        impl, &request, request_len, 0, output, &response, error);
+        impl, &request, request_len, method, 0, output, &response, error);
   }
   cai_mcp_spooled_cleanup_if_initialized(&request);
   cai_mcp_http_response_capture_cleanup(&response);
@@ -10511,6 +10768,13 @@ int cai_mcp_streamable_http_client_open(
   if (effective->discovery_timeout_ms < 0L)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "MCP discovery timeout cannot be negative");
+  if ((effective->elicitation_modes &
+       ~(unsigned int)(CAI_MCP_ELICITATION_FORM | CAI_MCP_ELICITATION_URL)) !=
+          0U ||
+      (effective->elicitation_modes != 0U && effective->elicitation == NULL))
+    return cai_set_error(
+        error, CAI_ERR_INVALID,
+        "MCP elicitation requires supported modes and a handler");
   rc = cai_mcp_auth_mode_effective(effective, &auth_mode, error);
   if (rc != CAI_OK) {
     return rc;
@@ -10630,6 +10894,9 @@ int cai_mcp_streamable_http_client_open(
     }
   }
   impl->receiver = effective->receiver;
+  impl->elicitation_modes = effective->elicitation_modes;
+  impl->elicitation = effective->elicitation;
+  impl->elicitation_context = effective->elicitation_context;
   if (impl->receiver.notification == NULL && effective->notification != NULL) {
     impl->receiver.notification = effective->notification;
     impl->receiver.context = effective->notification_context;
@@ -11425,7 +11692,7 @@ static int cai_mcp_streamable_call_tool_raw(
                                    &request, error);
   if (rc == CAI_OK)
     rc = cai_mcp_stream_request_result_with_session_recovery(
-        impl, NULL, 0U, &request, 1, output, &response, error);
+        impl, NULL, 0U, &request, "tools/call", 1, output, &response, error);
 done:
   if (log != NULL) {
     if (rc == CAI_OK && log->debugf != NULL)

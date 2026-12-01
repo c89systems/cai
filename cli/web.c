@@ -4,6 +4,7 @@
 #include "completion.h"
 #include "diagnostic.h"
 #include "error.h"
+#include "form_ui.h"
 #include "input_wire.h"
 #include "log.h"
 #include "network_wire.h"
@@ -98,6 +99,7 @@ struct web_peer {
   web_owner *owner;
   knurl_websocket *ws;
   cai_app_client *client;
+  cai_cli_forms forms;
   knurl_watch *watch;
   knurl_timer *timer;
   size_t slot;
@@ -1383,6 +1385,8 @@ static int action(void *context, const sl_www_request_t *message) {
     return reply(peer, id, "Workspace input is synchronizing.");
   if (strcmp(operation, "complete") == 0)
     return completion_action(peer, message, id, text);
+  if (strcmp(operation, "form_result") == 0)
+    return cai_cli_forms_browser_answer(&peer->forms, message);
   memset(&request, 0, sizeof(request));
   scope.conversation = state.conversation;
   scope.generation = state.transport.generation;
@@ -1509,7 +1513,10 @@ static int synchronize(web_peer *peer, cai_error *error) {
   }
   if (rc == CAI_OK && state.ready && !peer->ready) {
     peer->ready = 1;
-    rc = cai_cli_app_client_typing(peer->client, typing_event, peer, error);
+    rc = cai_cli_forms_bind(&peer->forms, peer->client, NULL, ws_write, peer,
+                            NULL, error);
+    if (rc == CAI_OK)
+      rc = cai_cli_app_client_typing(peer->client, typing_event, peer, error);
     if (rc != CAI_OK)
       return rc;
     if (emit_values(peer, "prompt_state", "disabled", "0", NULL, NULL) != SL_OK)
@@ -1649,6 +1656,7 @@ static void close_peer(web_peer *peer, unsigned short code) {
   peer->closing = 1;
   release_prompt_peer(peer);
   unwatch(peer);
+  cai_cli_forms_clear(&peer->forms);
   cai_app_client_close(peer->client);
   peer->client = NULL;
   (void)knurl_websocket_close(peer->ws, code, empty, NULL);
@@ -1937,6 +1945,7 @@ static void closed(knurl_websocket *ws, const knurl_websocket_outcome *outcome,
   peer->owner->peers[peer->slot] = NULL;
   release_prompt_peer(peer);
   unwatch(peer);
+  cai_cli_forms_clear(&peer->forms);
   cai_app_client_close(peer->client);
   release_peer(peer);
 }

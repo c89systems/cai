@@ -1,14 +1,16 @@
 #ifndef CAI_CLI_WORKSPACE_HOST_H
 #define CAI_CLI_WORKSPACE_HOST_H
 #include "app_internal.h"
+#include "form_host.h"
 #include "network_host.h"
 #include "typing.h"
 #include <cai/app_view.h>
 #include <cai/workspace_server.h>
 #include <poll.h>
 #define CAI_CLI_WORKSPACE_HOST_FDS                                             \
-  (CAI_WORKSPACE_SERVER_FDS + 2U * CAI_ATTACHMENT_LIMIT + 2U)
+  (CAI_WORKSPACE_SERVER_FDS + 2U * CAI_ATTACHMENT_LIMIT + 3U)
 typedef struct cai_cli_workspace_host cai_cli_workspace_host;
+cai_cli_form_host *cai_cli_workspace_host_forms(cai_cli_workspace_host *);
 struct cai_cli_pouch;
 /* Owner-thread socket binding, without a terminal or renderer. Its transcript
  * publisher owns one retained context reader worker. Holds endpoint ownership

@@ -1,4 +1,5 @@
 #include "cai_internal.h"
+#include "cai_mcp_server_review.h"
 
 #include <cai/mcp.h>
 
@@ -11,6 +12,8 @@ typedef struct cai_mcp_jsonrpc_doc {
   char *jsonrpc;
   char *method;
   lonejson_json_value params;
+  lonejson_json_value result;
+  lonejson_json_value remote_error;
 } cai_mcp_jsonrpc_doc;
 
 typedef struct cai_mcp_initialize_client_info_doc {
@@ -21,6 +24,7 @@ typedef struct cai_mcp_initialize_client_info_doc {
 typedef struct cai_mcp_initialize_params_doc {
   char *protocol_version;
   cai_mcp_initialize_client_info_doc client_info;
+  lonejson_json_value capabilities;
 } cai_mcp_initialize_params_doc;
 
 typedef struct cai_mcp_call_params_doc {
@@ -75,11 +79,11 @@ typedef struct cai_mcp_handler_impl {
   char **allowed_origins;
   size_t allowed_origin_count;
   char *protocol_version;
-  char *last_session_id;
   int require_protocol_version;
   cai_mcp_session_callbacks session;
   void *session_context;
   void *user_context;
+  cai_mcp_review_engine *review;
 } cai_mcp_handler_impl;
 
 static cai_mcp_handler_impl *
@@ -91,7 +95,9 @@ static const lonejson_field cai_mcp_jsonrpc_fields[] = {
     LONEJSON_FIELD_JSON_VALUE(cai_mcp_jsonrpc_doc, id, "id"),
     LONEJSON_FIELD_STRING_ALLOC(cai_mcp_jsonrpc_doc, jsonrpc, "jsonrpc"),
     LONEJSON_FIELD_STRING_ALLOC(cai_mcp_jsonrpc_doc, method, "method"),
-    LONEJSON_FIELD_JSON_VALUE(cai_mcp_jsonrpc_doc, params, "params")};
+    LONEJSON_FIELD_JSON_VALUE(cai_mcp_jsonrpc_doc, params, "params"),
+    LONEJSON_FIELD_JSON_VALUE(cai_mcp_jsonrpc_doc, result, "result"),
+    LONEJSON_FIELD_JSON_VALUE(cai_mcp_jsonrpc_doc, remote_error, "error")};
 LONEJSON_MAP_DEFINE(cai_mcp_jsonrpc_map, cai_mcp_jsonrpc_doc,
                     cai_mcp_jsonrpc_fields);
 
@@ -108,7 +114,12 @@ static const lonejson_field cai_mcp_initialize_params_fields[] = {
     LONEJSON_FIELD_STRING_ALLOC(cai_mcp_initialize_params_doc, protocol_version,
                                 "protocolVersion"),
     LONEJSON_FIELD_OBJECT(cai_mcp_initialize_params_doc, client_info,
-                          "clientInfo", &cai_mcp_initialize_client_info_map)};
+                          "clientInfo", &cai_mcp_initialize_client_info_map),
+    {"capabilities", 12U, 'c', 's',
+     offsetof(cai_mcp_initialize_params_doc, capabilities),
+     LONEJSON_FIELD_KIND_JSON_VALUE, LONEJSON_STORAGE_FIXED,
+     LONEJSON_OVERFLOW_FAIL, LONEJSON_FIELD_JSON_VALUE_DEFAULT_CAPTURE, 0U, 0U,
+     NULL, NULL, 0U, LONEJSON_SPOOL_CLASS_DEFAULT}};
 LONEJSON_MAP_DEFINE(cai_mcp_initialize_params_map,
                     cai_mcp_initialize_params_doc,
                     cai_mcp_initialize_params_fields);
@@ -962,7 +973,9 @@ static int cai_mcp_parse_call_params(const lonejson_spooled *params_spool,
 static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
                             const lonejson_spooled *id,
                             const lonejson_spooled *params_spool,
-                            cai_error *error) {
+                            const cai_mcp_http_request *request,
+                            const char *session_id, unsigned int modes,
+                            cai_sink *sse_body, cai_error *error) {
   lonejson_spooled arguments;
   lonejson_spooled output;
   lonejson *spool_runtime;
@@ -970,6 +983,7 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
   cai_sink_callbacks callbacks;
   cai_mcp_spool_sink_context spool_sink_context;
   cai_mcp_tool_stream_context stream_context;
+  cai_error review_error;
   cai_sink *output_sink;
   char *name;
   int rc;
@@ -981,9 +995,21 @@ static int cai_mcp_run_tool(cai_mcp_handler_impl *handler, cai_sink *sink,
   memset(&output, 0, sizeof(output));
   rc = cai_mcp_parse_call_params(params_spool, &arguments, &name, error);
   if (rc != CAI_OK) {
-    arguments.cleanup(&arguments);
+    if (arguments.cleanup != NULL)
+      arguments.cleanup(&arguments);
     return cai_mcp_write_error(sink, id, -32602, "Invalid tool call parameters",
                                error);
+  }
+
+  cai_error_init(&review_error);
+  rc = cai_mcp_review_run(handler->review, request, session_id, modes, sse_body,
+                          name, &arguments, &review_error);
+  cai_error_cleanup(&review_error);
+  if (rc != CAI_OK) {
+    cai_free_mem(NULL, name);
+    arguments.cleanup(&arguments);
+    return cai_mcp_write_tool_result(
+        sink, id, NULL, "MCP tool review failed or was declined", 1, error);
   }
 
   if (handler->tool_output_max_bytes == CAI_MCP_TOOL_OUTPUT_UNLIMITED) {
@@ -1068,6 +1094,8 @@ static int cai_mcp_parse_request(cai_source *source, size_t limit,
                                  cai_mcp_jsonrpc_doc *doc,
                                  lonejson_spooled *id_spool,
                                  lonejson_spooled *params_spool,
+                                 lonejson_spooled *result_spool,
+                                 lonejson_spooled *error_spool,
                                  cai_error *error) {
   cai_mcp_source_reader reader;
   lonejson_error json_error;
@@ -1082,7 +1110,13 @@ static int cai_mcp_parse_request(cai_source *source, size_t limit,
                                       &json_error) != LONEJSON_STATUS_OK ||
       doc->params.methods->set_parse_sink(&doc->params, cai_mcp_spool_sink,
                                           params_spool,
-                                          &json_error) != LONEJSON_STATUS_OK) {
+                                          &json_error) != LONEJSON_STATUS_OK ||
+      doc->result.methods->set_parse_sink(&doc->result, cai_mcp_spool_sink,
+                                          result_spool,
+                                          &json_error) != LONEJSON_STATUS_OK ||
+      doc->remote_error.methods->set_parse_sink(
+          &doc->remote_error, cai_mcp_spool_sink, error_spool, &json_error) !=
+          LONEJSON_STATUS_OK) {
     return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
                                 "failed to configure MCP request parser",
                                 json_error.message);
@@ -1148,6 +1182,7 @@ int cai_mcp_handler_new(const cai_mcp_handler_config *config,
   cai_mcp_handler_config defaults;
   cai_mcp_handler_impl *handler;
   size_t i;
+  int rc;
 
   if (out == NULL) {
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -1219,6 +1254,8 @@ int cai_mcp_handler_new(const cai_mcp_handler_config *config,
                            "failed to allocate MCP origins");
     }
     handler->allowed_origin_count = config->allowed_origin_count;
+    memset(handler->allowed_origins, 0,
+           config->allowed_origin_count * sizeof(handler->allowed_origins[0]));
     for (i = 0U; i < config->allowed_origin_count; i++) {
       handler->allowed_origins[i] =
           cai_strdup(NULL, config->allowed_origins[i]);
@@ -1228,6 +1265,13 @@ int cai_mcp_handler_new(const cai_mcp_handler_config *config,
                              "failed to allocate MCP origin");
       }
     }
+  }
+  rc = cai_mcp_review_engine_open(
+      config->review_tool, config->review_identity, config->user_context,
+      config->elicitation_timeout_ms, &handler->review, error);
+  if (rc != CAI_OK) {
+    cai_mcp_handler_destroy(&handler->public_handle);
+    return rc;
   }
   *out = &handler->public_handle;
   return CAI_OK;
@@ -1242,6 +1286,8 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
   cai_mcp_session_state session_state;
   lonejson_spooled id_spool;
   lonejson_spooled params_spool;
+  lonejson_spooled result_spool;
+  lonejson_spooled error_spool;
   cai_sink *reply_sink;
   cai_sink *sse_sink;
   cai_mcp_sse_sink_context sse_context;
@@ -1304,6 +1350,7 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
                                    "MCP session not found", error);
       }
     }
+    cai_mcp_review_session_close(impl->review, session_id);
     response->status = 202;
     return CAI_OK;
   }
@@ -1395,10 +1442,13 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
   memset(&session_state, 0, sizeof(session_state));
   CAI_LJ->spooled_init(CAI_LJ, &id_spool);
   CAI_LJ->spooled_init(CAI_LJ, &params_spool);
+  CAI_LJ->spooled_init(CAI_LJ, &result_spool);
+  CAI_LJ->spooled_init(CAI_LJ, &error_spool);
   created_session_id[0] = '\0';
   have_session = 0;
   rc = cai_mcp_parse_request(request->body, impl->request_max_bytes, &doc,
-                             &id_spool, &params_spool, error);
+                             &id_spool, &params_spool, &result_spool,
+                             &error_spool, error);
   if (rc != CAI_OK) {
     response->status = 400;
     cai_mcp_set_header(response, "content-type", "application/json", error);
@@ -1433,6 +1483,25 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     }
     have_session = 1;
     session_state.last_seen_at = cai_mcp_now();
+  }
+  if (result_spool.size_fn(&result_spool) != 0U ||
+      error_spool.size_fn(&error_spool) != 0U) {
+    if (doc.method == NULL && have_session && session_state.initialized &&
+        impl->review != NULL) {
+      rc = cai_mcp_review_receive(impl->review, request, session_id, &id_spool,
+                                  &result_spool, &error_spool, error);
+      if (rc == CAI_OK) {
+        response->status = 202;
+        goto done;
+      }
+    }
+    if (doc.method != NULL || impl->review != NULL) {
+      response->status = 400;
+      cai_mcp_set_header(response, "content-type", "application/json", error);
+      rc = cai_mcp_write_error(response->body, &id_spool, -32600,
+                               "Invalid or unmatched MCP response", error);
+      goto done;
+    }
   }
   if (doc.method != NULL &&
       strcmp(doc.method, "notifications/initialized") == 0) {
@@ -1483,7 +1552,11 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
     }
     goto done;
   }
-  use_sse_response = accepts_sse && !accepts_json;
+  use_sse_response =
+      accepts_sse && (!accepts_json || (impl->review != NULL && have_session &&
+                                        session_state.initialized &&
+                                        session_state.elicitation_modes != 0U &&
+                                        strcmp(doc.method, "tools/call") == 0));
   if (use_sse_response) {
     rc = cai_mcp_set_sse_headers(response, error);
     if (rc != CAI_OK) {
@@ -1547,6 +1620,14 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
                                 "MCP client version is too large", error);
       }
       if (rc == CAI_OK) {
+        if (impl->review != NULL &&
+            strcmp(impl->protocol_version, "2025-11-25") == 0) {
+          rc = cai_mcp_review_capabilities(&init_params.capabilities,
+                                           &session_state.elicitation_modes,
+                                           error);
+        }
+      }
+      if (rc == CAI_OK) {
         rc = impl->session.create(impl->session_context, &session_state,
                                   created_session_id,
                                   sizeof(created_session_id), error);
@@ -1567,16 +1648,7 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
                                  "MCP session id is empty", error);
         goto done;
       }
-      cai_free_mem(NULL, impl->last_session_id);
-      impl->last_session_id = cai_strdup(NULL, created_session_id);
-      if (impl->last_session_id == NULL) {
-        response->status = 500;
-        cai_mcp_set_header(response, "content-type", "application/json", error);
-        rc = cai_mcp_write_error(response->body, &id_spool, -32000,
-                                 "Failed to allocate MCP session id", error);
-        goto done;
-      }
-      rc = cai_mcp_set_header(response, "mcp-session-id", impl->last_session_id,
+      rc = cai_mcp_set_header(response, "mcp-session-id", created_session_id,
                               error);
       if (rc != CAI_OK) {
         goto done;
@@ -1588,7 +1660,11 @@ int cai_mcp_handler_handle_http(cai_mcp_handler *handler,
   } else if (strcmp(doc.method, "tools/list") == 0) {
     rc = cai_mcp_write_tools_list(impl, reply_sink, &id_spool, error);
   } else if (strcmp(doc.method, "tools/call") == 0) {
-    rc = cai_mcp_run_tool(impl, reply_sink, &id_spool, &params_spool, error);
+    rc = cai_mcp_run_tool(impl, reply_sink, &id_spool, &params_spool, request,
+                          have_session && session_state.initialized ? session_id
+                                                                    : NULL,
+                          session_state.elicitation_modes,
+                          use_sse_response ? response->body : NULL, error);
   } else {
     rc = cai_mcp_write_error(reply_sink, &id_spool, -32601, "Method not found",
                              error);
@@ -1599,6 +1675,8 @@ done:
   CAI_LJ->cleanup(CAI_LJ, &cai_mcp_jsonrpc_map, &doc, NULL);
   id_spool.cleanup(&id_spool);
   params_spool.cleanup(&params_spool);
+  result_spool.cleanup(&result_spool);
+  error_spool.cleanup(&error_spool);
   return rc;
 }
 
@@ -1613,7 +1691,7 @@ void cai_mcp_handler_destroy(cai_mcp_handler *handler) {
   cai_free_mem(NULL, impl->name);
   cai_free_mem(NULL, impl->version);
   cai_free_mem(NULL, impl->protocol_version);
-  cai_free_mem(NULL, impl->last_session_id);
+  cai_mcp_review_engine_close(impl->review);
   if (impl->allowed_origins != NULL) {
     for (i = 0U; i < impl->allowed_origin_count; i++) {
       cai_free_mem(NULL, impl->allowed_origins[i]);

@@ -338,6 +338,7 @@ typedef struct mcp_header_pair {
 } mcp_header_pair;
 
 typedef struct mcp_header_state {
+  char session_id[CAI_MCP_SESSION_ID_MAX];
   const mcp_header_pair *request;
   size_t request_count;
   mcp_header_pair response[8];
@@ -2746,6 +2747,10 @@ static int test_mcp_header_set(void *context, const char *name,
     return CAI_ERR_INVALID;
   }
   state->response[state->response_count].name = name;
+  if (strcmp(name, "mcp-session-id") == 0) {
+    snprintf(state->session_id, sizeof(state->session_id), "%s", value);
+    value = state->session_id;
+  }
   state->response[state->response_count].value = value;
   state->response_count++;
   return CAI_OK;
@@ -6048,6 +6053,376 @@ static void test_mcp_client_registry_adapter(test_state *state) {
   cai_error_cleanup(&error);
 }
 
+typedef struct mcp_review_test {
+  test_state *test;
+  cai_mcp_handler *handler;
+  mcp_header_pair headers[5];
+  write_state *stream;
+  const char *answer;
+  int sent, response_status, calls, reviews;
+  cai_mcp_elicitation_action action;
+} mcp_review_test;
+
+static const char *test_review_identity(void *context,
+                                        const cai_mcp_http_request *request) {
+  (void)context;
+  return request->header(request->header_context, "fixture-principal");
+}
+
+static int test_review_callback(void *context, cai_mcp_tool_review *review,
+                                cai_error *error) {
+  static const char schema_text[] = "{\n\"type\":\"object\",\n\"properties\":{"
+                                    "\"count\":{\"type\":\"integer\","
+                                    "\"minimum\":2}},\"required\":[\"count\"]}";
+  mcp_review_test *test = context;
+  lonejson_spooled schema;
+  lonejson_error json_error;
+  int rc;
+
+  test->reviews++;
+  if (review->has_response) {
+    test->action = review->action;
+    if (review->action == CAI_MCP_ELICITATION_ACCEPT) {
+      static const char replacement[] = "{\"count\":2}";
+      expect_int(test->test, "review_received_content", review->content != NULL,
+                 1);
+      lonejson_error_init(&json_error);
+      if (review->replacement_arguments == NULL ||
+          review->replacement_arguments->append(
+              review->replacement_arguments, replacement,
+              sizeof(replacement) - 1U, &json_error) != LONEJSON_STATUS_OK)
+        return CAI_ERR_NOMEM;
+    }
+    return CAI_OK;
+  }
+  CAI_LJ->spooled_init(CAI_LJ, &schema);
+  lonejson_error_init(&json_error);
+  rc = schema.append(&schema, schema_text, sizeof(schema_text) - 1U,
+                     &json_error) == LONEJSON_STATUS_OK
+           ? cai_mcp_tool_review_ask(review, CAI_MCP_ELICITATION_FORM,
+                                     "Confirm the count", &schema, NULL, error)
+           : CAI_ERR_NOMEM;
+  schema.cleanup(&schema);
+  return rc;
+}
+
+static int test_review_tool(void *context, const char *arguments, cai_sink *out,
+                            cai_error *error) {
+  mcp_review_test *test = context;
+  test->calls++;
+  expect_substr(test->test, "review_forwarded_arguments", arguments,
+                "\"count\":2");
+  return test_chunked_json_tool(NULL, arguments, out, error);
+}
+
+static int test_review_stream(void *context, const void *bytes, size_t length,
+                              cai_error *error) {
+  mcp_review_test *test = context;
+  const char *id;
+  char answer[256];
+  mcp_header_state received;
+  write_state *writer;
+  cai_error inner_error;
+  int status, rc;
+
+  rc = test_write(test->stream, bytes, length, error);
+  if (rc != CAI_OK || test->sent || length != 2U ||
+      memcmp(bytes, "\n\n", 2U) != 0 ||
+      strstr(test->stream->buffer, "\"elicitation/create\"") == NULL)
+    return rc;
+  test->sent = 1;
+  id = strstr(test->stream->buffer, "\"id\":\"");
+  if (id == NULL || id[38] != '"') {
+    test_fail(test->test, "review_question_identity", "missing elicitation id");
+    return CAI_ERR_PROTOCOL;
+  }
+  expect_int(test->test, "review_no_execution_before_answer", test->calls, 0);
+  expect_str(test->test, "review_multiline_schema_is_one_event",
+             strchr(test->stream->buffer, '\n'), "\n\n");
+  if (test->answer == NULL)
+    return CAI_OK;
+  snprintf(answer, sizeof(answer),
+           "{\"jsonrpc\":\"2.0\",\"id\":\"%.32s\","
+           "\"result\":%s}",
+           id + 6, test->answer);
+  writer = calloc(1U, sizeof(*writer));
+  if (writer == NULL)
+    return CAI_ERR_NOMEM;
+  cai_error_init(&inner_error);
+  expect_int(test->test, "review_answer_without_session",
+             test_mcp_handle(test->handler, test->headers, 3U, answer, writer,
+                             &received, &status, &inner_error),
+             CAI_OK);
+  expect_int(test->test, "review_missing_session_status", status, 400);
+  test->headers[3].value = "wrong-session";
+  expect_int(test->test, "review_answer_wrong_session",
+             test_mcp_handle(test->handler, test->headers, 5U, answer, writer,
+                             &received, &status, &inner_error),
+             CAI_OK);
+  expect_int(test->test, "review_wrong_session_status", status, 404);
+  test->headers[3].value = "sess-test-1";
+  test->headers[4].value = "other-operator";
+  expect_int(test->test, "review_answer_wrong_identity",
+             test_mcp_handle(test->handler, test->headers, 5U, answer, writer,
+                             &received, &status, &inner_error),
+             CAI_OK);
+  expect_int(test->test, "review_wrong_identity_status", status, 400);
+  test->headers[4].value = "operator";
+  expect_int(test->test, "review_answer",
+             test_mcp_handle(test->handler, test->headers, 5U, answer, writer,
+                             &received, &test->response_status, &inner_error),
+             CAI_OK);
+  expect_int(test->test, "review_duplicate_answer",
+             test_mcp_handle(test->handler, test->headers, 5U, answer, writer,
+                             &received, &status, &inner_error),
+             CAI_OK);
+  expect_int(test->test, "review_duplicate_status", status, 400);
+  cai_error_cleanup(&inner_error);
+  free(writer);
+  return CAI_OK;
+}
+
+static void test_mcp_form_schema(test_state *state) {
+  static const char definition[] =
+      "{\"type\":\"object\",\"required\":[\"s\",\"i\",\"n\",\"b\",\"pick\","
+      "\"many\"],"
+      "\"properties\":{\"s\":{\"type\":\"string\",\"minLength\":2,"
+      "\"maxLength\":4},"
+      "\"i\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":5},"
+      "\"n\":{\"type\":\"number\",\"minimum\":-1.5,\"maximum\":2.5},"
+      "\"b\":{\"type\":\"boolean\",\"default\":false},"
+      "\"pick\":{\"type\":\"string\",\"oneOf\":[{\"const\":\"v\",\"title\":"
+      "\"Choice\"}]},"
+      "\"many\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":2,"
+      "\"items\":{\"anyOf\":[{\"const\":\"a\"},{\"const\":\"b\",\"title\":"
+      "\"B\"}]}},"
+      "\"date\":{\"type\":\"string\",\"format\":\"date\"}}}";
+#define FORM_SCHEMA_VALID_VALUES                                               \
+  "\"s\":\"\\ud83c\\udf31\\u00e9\",\"i\":1,\"n\":-0.125,"                      \
+  "\"b\":false,\"pick\":\"v\",\"many\":[\"b\"]"
+  static const struct {
+    const char *content;
+    int valid;
+  } values[] = {
+      {"{" FORM_SCHEMA_VALID_VALUES "}", 1},
+      {"{" FORM_SCHEMA_VALID_VALUES ",\"date\":\"2024-02-29\"}", 1},
+      {"{" FORM_SCHEMA_VALID_VALUES ",\"date\":\"2026-02-29\"}", 0},
+      {"{" FORM_SCHEMA_VALID_VALUES ",\"s\":\"hey\"}", 0},
+      {"{" FORM_SCHEMA_VALID_VALUES ",\"extra\":1}", 0},
+      {"{\"s\":\"é\",\"i\":1,\"n\":0,\"b\":true,\"pick\":\"v\",\"many\":[\"b\"]"
+       "}",
+       0},
+      {"{\"s\":\"word\",\"i\":1.5,\"n\":0,\"b\":true,\"pick\":\"v\",\"many\":["
+       "\"b\"]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":3,\"b\":true,\"pick\":\"v\",\"many\":["
+       "\"b\"]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":0,\"b\":\"true\",\"pick\":\"v\",\"many\":"
+       "[\"b\"]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":0,\"b\":true,\"pick\":\"Choice\","
+       "\"many\":[\"b\"]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":0,\"b\":true,\"pick\":\"v\",\"many\":["
+       "\"a\",\"a\"]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":0,\"b\":true,\"pick\":\"v\",\"many\":[]}",
+       0},
+      {"{\"s\":\"word\",\"i\":1,\"n\":0,\"b\":true,\"pick\":\"v\"}", 0},
+      {"[]", 0}};
+#undef FORM_SCHEMA_VALID_VALUES
+  lonejson_spooled storage;
+  lonejson_error json_error;
+  cai_mcp_form_schema *schema = NULL;
+  cai_error error;
+  size_t i;
+  cai_error_init(&error);
+  lonejson_error_init(&json_error);
+  CAI_LJ->spooled_init(CAI_LJ, &storage);
+  expect_int(state, "schema_fixture",
+             storage.append(&storage, definition, sizeof(definition) - 1U,
+                            &json_error),
+             LONEJSON_STATUS_OK);
+  expect_int(state, "schema_parse",
+             cai_mcp_form_schema_open(&storage, &schema, &error), CAI_OK);
+  expect_int(state, "schema_field_count",
+             (long)cai_mcp_form_schema_count(schema), 7L);
+  if (schema != NULL) {
+    const cai_mcp_form_field *field = cai_mcp_form_schema_at(schema, 4U);
+    if (field != NULL && field->option_count == 1U)
+      expect_str(state, "schema_choice_label", field->options[0].title,
+                 "Choice");
+    else
+      test_fail(state, "schema_choice_label", "missing labeled option");
+    for (i = 0U; i < sizeof(values) / sizeof(values[0]); ++i) {
+      storage.reset(&storage);
+      lonejson_error_init(&json_error);
+      cai_error_cleanup(&error);
+      cai_error_init(&error);
+      expect_int(state, "form_value_fixture",
+                 storage.append(&storage, values[i].content,
+                                strlen(values[i].content), &json_error),
+                 LONEJSON_STATUS_OK);
+      expect_int(state, values[i].content,
+                 cai_mcp_form_schema_validate(schema, &storage, NULL, &error) ==
+                     CAI_OK,
+                 values[i].valid);
+    }
+  }
+  storage.cleanup(&storage);
+  cai_mcp_form_schema_close(schema);
+  cai_error_cleanup(&error);
+}
+
+static void test_mcp_handler_review(test_state *state) {
+  static const char initialize[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{"
+      "\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"elicitation\":{"
+      "\"form\":{},\"url\":{}}}}}";
+  static const char initialized[] =
+      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+  static const char call[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\","
+      "\"params\":{\"name\":\"guarded\",\"arguments\":{}}}";
+  static const struct {
+    const char *answer;
+    int status, calls, reviews;
+    cai_mcp_elicitation_action action;
+  } cases[] = {
+      {"{\"action\":\"accept\",\"content\":{\"count\":2}}", 202, 1, 2,
+       CAI_MCP_ELICITATION_ACCEPT},
+      {"{\"action\":\"decline\"}", 202, 0, 2, CAI_MCP_ELICITATION_DECLINE},
+      {"{\"action\":\"cancel\"}", 202, 0, 2, CAI_MCP_ELICITATION_CANCEL},
+      {"{\"action\":\"accept\",\"content\":{\"count\":1}}", 400, 0, 1,
+       CAI_MCP_ELICITATION_CANCEL},
+      {NULL, 0, 0, 1, CAI_MCP_ELICITATION_CANCEL}};
+  mcp_review_test test = {0};
+  cai_mcp_handler_config config;
+  cai_mcp_session_callbacks sessions = {0};
+  mcp_session_test_store store = {0};
+  mcp_header_state received;
+  cai_tool_registry *tools = NULL;
+  cai_mcp_http_request request = {0};
+  cai_mcp_http_response response = {0};
+  cai_sink_callbacks sink_callbacks = {0};
+  cai_source_callbacks source_callbacks = {0};
+  read_state reader;
+  cai_error error;
+  size_t i;
+  int status;
+  cai_error_init(&error);
+  test.test = state;
+  test.headers[0].name = "content-type";
+  test.headers[0].value = "application/json";
+  test.headers[1].name = "accept";
+  test.headers[1].value = "application/json, text/event-stream";
+  test.headers[2].name = "mcp-protocol-version";
+  test.headers[2].value = CAI_MCP_PROTOCOL_VERSION;
+  test.headers[3].name = "mcp-session-id";
+  test.headers[3].value = "sess-test-1";
+  test.headers[4].name = "fixture-principal";
+  test.headers[4].value = "operator";
+  sessions.create = test_mcp_session_create;
+  sessions.load = test_mcp_session_load;
+  sessions.save = test_mcp_session_save;
+  cai_mcp_handler_config_init(&config);
+  config.enable_sessions = 1;
+  config.session = &sessions;
+  config.session_context = &store;
+  config.user_context = &test;
+  config.review_tool = test_review_callback;
+  config.review_identity = test_review_identity;
+  config.elicitation_timeout_ms = 250L;
+  test.stream = calloc(1U, sizeof(*test.stream));
+  if (test.stream == NULL || cai_tool_registry_new(&tools, &error) != CAI_OK ||
+      cai_tool_registry_register_raw(tools, "guarded", "A guarded tool",
+                                     "{\"type\":\"object\",\"properties\":{}}",
+                                     0, test_review_tool, &test,
+                                     &error) != CAI_OK)
+    goto setup_failed;
+  config.tools = tools;
+  if (cai_mcp_handler_new(&config, &test.handler, &error) != CAI_OK)
+    goto setup_failed;
+  expect_int(state, "review_initialize",
+             test_mcp_handle(test.handler, test.headers, 3U, initialize,
+                             test.stream, &received, &status, &error),
+             CAI_OK);
+  expect_int(state, "review_initialize_status", status, 200);
+  expect_int(state, "review_negotiated_modes", store.state.elicitation_modes,
+             CAI_MCP_ELICITATION_FORM | CAI_MCP_ELICITATION_URL);
+  expect_int(state, "review_initialized",
+             test_mcp_handle(test.handler, test.headers, 4U, initialized,
+                             test.stream, &received, &status, &error),
+             CAI_OK);
+  expect_int(state, "review_initialized_status", status, 202);
+  test.headers[1].value = "application/json";
+  expect_int(state, "review_client_without_response_stream",
+             test_mcp_handle(test.handler, test.headers, 5U, call, test.stream,
+                             &received, &status, &error),
+             CAI_OK);
+  expect_substr(state, "review_no_response_stream_result", test.stream->buffer,
+                "\"isError\":true");
+  expect_int(state, "review_no_stream_tool_calls", test.calls, 0);
+  test.headers[1].value = "application/json, text/event-stream";
+  request.method = "POST";
+  request.header = test_mcp_header_get;
+  request.header_context = &received;
+  response.set_header = test_mcp_header_set;
+  response.header_context = &received;
+  sink_callbacks.write = test_review_stream;
+  sink_callbacks.context = &test;
+  source_callbacks.read = test_read;
+  source_callbacks.reset = test_reset;
+  source_callbacks.close = test_read_close;
+  source_callbacks.context = &reader;
+  for (i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    memset(&received, 0, sizeof(received));
+    received.request = test.headers;
+    received.request_count = 5U;
+    memset(test.stream, 0, sizeof(*test.stream));
+    test.answer = cases[i].answer;
+    test.sent = test.response_status = test.calls = test.reviews = 0;
+    test.action = CAI_MCP_ELICITATION_CANCEL;
+    cai_error_cleanup(&error);
+    cai_error_init(&error);
+    memset(&reader, 0, sizeof(reader));
+    reader.text = call;
+    if (cai_source_from_callbacks(&source_callbacks, &request.body, &error) !=
+            CAI_OK ||
+        cai_sink_from_callbacks(&sink_callbacks, &response.body, &error) !=
+            CAI_OK)
+      goto setup_failed;
+    expect_int(
+        state, "review_originating_call",
+        cai_mcp_handler_handle_http(test.handler, &request, &response, &error),
+        CAI_OK);
+    expect_int(state, "review_originating_http_status", response.status, 200);
+    expect_int(state, "review_answer_status", test.response_status,
+               cases[i].status);
+    expect_int(state, "review_tool_calls", test.calls, cases[i].calls);
+    expect_int(state, "review_callback_steps", test.reviews, cases[i].reviews);
+    expect_int(state, "review_callback_action", test.action, cases[i].action);
+    expect_substr(state, "review_tool_result", test.stream->buffer,
+                  cases[i].calls ? "alpha-beta" : "\"isError\":true");
+    cai_source_close(request.body);
+    cai_sink_close(response.body);
+    request.body = NULL;
+    response.body = NULL;
+  }
+  goto done;
+setup_failed:
+  test_fail(state, "review_setup",
+            error.message != NULL ? error.message : "allocation failed");
+done:
+  cai_source_close(request.body);
+  cai_sink_close(response.body);
+  cai_mcp_handler_destroy(test.handler);
+  cai_tool_registry_destroy(tools);
+  free(test.stream);
+  cai_error_cleanup(&error);
+}
+
 static void test_mcp_handler(test_state *state) {
   static const mcp_header_pair headers[] = {
       {"content-type", "application/json"},
@@ -6658,8 +7033,7 @@ static void test_mcp_handler(test_state *state) {
   stateful_headers[1] = headers[1];
   stateful_headers[2] = headers[2];
   stateful_headers[3].name = "mcp-session-id";
-  stateful_headers[3].value =
-      test_mcp_response_header(&header_state, "mcp-session-id");
+  stateful_headers[3].value = session_store.id;
   stateful_bad_origin_headers[0] = stateful_headers[0];
   stateful_bad_origin_headers[1] = stateful_headers[1];
   stateful_bad_origin_headers[2] = stateful_headers[2];
@@ -6786,8 +7160,7 @@ static void test_mcp_handler(test_state *state) {
                  "\"version\":\"1.2.3\"}}}",
                  &writer, &header_state, &status, &error),
              CAI_OK);
-  stateful_headers[3].value =
-      test_mcp_response_header(&header_state, "mcp-session-id");
+  stateful_headers[3].value = session_store.id;
   session_store.fail_save = 1;
   expect_int(state, "mcp_stateful_fail_save_ping",
              test_mcp_handle(handler, stateful_headers, 4U,
@@ -6815,8 +7188,7 @@ static void test_mcp_handler(test_state *state) {
                  "\"version\":\"1.2.3\"}}}",
                  &writer, &header_state, &status, &error),
              CAI_OK);
-  stateful_headers[3].value =
-      test_mcp_response_header(&header_state, "mcp-session-id");
+  stateful_headers[3].value = session_store.id;
   large_tool_body = (char *)malloc(12000U);
   if (large_tool_body == NULL) {
     test_fail(state, "mcp_stateful_stream_tool_body_alloc",
@@ -20199,6 +20571,178 @@ static void test_mcp_streamable_http_server_ping_request(test_state *state) {
   cai_mcp_client_destroy(client);
   cai_error_cleanup(&error);
   expect_child_exit(state, "mcp_streamable_server_ping_mock", server.pid,
+                    &server.child_status);
+}
+
+typedef struct mcp_elicitation_test {
+  test_state *state;
+  int calls;
+} mcp_elicitation_test;
+
+static int
+test_mcp_collect_elicitation(void *context,
+                             const cai_mcp_elicitation_request *request,
+                             cai_mcp_elicitation_action *action,
+                             lonejson_spooled *content, cai_error *error) {
+  mcp_elicitation_test *test = context;
+  lonejson_error json_error;
+  static const char answer[] = "{\"name\":\"Ada\"}";
+  expect_int(test->state, "elicitation_not_cancelled", request->cancelled(), 0);
+  ++test->calls;
+  if (strcmp(request->message, "Visit") == 0) {
+    expect_int(test->state, "url_elicitation", request->mode,
+               CAI_MCP_ELICITATION_URL);
+    expect_str(test->state, "url_elicitation_host", request->url_host,
+               "example.com");
+    *action = CAI_MCP_ELICITATION_CANCEL;
+    return CAI_OK;
+  }
+  expect_int(test->state, "form_elicitation", request->mode,
+             CAI_MCP_ELICITATION_FORM);
+  expect_int(test->state, "form_elicitation_schema",
+             request->requested_schema != NULL, 1);
+  if (strcmp(request->message, "Decline") == 0) {
+    *action = CAI_MCP_ELICITATION_DECLINE;
+    return CAI_OK;
+  }
+  expect_str(test->state, "form_elicitation_message", request->message,
+             "Name?");
+  *action = CAI_MCP_ELICITATION_ACCEPT;
+  lonejson_error_init(&json_error);
+  if (content->append(content, answer, sizeof(answer) - 1U, &json_error) !=
+      LONEJSON_STATUS_OK)
+    return cai_set_error(error, CAI_ERR_TRANSPORT, "write test form result");
+  return CAI_OK;
+}
+
+static void test_mcp_streamable_http_elicitation(test_state *state) {
+  static const char initialize_body[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":"
+      "\"" CAI_MCP_PROTOCOL_VERSION
+      "\",\"capabilities\":{},\"serverInfo\":{\"name\":\"mock-mcp\","
+      "\"version\":\"1\"}}}";
+  static const char valid_requests[] =
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":\"form-1\",\"method\":\"elicitation/"
+      "create\","
+      "\"params\":{\"message\":\"Name?\",\"requestedSchema\":{\"type\":"
+      "\"object\","
+      "\"properties\":{\"name\":{\"type\":\"string\"}}}}}\n\n"
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":\"form-2\",\"method\":\"elicitation/"
+      "create\","
+      "\"params\":{\"mode\":\"form\",\"message\":\"Decline\","
+      "\"requestedSchema\":{"
+      "\"type\":\"object\",\"properties\":{}}}}\n\n";
+  static const char url_request[] =
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":\"url-1\",\"method\":\"elicitation/create\","
+      "\"params\":{\"mode\":\"url\",\"message\":\"Visit\",\"url\":\"https://"
+      "example.com/start\","
+      "\"elicitationId\":\"out-of-band\"}}\n\n";
+  static const char invalid_requests_and_result[] =
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":\"bad-form\",\"method\":\"elicitation/"
+      "create\","
+      "\"params\":{\"message\":\"Missing schema\"}}\n\n"
+      "data: "
+      "{\"jsonrpc\":\"2.0\",\"id\":\"bad-url\",\"method\":\"elicitation/"
+      "create\","
+      "\"params\":{\"mode\":\"url\",\"message\":\"Invalid "
+      "URL\",\"elicitationId\":\"unused\","
+      "\"url\":\"https://example.com@evil.example/\"}}\n\n"
+      "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}\n\n";
+  static char tool_body[sizeof(valid_requests) + sizeof(url_request) +
+                        sizeof(invalid_requests_and_result)];
+  static const char *init[] = {"\"method\":\"initialize\"",
+                               "\"elicitation\":{\"form\":{},\"url\":{}}"};
+  static const char *initialized[] = {
+      "\"method\":\"notifications/initialized\""};
+  static const char *call[] = {"\"method\":\"tools/call\""};
+  static const char *accept[] = {"\"id\":\"form-1\"", "\"action\":\"accept\"",
+                                 "\"content\":{\"name\":\"Ada\"}"};
+  static const char *decline[] = {"\"id\":\"form-2\"",
+                                  "\"result\":{\"action\":\"decline\"}"};
+  static const char *cancel[] = {"\"id\":\"url-1\"",
+                                 "\"result\":{\"action\":\"cancel\"}"};
+  static const char *bad_form[] = {"\"id\":\"bad-form\"", "\"code\":-32602"};
+  static const char *bad_url[] = {"\"id\":\"bad-url\"", "\"code\":-32602"};
+#define ACK(fragments)                                                         \
+  {"POST /v1/mcp HTTP/",                                                       \
+   fragments,                                                                  \
+   sizeof(fragments) / sizeof(*fragments),                                     \
+   NULL,                                                                       \
+   0U,                                                                         \
+   202,                                                                        \
+   "Accepted",                                                                 \
+   "application/json",                                                         \
+   NULL,                                                                       \
+   ""}
+  static const mock_http_expectation script[] = {
+      {"POST /v1/mcp HTTP/", init, sizeof(init) / sizeof(*init), NULL, 0U, 200,
+       "OK", "application/json", "init\r\nMCP-Session-Id: forms",
+       initialize_body},
+      ACK(initialized),
+      {"POST /v1/mcp HTTP/", call, sizeof(call) / sizeof(*call), NULL, 0U, 200,
+       "OK", "text/event-stream", NULL, tool_body},
+      ACK(accept),
+      ACK(decline),
+      ACK(cancel),
+      ACK(bad_form),
+      ACK(bad_url)};
+#undef ACK
+  http_mock_server server;
+  cai_mcp_streamable_http_client_config config;
+  cai_mcp_client *client = NULL;
+  cai_error error;
+  cai_sink *sink = NULL;
+  cai_sink_callbacks callbacks;
+  write_state *output;
+  mcp_elicitation_test test;
+  char url[192];
+
+  memset(&server, 0, sizeof(server));
+  cai_error_init(&error);
+  output = calloc(1U, sizeof(*output));
+  expect_int(state, "elicitation_output_allocated", output != NULL, 1);
+  if (output == NULL)
+    return;
+  snprintf(tool_body, sizeof(tool_body), "%s%s%s", valid_requests, url_request,
+           invalid_requests_and_result);
+  if (http_mock_server_open_script(state, "mcp_elicitation_mock", script,
+                                   sizeof(script) / sizeof(*script),
+                                   &server) != 0) {
+    free(output);
+    return;
+  }
+  snprintf(url, sizeof(url), "%s/mcp", server.base_url);
+  cai_mcp_streamable_http_client_config_init(&config);
+  test.state = state;
+  test.calls = 0;
+  config.url = url;
+  config.timeout_ms = 1000L;
+  config.elicitation_modes = CAI_MCP_ELICITATION_FORM | CAI_MCP_ELICITATION_URL;
+  config.elicitation = test_mcp_collect_elicitation;
+  config.elicitation_context = &test;
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.context = output;
+  callbacks.write = test_write;
+  expect_int(state, "elicitation_sink",
+             cai_sink_from_callbacks(&callbacks, &sink, &error), CAI_OK);
+  expect_int(state, "elicitation_client",
+             cai_mcp_streamable_http_client_open(&config, &client, &error),
+             CAI_OK);
+  expect_int(state, "elicitation_tool_call",
+             cai_mcp_client_call_tool(client, "review", NULL, sink, &error),
+             CAI_OK);
+  expect_int(state, "elicitation_callbacks", test.calls, 3);
+  expect_str(state, "elicitation_final_tool_result", output->buffer,
+             "{\"content\":[]}");
+  cai_sink_close(sink);
+  free(output);
+  cai_mcp_client_destroy(client);
+  cai_error_cleanup(&error);
+  expect_child_exit(state, "mcp_elicitation_mock", server.pid,
                     &server.child_status);
 }
 
@@ -55101,6 +55645,7 @@ static const test_entry test_entries[] = {
      test_mcp_streamable_http_server_request_unsupported},
     {"mcp_streamable_http_server_ping_request",
      test_mcp_streamable_http_server_ping_request},
+    {"mcp_streamable_http_elicitation", test_mcp_streamable_http_elicitation},
     {"mcp_streamable_http_session_recovery",
      test_mcp_streamable_http_session_recovery},
     {"mcp_streamable_http_session_recovery_preserves_request_id",
@@ -55112,6 +55657,8 @@ static const test_entry test_entries[] = {
     {"mcp_streamable_http_server_error_no_recovery",
      test_mcp_streamable_http_server_error_no_recovery},
     {"mcp_handler", test_mcp_handler},
+    {"mcp_form_schema", test_mcp_form_schema},
+    {"mcp_handler_review", test_mcp_handler_review},
     {"client_open", test_client_open},
     {"client_environment", test_client_environment},
     {"environment_tools", test_environment_tools},

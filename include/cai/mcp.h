@@ -22,11 +22,59 @@ extern "C" {
 /** Explicit value for unbounded MCP tool output streaming. */
 #define CAI_MCP_TOOL_OUTPUT_UNLIMITED ((size_t)-1)
 
+/** MCP operator interaction modes, combinable as client capability flags. */
+typedef enum cai_mcp_elicitation_mode {
+  CAI_MCP_ELICITATION_FORM = 1,
+  CAI_MCP_ELICITATION_URL = 2
+} cai_mcp_elicitation_mode;
+
+typedef enum cai_mcp_elicitation_action {
+  CAI_MCP_ELICITATION_CANCEL = 0,
+  CAI_MCP_ELICITATION_DECLINE,
+  CAI_MCP_ELICITATION_ACCEPT
+} cai_mcp_elicitation_action;
+
 /** Opaque MCP route handler instance. */
 typedef struct cai_mcp_handler cai_mcp_handler;
+struct cai_mcp_http_request;
+
+/** One callback-scoped server tool review step. The initial step has no
+ * response. Later steps receive the exact response after schema validation.
+ * An embedding callback must complete its authorization before returning
+ * without asking for more input. No tool runs after a decline or cancel. */
+typedef struct cai_mcp_tool_review {
+  const struct cai_mcp_http_request *http_request;
+  const char *tool_name;
+  const struct lonejson_spooled *arguments;
+  unsigned int elicitation_modes;
+  int has_response;
+  cai_mcp_elicitation_action action;
+  const struct lonejson_spooled *content;
+  /** After accepting a response, optionally write a replacement tool
+   * arguments object and return without asking another question. */
+  struct lonejson_spooled *replacement_arguments;
+  void *impl;
+} cai_mcp_tool_review;
+typedef int (*cai_mcp_tool_review_fn)(void *, cai_mcp_tool_review *,
+                                      cai_error *);
+
+/** Authenticated client and user identity, supplied by the embedding HTTP
+ * server. The handler copies it during the request. NULL disallows operator
+ * interactions. */
+typedef const char *(*cai_mcp_review_identity_fn)(
+    void *, const struct cai_mcp_http_request *);
+
+/** Request input before executing the tool. A callback may call this once
+ * per step. Form mode requires requested_schema. URL mode requires url.
+ * The handler copies the description and schema before the call returns. */
+int cai_mcp_tool_review_ask(cai_mcp_tool_review *, cai_mcp_elicitation_mode,
+                            const char *message,
+                            const struct lonejson_spooled *requested_schema,
+                            const char *url, cai_error *);
 /** Callback used by the MCP handler to read request headers. */
 typedef const char *(*cai_mcp_header_get_fn)(void *context, const char *name);
-/** Callback used by the MCP handler to set response headers. */
+/** Callback used by the MCP handler to set response headers. Copy any header
+ * name or value that must outlive the callback. */
 typedef int (*cai_mcp_header_set_fn)(void *context, const char *name,
                                      const char *value, cai_error *error);
 
@@ -44,6 +92,8 @@ typedef struct cai_mcp_session_state {
   long long created_at;
   /** Unix timestamp when the session was last observed. */
   long long last_seen_at;
+  /** Elicitation capabilities advertised by the initialized client. */
+  unsigned int elicitation_modes;
 } cai_mcp_session_state;
 
 /** Lifecycle callbacks for embedding persistent MCP sessions. */
@@ -95,6 +145,13 @@ typedef struct cai_mcp_handler_config {
   void *session_context;
   /** User context reserved for embedding applications. */
   void *user_context;
+  /** Optional policy and form callback, using user_context. For 2025-11-25,
+   * the host must enable authenticated sessions and dispatch the answer POST
+   * concurrently with the originating SSE request. */
+  cai_mcp_tool_review_fn review_tool;
+  cai_mcp_review_identity_fn review_identity;
+  /** Wait for a legacy elicitation response. Zero selects 120000 ms. */
+  long elicitation_timeout_ms;
 } cai_mcp_handler_config;
 
 /** One JSON Schema object discovered in MCP tool metadata.
@@ -299,6 +356,80 @@ typedef struct cai_mcp_client_receiver {
   cai_mcp_client_notification_fn notification;
 } cai_mcp_client_receiver;
 
+typedef struct cai_mcp_form_schema cai_mcp_form_schema;
+
+/** Borrowed request valid for the duration of an elicitation callback. */
+typedef struct cai_mcp_elicitation_request {
+  cai_mcp_elicitation_mode mode;
+  /** Literal display text supplied by the server. */
+  const char *message;
+  /** Requested JSON Schema, present in form mode. */
+  const struct lonejson_spooled *requested_schema;
+  /** Validated schema, present in form mode. */
+  const cai_mcp_form_schema *form_schema;
+  /** External destination and its parsed host, present in URL mode. */
+  const char *url;
+  const char *url_host;
+  /** Optional server identifier for 2025-11-25 URL completion. */
+  const char *elicitation_id;
+  /** Consult the current operation's cancellation on the callback thread. */
+  int (*cancelled)(void);
+} cai_mcp_elicitation_request;
+
+/** Collect an operator decision while the originating request is pending.
+ * Do not reenter the client. On CAI_OK, return a valid action. For an accepted
+ * form, append the submitted JSON object to the initialized `content` (an
+ * untouched spool means {}). Declines, cancellations, and URL responses have
+ * no content. The client owns the spool and all request data. */
+typedef int (*cai_mcp_elicitation_fn)(
+    void *context, const cai_mcp_elicitation_request *request,
+    cai_mcp_elicitation_action *action, struct lonejson_spooled *content,
+    cai_error *error);
+
+/** MCP form mode uses a flat object with these field types. */
+typedef enum cai_mcp_form_type {
+  CAI_MCP_FORM_TEXT = 0,
+  CAI_MCP_FORM_NUMBER,
+  CAI_MCP_FORM_INTEGER,
+  CAI_MCP_FORM_BOOLEAN,
+  CAI_MCP_FORM_SELECT,
+  CAI_MCP_FORM_MULTI_SELECT
+} cai_mcp_form_type;
+
+typedef struct cai_mcp_form_option {
+  const char *value;
+  const char *title;
+} cai_mcp_form_option;
+
+/** Borrowed fields and options remain valid until the schema is closed. */
+typedef struct cai_mcp_form_field {
+  const char *name;
+  const char *title;
+  const char *description;
+  cai_mcp_form_type type;
+  int required;
+  const cai_mcp_form_option *options;
+  size_t option_count;
+  /** NULL means no scalar default. Numbers use JSON decimal syntax. */
+  const char *default_text;
+  /** For choice fields, indexes into options in the default order. */
+  const size_t *default_options;
+  size_t default_option_count;
+} cai_mcp_form_field;
+
+/** Parse and own a bounded MCP form schema. */
+int cai_mcp_form_schema_open(const struct lonejson_spooled *,
+                             cai_mcp_form_schema **, cai_error *);
+size_t cai_mcp_form_schema_count(const cai_mcp_form_schema *);
+const cai_mcp_form_field *cai_mcp_form_schema_at(const cai_mcp_form_schema *,
+                                                 size_t);
+/** Validate an accepted form object. A nonzero invalid_field is the index
+ * plus one, suitable for returning a field-specific error to the editor. */
+int cai_mcp_form_schema_validate(const cai_mcp_form_schema *,
+                                 const struct lonejson_spooled *,
+                                 unsigned int *invalid_field, cai_error *);
+void cai_mcp_form_schema_close(cai_mcp_form_schema *);
+
 /** Authentication mode for cai's built-in Streamable HTTP MCP client. */
 typedef enum cai_mcp_client_auth_mode {
   /** No Authorization header is sent. */
@@ -403,6 +534,12 @@ typedef struct cai_mcp_streamable_http_client_config {
   /** Permit an empty HTTP 204 notification acknowledgment for gateways which
    * use No Content instead of MCP's 202 Accepted. Default off. */
   int allow_notification_204;
+  /** Elicitation capabilities, a bitwise OR of cai_mcp_elicitation_mode. */
+  unsigned int elicitation_modes;
+  /** Required when advertising an elicitation capability. Context is borrowed
+   * through destroy. The host must display the identity of this connection. */
+  cai_mcp_elicitation_fn elicitation;
+  void *elicitation_context;
 } cai_mcp_streamable_http_client_config;
 
 /** Client policy for presenting mapped MCP tools to a model. */

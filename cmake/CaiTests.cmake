@@ -539,12 +539,15 @@ if(CAI_BUILD_TESTS)
     mcp_streamable_http_server_ping_array_params
     mcp_streamable_http_server_request_unsupported
     mcp_streamable_http_server_ping_request
+    mcp_streamable_http_elicitation
     mcp_streamable_http_session_recovery
     mcp_streamable_http_session_recovery_preserves_request_id
     mcp_streamable_http_session_recovery_chunked_result
     mcp_streamable_http_initialized_failure_retries
     mcp_streamable_http_server_error_no_recovery
     mcp_handler
+    mcp_form_schema
+    mcp_handler_review
     client_open
     client_environment
     environment_tools

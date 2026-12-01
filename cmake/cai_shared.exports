@@ -365,6 +365,11 @@ cai_mcp_client_send_notification
 cai_mcp_client_send_request
 cai_mcp_client_tool_at
 cai_mcp_client_tool_count
+cai_mcp_form_schema_at
+cai_mcp_form_schema_close
+cai_mcp_form_schema_count
+cai_mcp_form_schema_open
+cai_mcp_form_schema_validate
 cai_mcp_handler_config_init
 cai_mcp_handler_destroy
 cai_mcp_handler_handle_http
@@ -372,6 +377,7 @@ cai_mcp_handler_new
 cai_mcp_streamable_http_client_config_init
 cai_mcp_streamable_http_client_open
 cai_mcp_tool_alias
+cai_mcp_tool_review_ask
 cai_model_auto_compact_token_limit
 cai_model_can_estimate_usage_usd
 cai_model_catalog_close

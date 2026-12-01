@@ -5,6 +5,7 @@
 #include "completion.h"
 #include "config.h"
 #include "error.h"
+#include "form_ui.h"
 #include "input_socket.h"
 #include "input_wire.h"
 #include "prompt_listener.h"
@@ -96,6 +97,7 @@ typedef struct frontend {
   const cai_cli_frontend_boot *boot;
   cai_app_client_config target;
   cai_app_client *client;
+  cai_cli_forms forms;
   cai_cli_input_socket *queue;
   cai_app_client_state state;
   cai_cli_presenter *ui;
@@ -1600,6 +1602,11 @@ static int interests(frontend *f) {
 /** Feed explicit CLI intents through the editor's native remote queue. A
  * durable offer receipt precedes the next input; state-changing commands also
  * require their application record, including across a session switch. */
+static void form_wakeup(void *context) {
+  frontend *f = context;
+  char byte = 'f';
+  (void)write(f->wake[1], &byte, 1U);
+}
 static int startup_input(frontend *f) {
   char *text = NULL;
   int rc, control;
@@ -1833,6 +1840,9 @@ static int service(frontend *f) {
         return -1;
       f->history_warning[0] = '\0';
     }
+    if (f->ready && cai_cli_forms_bind(&f->forms, f->client, f->ui->sl, NULL, f,
+                                       form_wakeup, &f->error) != CAI_OK)
+      return -1;
     if (resolve_receipts(f) != 0 || actions(f) != 0)
       return -1;
     if (startup_input(f) != 0)
@@ -3281,6 +3291,7 @@ done:
           break;
       }
     }
+    cai_cli_forms_clear(&f->forms);
     cai_app_client_close(f->client);
     cai_workspace_endpoint_close(f->shutdown_endpoint);
     f->client = NULL;

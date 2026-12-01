@@ -30,6 +30,13 @@ finish_browser() {
 trap finish_browser EXIT
 
 peer_start
+cat >"$root/forms.ini" <<INI
+[mcp.forms]
+endpoint = "${endpoint%/v1}/mcp/forms"
+eager = true
+approval_timeout_ms = 5000
+INI
+base+=(--mcp --config "$root/forms.ini")
 printf '%s\n' '{"models":[{"provider":"custom","id":"gpt-5.6-luna","reasoning_efforts":["medium","high"]},{"provider":"custom","id":"gpt-6-astra"}]}' >"$root/models.json"
 base+=(--model-metadata "$root/models.json")
 printf 'context\nold value\n' >"$work/browser-diff.txt"
@@ -423,3 +430,33 @@ sed -n "$((before + 2))p" "$root/peer/requests.jsonl" >"$root/request"
 contains "$root/request" 'Second edited browser prompt'
 absent "$root/request" 'Later browser prompt'
 absent "$root/request" 'In-flight browser prompt'
+
+plan '{"mcp":{"forms":{"elicitation":{"mode":"form","message":"Review <b>literal</b> form",
+       "requestedSchema":{"type":"object","required":["user.name","approved","tags"],"properties":{
+         "user.name":{"type":"string","title":"Name","minLength":3},
+         "approved":{"type":"boolean","title":"Enabled","default":false},
+         "tags":{"type":"array","title":"Tags","items":{"type":"string","enum":["alpha","beta"]},"default":["beta"]}}}}}},
+       "plan":[{"tool":"mcp_5_forms_echo","arguments":{"text":"browser form"}},"Reviewed form completed"]}'
+send_browser 'Open an MCP form'
+wait_for satisfied 'return [...document.querySelectorAll("#request-list button")].some(b => b.textContent === "Form · forms");'
+evaluate 'const input = document.getElementById("prompt"); input.value = "Unsubmitted browser draft";
+  input.dispatchEvent(new Event("input", {bubbles:true}));
+  document.querySelector("#request-list button").click();' >/dev/null
+wait_for satisfied 'const preview = document.getElementById("request-message");
+  return preview.textContent === "Review <b>literal</b> form" && !preview.querySelector("b");'
+form_submit() {
+  local value
+  value=$(jq -nc --arg value "$1" '$value')
+  evaluate "const input = document.querySelector('#request-fields textarea'); input.value = $value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('#request-actions button').click();" >/dev/null
+}
+form_submit Al
+wait_for satisfied 'return document.getElementById("request-fields").textContent.includes("Text length is outside the requested range");'
+jq -es 'all(.[]; .request.result.action? == null)' "$root/peer/mcp_requests.jsonl" >/dev/null
+form_submit Ada
+wait_for satisfied 'return document.getElementById("request-form").hidden &&
+  document.getElementById("prompt").value === "Unsubmitted browser draft" &&
+  document.getElementById("messages").textContent.includes("Reviewed form completed");'
+jq -es 'any(.[]; .request.result? == {action:"accept",content:{"user.name":"Ada",approved:false,tags:["beta"]}})' \
+  "$root/peer/mcp_requests.jsonl" >/dev/null

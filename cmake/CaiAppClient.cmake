@@ -3,7 +3,7 @@
 if(NOT CAI_BUILD_APP_CLIENT AND NOT CAI_BUILD_APP_SERVER)
   return()
 endif()
-add_library(cai_app_wire_objects OBJECT cli/input_wire.c cli/status_wire.c
+add_library(cai_app_wire_objects OBJECT cli/input_wire.c cli/status_wire.c cli/form_wire.c cli/form_json.c
   cli/transcript_wire.c cli/catalog_wire.c cli/network_wire.c cli/typing.c cli/error.c)
 target_link_libraries(cai_app_wire_objects PRIVATE ${_cai_internal_link_target})
 cai_configure_c_target(cai_app_wire_objects)

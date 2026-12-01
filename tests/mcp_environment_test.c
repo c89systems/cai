@@ -67,8 +67,10 @@ int main(int argc, char **argv) {
   assert(argc == 2 && (original == NULL || saved != NULL));
   first = configuration(argv[1], "CAI_TEST_MCP_SCOPE=first", "ignored", 0);
   second = configuration(argv[1], "CAI_TEST_MCP_SCOPE=second", "configured", 1);
-  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL) == CAI_OK);
-  assert(cai_cli_mcp_open(&b, second, "cai", 1, NULL, NULL, NULL) == CAI_OK);
+  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL, NULL) ==
+         CAI_OK);
+  assert(cai_cli_mcp_open(&b, second, "cai", 1, NULL, NULL, NULL, NULL) ==
+         CAI_OK);
   assert(setenv("CAI_TEST_MCP_SCOPE", "changed-process", 1) == 0);
   refresh(&b, "configured");
   refresh(&a, "first");
@@ -78,18 +80,21 @@ int main(int argc, char **argv) {
          CAI_OK);
   /* A new context sees subsequent config changes; an old one never reads the
    * changed process environment. Missing/empty keys never open a transport. */
-  assert(cai_cli_mcp_open(&a, second, "cai", 1, NULL, NULL, NULL) == CAI_OK);
+  assert(cai_cli_mcp_open(&a, second, "cai", 1, NULL, NULL, NULL, NULL) ==
+         CAI_OK);
   refresh(&a, "later");
   cai_cli_mcp_close(&a);
   cai_config_close(first);
   cai_config_close(second);
   first = configuration(argv[1], NULL, NULL, 0);
-  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL) == CAI_OK);
+  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL, NULL) ==
+         CAI_OK);
   refresh(&a, NULL);
   cai_cli_mcp_close(&a);
   cai_config_close(first);
   first = configuration(argv[1], "CAI_TEST_MCP_SCOPE=", NULL, 0);
-  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL) == CAI_OK);
+  assert(cai_cli_mcp_open(&a, first, "cai", 1, NULL, NULL, NULL, NULL) ==
+         CAI_OK);
   refresh(&a, NULL);
   cai_cli_mcp_close(&a);
   cai_config_close(first);
