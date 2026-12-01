@@ -59,7 +59,7 @@ tail -c +$((send_feed_offset+1)) "$term/feed" >"$root/tools"
 table_contains "$root/tools" 1 mcp_5_extra_echo
 apps_plan '[{tool:"mcp_5_extra_echo",arguments:{text:"independent connection"}},"EXTRA WORKS"]'
 prompt 'use the other connection' 'EXTRA WORKS'
-tail -2 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+sed -n "$((before + 1))p" "$root/peer/requests.jsonl" >"$root/request"
 names "$root/request" >"$root/names"
 absent "$root/names" mcp_7_chatgpt_echo
 contains "$root/names" mcp_5_extra_echo

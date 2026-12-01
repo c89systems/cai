@@ -41,13 +41,13 @@ for mode in replace discard; do
     revert_plan '["REPLACEMENT_REPLY","LATER_REPLY","LATER_STEER_REPLY"]'
     send 'REPLACEMENT_INPUT\r'; expect_assistant LATER_STEER_REPLY
     [[ $(requests) == $((before+3)) ]]
-    tail -3 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+    sed -n "$((before + 1))p" "$root/peer/requests.jsonl" >"$root/request"
     contains "$root/request" REPLACEMENT_INPUT
     contains "$root/request" EDITED_REPLY
     absent "$root/request" CANCELLED_replace
     absent "$root/request" LATER_replace
     absent "$root/request" LATER_STEER
-    tail -2 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+    sed -n "$((before + 2))p" "$root/peer/requests.jsonl" >"$root/request"
     contains "$root/request" REPLACEMENT_REPLY
     contains "$root/request" LATER_replace
     absent "$root/request" LATER_STEER
@@ -62,7 +62,7 @@ for mode in replace discard; do
     [[ $(requests) == "$before" ]]
     send 'FRESH_INPUT\r'; expect_assistant FRESH_REPLY
     [[ $(requests) == $((before+2)) ]]
-    tail -2 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+    sed -n "$((before + 1))p" "$root/peer/requests.jsonl" >"$root/request"
     contains "$root/request" LATER_discard
     absent "$root/request" CANCELLED_discard
     absent "$root/request" FRESH_INPUT

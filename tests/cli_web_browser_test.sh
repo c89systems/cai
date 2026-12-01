@@ -419,7 +419,7 @@ release
 send_browser 'Second edited browser prompt'
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Browser queued answer");'
 [[ $(requests) == $((before+3)) ]]
-tail -2 "$root/peer/requests.jsonl" | head -1 >"$root/request"
+sed -n "$((before + 2))p" "$root/peer/requests.jsonl" >"$root/request"
 contains "$root/request" 'Second edited browser prompt'
 absent "$root/request" 'Later browser prompt'
 absent "$root/request" 'In-flight browser prompt'

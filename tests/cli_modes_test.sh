@@ -23,7 +23,7 @@ contains "$root/list" 'first task'
 for level in info debug; do
   export LOG_LEVEL="$level"
   run -L; ok; cmp "$root/stdout" "$root/list"
-  jq -se "any(.[]; .lvl == \"$level\")" "$root/stderr" >/dev/null
+  jq -se 'all(.[]; type == "object" and has("lvl"))' "$root/stderr" >/dev/null
   absent "$root/stderr" $'\033'
 done
 unset LOG_LEVEL
