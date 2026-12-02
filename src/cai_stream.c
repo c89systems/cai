@@ -2250,29 +2250,17 @@ static int cai_sse_flush_done_line(cai_sse_state *state) {
   return rc;
 }
 
-static int cai_sse_feed_filtered_byte(cai_sse_state *state, char ch) {
+static int cai_sse_scan_done_byte(cai_sse_state *state, char ch) {
   static const char done_prefix[] = "data: [DONE]";
-  size_t prefix_len;
   int rc;
 
-  if (state->done_seen) {
-    return CAI_OK;
-  }
-  prefix_len = sizeof(done_prefix) - 1U;
-  if (state->done_line_start || state->done_line_length > 0U) {
-    if (state->done_line_length < prefix_len) {
-      if (ch == done_prefix[state->done_line_length]) {
-        state->done_line[state->done_line_length++] = ch;
-        state->done_line_start = 0;
-        return CAI_OK;
-      }
-      rc = cai_sse_flush_done_line(state);
-      if (rc != CAI_OK) {
-        return rc;
-      }
-      state->done_line_start = ch == '\n';
-      return cai_sse_push_json_bytes(state, &ch, 1U);
+  if (state->done_line_length < sizeof(done_prefix) - 1U) {
+    if (ch == done_prefix[state->done_line_length]) {
+      state->done_line[state->done_line_length++] = ch;
+      state->done_line_start = 0;
+      return CAI_OK;
     }
+  } else {
     if (ch == '\r') {
       if (state->done_line_length < sizeof(state->done_line)) {
         state->done_line[state->done_line_length++] = ch;
@@ -2285,12 +2273,10 @@ static int cai_sse_feed_filtered_byte(cai_sse_state *state, char ch) {
       state->done_seen = 1;
       return CAI_OK;
     }
-    rc = cai_sse_flush_done_line(state);
-    if (rc != CAI_OK) {
-      return rc;
-    }
-    state->done_line_start = ch == '\n';
-    return cai_sse_push_json_bytes(state, &ch, 1U);
+  }
+  rc = cai_sse_flush_done_line(state);
+  if (rc != CAI_OK) {
+    return rc;
   }
   state->done_line_start = ch == '\n';
   return cai_sse_push_json_bytes(state, &ch, 1U);
@@ -2298,14 +2284,25 @@ static int cai_sse_feed_filtered_byte(cai_sse_state *state, char ch) {
 
 static int cai_sse_push_filtered(cai_sse_state *state, const char *bytes,
                                  size_t total) {
-  size_t i;
-  int rc;
+  while (total > 0U && !state->done_seen) {
+    size_t count = 1U;
+    int rc;
 
-  for (i = 0U; i < total; i++) {
-    rc = cai_sse_feed_filtered_byte(state, bytes[i]);
+    if (state->done_line_start || state->done_line_length != 0U) {
+      rc = cai_sse_scan_done_byte(state, *bytes);
+    } else {
+      /* Only a line prefix can be the sentinel. Forward the remaining bytes
+       * of this line together so streamed data reaches the sink in chunks. */
+      const char *newline = memchr(bytes, '\n', total);
+      count = newline != NULL ? (size_t)(newline - bytes) + 1U : total;
+      state->done_line_start = newline != NULL;
+      rc = cai_sse_push_json_bytes(state, bytes, count);
+    }
     if (rc != CAI_OK) {
       return rc;
     }
+    bytes += count;
+    total -= count;
   }
   return CAI_OK;
 }

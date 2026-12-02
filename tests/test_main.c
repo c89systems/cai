@@ -9267,17 +9267,20 @@ static int mock_write_oversized_sse_response(int fd) {
   static const char prefix[] =
       "data: {\"type\":\"response.output_text.delta\",\"delta\":\"";
   char chunk[1024];
-  size_t i;
+  size_t remaining = CAI_DEFAULT_SSE_EVENT_LIMIT + 1U - (sizeof(prefix) - 1U);
 
   if (mock_write_all(fd, header, sizeof(header) - 1U) != 0 ||
       mock_write_all(fd, prefix, sizeof(prefix) - 1U) != 0) {
     return -1;
   }
   memset(chunk, 'x', sizeof(chunk));
-  for (i = 0U; i < 4200U; i++) {
-    if (mock_write_all(fd, chunk, sizeof(chunk)) != 0) {
+  /* The client aborts the transfer at the first excess byte. */
+  while (remaining > 0U) {
+    size_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
+    if (mock_write_all(fd, chunk, count) != 0) {
       return -1;
     }
+    remaining -= count;
   }
   return 0;
 }

@@ -68,9 +68,12 @@ static void test_execution_record(test_state *state) {
     expect_int(state, "execution_invalid",
                cai_execution_record_parse(invalid[i], &record, &error),
                CAI_ERR_PROTOCOL);
-    if (i >= 5U)
-      expect_substr(state, "execution_invalid_text_detail", error.detail,
-                    "invalid UTF-8 or embedded NUL");
+    if (i == 5U)
+      expect_substr(state, "execution_embedded_nul_detail", error.detail,
+                    "embedded NUL");
+    if (i == 6U)
+      expect_substr(state, "execution_invalid_utf8_detail", error.detail,
+                    "invalid UTF-8");
     cai_execution_record_cleanup(&record);
     cai_error_cleanup(&error);
     cai_error_init(&error);

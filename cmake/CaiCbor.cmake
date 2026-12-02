@@ -1,19 +1,19 @@
 # The released c89.systems codec owns CBOR grammar and UTF-8 validation.
 # CAI uses its public types and operations directly.
-set(CAI_CBOR_VERSION "0.2.0")
+set(CAI_CBOR_VERSION "0.3.0")
 set(CAI_MINIMUM_CBOR_VERSION "0.2.0")
 if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
   set(_cai_cbor_targets
     x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl
     armhf-linux-gnu armhf-linux-musl arm64-apple-darwin)
   set(_cai_cbor_checksums
-    136ba69b0765654cc0fbf7e42db2128f45b1dfe9b6fa5ca6b6307a0092281b74
-    d671237d7fa13fea23e2dd9e55fca20d0cfc43890bc37e0113e5ccd5f0c90780
-    840e216b2ecd07edaed31e8af05205cbd0b7d2016095354dbb075a82a2a3534c
-    eaf93027ef05df7efafd03837b6c1db787eada66ac7672485c7a0469ea885128
-    4276041efdc4d94e7d0de58ccb53497282ce7be4ca3e15e900b24e236c573618
-    a5403cf3ee5072e017c8f8198f11320ea5e2cbd92856da7fd67c88a851209544
-    8c77f1274e5d9c5aa7b29d6c823aa0531166d09cd0d6837c322cfbfc4b2bf2a1)
+    af4a6f847242798b38267e26b3e884be21282168ec87f5f8f86af27661c36013
+    f9cc7eda0245956255753acb138302cbc1a861fc47a05c851e552d9f9bf1ac47
+    c3570f71c4df615ffdc800b1a0b74227b2bf7fb7ffdc094b0e3da141688992d3
+    9e527b86c1376b1d90f7c57392f91f7abd4ff5e81a7721a3e000db12c61525b9
+    1211ac507879cb1e0663cdfb49f28f2aed9e226950de959dc28867f9d97c8544
+    b4e906620bddde027d758de9d0a77ae0b7d86d11cc5ae12aeb0473c4259ae0d9
+    bd026f2504c367cc3d29829f593897343b210a0674d92fc13b9d5ab564c15cbd)
   list(FIND _cai_cbor_targets "${CAI_TARGET_ID}" _cai_cbor_index)
   if(_cai_cbor_index LESS 0)
     message(FATAL_ERROR "No pinned libcbor SDK for ${CAI_TARGET_ID}")
