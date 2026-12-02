@@ -1,4 +1,10 @@
 include(CMakeFindDependencyMacro)
 find_dependency(cai CONFIG)
-find_dependency(Lua 5.5.1 EXACT CONFIG)
+find_dependency(Lua @CAI_MINIMUM_LUA_VERSION@...<@CAI_LUA_VERSION_LIMIT@ CONFIG)
+# Older Lua package version files honor only the lower endpoint.
+if(NOT Lua_VERSION VERSION_LESS "@CAI_LUA_VERSION_LIMIT@")
+  set(cai_lua_tools_FOUND FALSE)
+  set(cai_lua_tools_NOT_FOUND_MESSAGE "CAI Lua tools require Lua 5.5, found ${Lua_VERSION}")
+  return()
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/cai-lua-tools-targets.cmake")

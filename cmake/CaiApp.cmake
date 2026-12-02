@@ -23,7 +23,6 @@ if(CAI_BUILD_LUA_TOOLS)
   set(CAI_APP_LUA_TOOLS_PC " cai-lua-tools")
 endif()
 if(CAI_BUILD_SHARED)
-  find_package(lockdc CONFIG REQUIRED COMPONENTS shared)
   add_library(cai_app_shared SHARED $<TARGET_OBJECTS:cai_app_objects>
     $<TARGET_OBJECTS:cai_app_client_objects>
     $<TARGET_OBJECTS:cai_cli_support>)
@@ -414,6 +413,8 @@ if(CAI_BUILD_TESTS)
     add_test(NAME cai_app_install COMMAND "${CMAKE_COMMAND}"
       "-DCAI_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}" "-DCAI_C_COMPILER=${CMAKE_C_COMPILER}"
       "-DCAI_DEPENDENCY_PREFIXES=${_app_prefixes}"
+      "-DCAI_PSLOG_PREFIX=${CAI_PSLOG_PREFIX}"
+      "-DCAI_CBOR_PREFIX=${CAI_CBOR_PREFIX}"
       "-DCAI_LUA_RUNNER=${_app_lua_runner}"
       "-DCAI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
       "-DCAI_LUA_INCLUDE_DIR=${CAI_LUA_INCLUDE_DIR}"

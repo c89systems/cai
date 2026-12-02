@@ -62,11 +62,16 @@ separately. [Execution policy](docs/configuration.md#execution-policy)
 
 ## Use the SDK from C
 
-Install the CAI SDK and its matching dependency SDKs. Use the pkg-config
-modules `cai` and `cai-app`. With a custom install prefix, include its
+Install the CAI SDK and compatible dependency SDKs for the same target. Use
+the pkg-config modules `cai` and `cai-app`. With a custom install prefix, include its
 `lib/pkgconfig` and the dependency package directories in `PKG_CONFIG_PATH`.
 Make the SDK's shared libraries visible to the runtime loader.
 Use a compiler and runtime matching the SDK target.
+
+CMake consumers can use `find_package(cai CONFIG REQUIRED)` and link
+`cai::cai_shared` or `cai::cai_static`. The installed CMake and pkg-config files
+describe the dependency requirements. The SDK's `share/cai/dependencies.json`
+records the versions and checksums used for its build.
 
 To install from the checkout after `make build-cli`:
 
@@ -75,9 +80,9 @@ cmake --build --preset debug
 cmake --install build/debug --prefix "$PWD/build/sdk"
 ```
 
-For this local build, the SDK is under `build/sdk` and CMake's dependency
-SDKs are under `.cache/deps`. On Linux, use their `lib` directories in
-`LD_LIBRARY_PATH` if your loader does not already find them.
+For this local build, the SDK is under `build/sdk` and CMake prepares the
+dependency SDKs in the checkout's local cache. On Linux, add their `lib`
+directories to `LD_LIBRARY_PATH` if your loader needs them.
 
 ### Stream a response with libcai
 

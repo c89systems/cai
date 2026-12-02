@@ -175,20 +175,17 @@ endif()
 file(READ "${prefix}/lib/cmake/cai/cai-config.cmake" config_text)
 string(FIND "${config_text}" "find_dependency(CURL 7.86.0)" curl_dep_pos)
 string(FIND "${config_text}" "find_dependency(Threads)" threads_dep_pos)
-string(FIND "${config_text}" "find_package(lonejson CONFIG QUIET COMPONENTS curl oidc openssl)"
+string(FIND "${config_text}" "find_dependency(lonejson ${CAI_MINIMUM_LONEJSON_VERSION} CONFIG"
        lonejson_dep_pos)
-string(FIND "${config_text}" "cai requires external liblonejson"
-       lonejson_error_pos)
 string(FIND "${config_text}" "cai_LONEJSON_URL" lonejson_url_pos)
 string(FIND "${config_text}" "cai_LONEJSON_ABI_VERSION" lonejson_abi_pos)
-if(curl_dep_pos EQUAL -1 OR threads_dep_pos EQUAL -1 OR
-   lonejson_dep_pos EQUAL -1 OR lonejson_error_pos EQUAL -1 OR
+if(curl_dep_pos EQUAL -1 OR threads_dep_pos EQUAL -1 OR lonejson_dep_pos EQUAL -1 OR
    lonejson_url_pos EQUAL -1 OR lonejson_abi_pos EQUAL -1)
   message(FATAL_ERROR "cai CMake package does not declare dependencies")
 endif()
 
 string(FIND "${pc_text}" "Requires.private: libcurl >= 7.86.0" pc_curl_pos)
-string(FIND "${pc_text}" "Requires: lonejson lonejson-curl lonejson-oidc lonejson-openssl" pc_public_deps_pos)
+string(FIND "${pc_text}" "Requires: lonejson >= ${CAI_MINIMUM_LONEJSON_VERSION}, lonejson-curl, lonejson-oidc, lonejson-openssl" pc_public_deps_pos)
 string(FIND "${pc_text}" "cpkt_url=" pc_c_pkt_url_pos)
 string(FIND "${pc_text}" "lonejson_url=" pc_lonejson_url_pos)
 string(FIND "${pc_text}" "lonejson_abi_version=" pc_lonejson_abi_pos)
@@ -202,11 +199,11 @@ file(READ "${prefix}/share/cai/dependencies.json" dependencies_text)
 string(JSON cbor_name GET "${dependencies_text}" dependencies 5 name)
 string(JSON cbor_version GET "${dependencies_text}" dependencies 5 version)
 string(JSON cbor_sha GET "${dependencies_text}" dependencies 5 sha256)
-string(REGEX MATCH "c89cbor = ([0-9.]+)" cbor_pc_dependency "${pc_text}")
+string(REGEX MATCH "c89cbor >= ([0-9.]+)" cbor_pc_dependency "${pc_text}")
 set(cbor_pc_version "${CMAKE_MATCH_1}")
-string(FIND "${config_text}" "find_dependency(C89Cbor ${CAI_CBOR_VERSION} EXACT CONFIG)" cbor_cmake_pos)
+string(FIND "${config_text}" "find_dependency(C89Cbor ${CAI_MINIMUM_CBOR_VERSION} CONFIG)" cbor_cmake_pos)
 if(NOT cbor_name STREQUAL "libcbor" OR NOT cbor_version STREQUAL CAI_CBOR_VERSION
-    OR NOT cbor_pc_version STREQUAL CAI_CBOR_VERSION OR cbor_cmake_pos EQUAL -1
+    OR NOT cbor_pc_version STREQUAL CAI_MINIMUM_CBOR_VERSION OR cbor_cmake_pos EQUAL -1
     OR NOT pc_text MATCHES "cbor_sha256=${cbor_sha}")
   message(FATAL_ERROR "libcbor dependency metadata is missing or inconsistent")
 endif()
@@ -215,10 +212,11 @@ string(JSON misc_id GET "${dependencies_text}" dependencies 1 packageId)
 string(JSON yaml_provider GET "${dependencies_text}" dependencies 0 providedBy)
 file(READ "${CAI_CPKTMISC_PREFIX}/share/cpkt/packages/misc.json" misc_manifest)
 string(JSON expected_misc_id GET "${misc_manifest}" package_id)
+string(FIND "${config_text}" "find_dependency(CpktYaml ${CAI_MINIMUM_LIBYAML_VERSION} CONFIG)"
+  yaml_cmake_pos)
+string(FIND "${pc_text}" "yaml-0.1 >= ${CAI_MINIMUM_LIBYAML_VERSION}" yaml_pc_pos)
 if(NOT misc_name STREQUAL "cpktmisc" OR NOT yaml_provider STREQUAL "cpktmisc"
-    OR NOT misc_id STREQUAL expected_misc_id
-    OR NOT config_text MATCHES "find_dependency\\(CpktYaml 0[.]2[.]5 EXACT CONFIG\\)"
-    OR NOT pc_text MATCHES "yaml-0[.]1 >= 0[.]2[.]5")
+    OR NOT misc_id STREQUAL expected_misc_id OR yaml_cmake_pos EQUAL -1 OR yaml_pc_pos EQUAL -1)
   message(FATAL_ERROR "installed metadata must describe the selected cpktmisc YAML dependency")
 endif()
 string(FIND "${dependencies_text}" "\"name\": \"cpkt\""

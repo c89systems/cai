@@ -5,6 +5,6 @@ Name: cai-lua-tools
 Description: Optional embedded and host-owned Lua executor for libcai tools
 Version: @CAI_PACKAGE_VERSION@
 Requires: cai
-Requires.private: lua = 5.5.1 lonejson
+Requires.private: lua >= @CAI_MINIMUM_LUA_VERSION@, lua < @CAI_LUA_VERSION_LIMIT@, lonejson >= @CAI_MINIMUM_LONEJSON_VERSION@
 Libs: -L${libdir} -lcai_lua_tools
 Cflags: -I${includedir}

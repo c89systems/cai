@@ -2,7 +2,6 @@
 if(NOT CAI_BUILD_APP_SERVER)
   return()
 endif()
-find_package(lockdc CONFIG REQUIRED COMPONENTS static)
 add_library(cai_app_owner_objects OBJECT cli/app_run.c)
 add_library(cai_app_server_objects OBJECT cli/server.c cli/identity.c cli/app_control.c
   cli/workspace_host.c cli/image_upload.c cli/form_host.c cli/network_host.c cli/network_registry.c cli/commands.c cli/options.c cli/help.c cli/config.c
@@ -61,7 +60,6 @@ list(SORT _server_symbols)
 string(JOIN "\n" _server_exports ${_server_symbols})
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cai-app-server.exports" "${_server_exports}\n")
 if(CAI_BUILD_SHARED)
-  find_package(lockdc CONFIG REQUIRED COMPONENTS shared)
   add_library(cai_app_server_shared SHARED $<TARGET_OBJECTS:cai_app_owner_objects>
     $<TARGET_OBJECTS:cai_app_server_objects> $<TARGET_OBJECTS:cai_app_wire_objects>)
   add_library(cai::app_server_shared ALIAS cai_app_server_shared)

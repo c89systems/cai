@@ -22,7 +22,7 @@ set(cai_CPKTMISC_PACKAGE_ID "@CAI_CPKTMISC_PACKAGE_ID_FOR_PACKAGE@")
 
 # CpktYaml discovers and validates its core prerequisite. Reuse that result
 # rather than validating the same SDK again through a second dependency path.
-find_dependency(CpktYaml @CAI_LIBYAML_VERSION@ EXACT CONFIG)
+find_dependency(CpktYaml @CAI_MINIMUM_LIBYAML_VERSION@ CONFIG)
 if(cai_DEPENDENCY_MODE STREQUAL "cpkt")
   if(CpktCore_VERSION VERSION_LESS @CAI_MINIMUM_CPKT_VERSION@)
     set(cai_FOUND FALSE)
@@ -44,57 +44,15 @@ find_dependency(Threads)
 set(cai_CBOR_VERSION "@CAI_CBOR_VERSION@")
 set(cai_CBOR_URL "@CAI_CBOR_URL@")
 set(cai_CBOR_SHA256 "@CAI_CBOR_SHA256@")
-find_dependency(C89Cbor @CAI_CBOR_VERSION@ EXACT CONFIG)
-find_package(lonejson CONFIG QUIET COMPONENTS curl oidc openssl)
-find_package(pslog CONFIG QUIET)
+find_dependency(C89Cbor @CAI_MINIMUM_CBOR_VERSION@ CONFIG)
+find_dependency(lonejson @CAI_MINIMUM_LONEJSON_VERSION@ CONFIG
+  COMPONENTS curl oidc openssl)
 
-include("${CMAKE_CURRENT_LIST_DIR}/cai-targets.cmake")
-
-set(_cai_dependency_includes "")
-if(TARGET lonejson::lonejson)
-  get_target_property(cai_LONEJSON_INCLUDE_DIR lonejson::lonejson
-                      INTERFACE_INCLUDE_DIRECTORIES)
-  cai_get_imported_target_location(lonejson::lonejson cai_LONEJSON_LIBRARY)
-else()
-  find_library(cai_LONEJSON_LIBRARY NAMES lonejson
-               HINTS "@CAI_CONFIG_LONEJSON_LIBRARY_HINT@")
-  find_path(cai_LONEJSON_INCLUDE_DIR lonejson.h
-            HINTS "@CAI_CONFIG_LONEJSON_INCLUDE_HINT@")
-  if(cai_LONEJSON_INCLUDE_DIR AND cai_LONEJSON_LIBRARY)
-    add_library(lonejson::lonejson UNKNOWN IMPORTED)
-    set_target_properties(lonejson::lonejson PROPERTIES
-      IMPORTED_LOCATION "${cai_LONEJSON_LIBRARY}"
-      INTERFACE_INCLUDE_DIRECTORIES "${cai_LONEJSON_INCLUDE_DIR}")
-  elseif(cai_LONEJSON_LIBRARY)
-    add_library(lonejson::lonejson UNKNOWN IMPORTED)
-    set_target_properties(lonejson::lonejson PROPERTIES
-      IMPORTED_LOCATION "${cai_LONEJSON_LIBRARY}")
-  endif()
-endif()
-if(NOT TARGET lonejson::lonejson)
-  message(FATAL_ERROR
-    "cai requires external liblonejson at build and runtime. "
-    "Install liblonejson with ABI ${cai_LONEJSON_ABI_VERSION} and make "
-    "either its CMake package or liblonejson discoverable. Official package: "
-    "${cai_LONEJSON_URL}. "
-    "For the native curl/OpenSSL stack, use ${cai_CPKT_URL}.")
-endif()
+get_target_property(cai_LONEJSON_INCLUDE_DIR lonejson::lonejson
+  INTERFACE_INCLUDE_DIRECTORIES)
+cai_get_imported_target_location(lonejson::lonejson cai_LONEJSON_LIBRARY)
 cai_validate_lonejson_library_abi(
   "${cai_LONEJSON_LIBRARY}" "${cai_LONEJSON_ABI_VERSION}"
   "cai installed package")
-if(cai_LONEJSON_INCLUDE_DIR)
-  list(APPEND _cai_dependency_includes "${cai_LONEJSON_INCLUDE_DIR}")
-endif()
 
-foreach(_cai_target cai::cai_static cai::cai_shared)
-  if(TARGET "${_cai_target}" AND _cai_dependency_includes)
-    set_property(TARGET "${_cai_target}" APPEND PROPERTY
-      INTERFACE_INCLUDE_DIRECTORIES "${_cai_dependency_includes}")
-  endif()
-endforeach()
-if(TARGET cai::cai_shared AND TARGET lonejson::lonejson)
-  set_property(TARGET cai::cai_shared APPEND PROPERTY
-    INTERFACE_LINK_LIBRARIES lonejson::lonejson)
-endif()
-unset(_cai_target)
-unset(_cai_dependency_includes)
+include("${CMAKE_CURRENT_LIST_DIR}/cai-targets.cmake")

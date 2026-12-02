@@ -4,6 +4,6 @@ includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 Name: cai-context
 Description: Shared searchable context tools for libcai using liblockdc
 Version: @CAI_PACKAGE_VERSION@
-Requires: cai lockdc
+Requires: cai lockdc >= @CAI_MINIMUM_LOCKDC_VERSION@
 Libs: -L${libdir} -lcai_context
 Cflags: -I${includedir}

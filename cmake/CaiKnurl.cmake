@@ -1,6 +1,7 @@
 # The standalone web gateway owns HTTP. Core and the application SDKs do not
 # link libknurl.
 set(CAI_KNURL_VERSION "0.2.0")
+set(CAI_MINIMUM_KNURL_VERSION "0.2.0")
 set(_cai_knurl_targets
   x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl
   armhf-linux-gnu armhf-linux-musl)
@@ -27,4 +28,4 @@ list(PREPEND CMAKE_PREFIX_PATH "${CAI_KNURL_PREFIX}")
 list(APPEND CMAKE_FIND_ROOT_PATH "${CAI_KNURL_PREFIX}")
 set(knurl_DIR "${CAI_KNURL_PREFIX}/lib/cmake/knurl"
   CACHE PATH "libknurl package directory" FORCE)
-find_package(knurl ${CAI_KNURL_VERSION} EXACT CONFIG REQUIRED)
+find_package(knurl ${CAI_MINIMUM_KNURL_VERSION} CONFIG REQUIRED)

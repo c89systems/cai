@@ -1,6 +1,7 @@
 # The released c89.systems codec owns CBOR grammar and UTF-8 validation.
 # CAI uses its public types and operations directly.
 set(CAI_CBOR_VERSION "0.2.0")
+set(CAI_MINIMUM_CBOR_VERSION "0.2.0")
 if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
   set(_cai_cbor_targets
     x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl
@@ -34,4 +35,9 @@ else()
   set(CAI_CBOR_SHA256 "host")
   set(CAI_CBOR_ARCHIVE_NAME "host")
 endif()
-find_package(C89Cbor ${CAI_CBOR_VERSION} EXACT CONFIG REQUIRED)
+find_package(C89Cbor ${CAI_MINIMUM_CBOR_VERSION} CONFIG REQUIRED)
+if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt" AND
+   NOT C89Cbor_VERSION VERSION_EQUAL CAI_CBOR_VERSION)
+  message(FATAL_ERROR "Expected pinned libcbor ${CAI_CBOR_VERSION}, found ${C89Cbor_VERSION}")
+endif()
+set(CAI_CBOR_VERSION "${C89Cbor_VERSION}")

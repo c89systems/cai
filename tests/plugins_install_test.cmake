@@ -93,6 +93,21 @@ foreach(mode core lua)
     endif()
   endforeach()
 endforeach()
+
+# Some Lua SDKs accept a version range by looking only at its lower bound.
+set(new_lua_dir "${root}/new-lua")
+file(MAKE_DIRECTORY "${new_lua_dir}")
+file(WRITE "${new_lua_dir}/LuaConfig.cmake" "")
+file(WRITE "${new_lua_dir}/LuaConfigVersion.cmake"
+  "set(PACKAGE_VERSION 5.6.0)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/source" -B "${root}/new-lua-consumer"
+  -G Ninja "-DCMAKE_C_COMPILER=${CAI_C_COMPILER}" "-DCMAKE_PREFIX_PATH=${prefixes}"
+  -DWITH_LUA=ON "-DLua_DIR=${new_lua_dir}"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(result EQUAL 0 OR NOT errors MATCHES "CAI Lua tools require Lua 5.5")
+  message(FATAL_ERROR "Lua tools accepted an incompatible Lua 5.6 SDK: ${output}\n${errors}")
+endif()
+
 find_program(PKG_CONFIG pkg-config REQUIRED)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PKG_CONFIG_PATH=${pkg_path}"
   "${PKG_CONFIG}" --cflags --libs --static cai-lua-tools

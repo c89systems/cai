@@ -1,6 +1,6 @@
 # Consume only the YAML component from the separately installed cpktmisc SDK.
 set(CAI_CPKTMISC_VERSION "0.2.0")
-set(CAI_LIBYAML_VERSION "0.2.5")
+set(CAI_MINIMUM_LIBYAML_VERSION "0.2.5")
 function(cai_cpktmisc_sha256 target output)
   if(target STREQUAL "x86_64-linux-gnu")
     set(sha "abac4dff1f51d98c8403f078279a0fc290b1c1e37539c879e3365b9500786d50")
@@ -49,7 +49,7 @@ if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
 endif()
 
 # CpktYaml validates cpktmisc's manifest and its compatible, separate core SDK.
-find_package(CpktYaml ${CAI_LIBYAML_VERSION} EXACT CONFIG REQUIRED)
+find_package(CpktYaml ${CAI_MINIMUM_LIBYAML_VERSION} CONFIG REQUIRED)
 if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt" AND
     NOT CpktMisc_VERSION VERSION_EQUAL CAI_CPKTMISC_VERSION)
   message(FATAL_ERROR "Expected cpktmisc ${CAI_CPKTMISC_VERSION}, found ${CpktMisc_VERSION}")
@@ -60,6 +60,7 @@ get_filename_component(CAI_CPKTMISC_PREFIX "${_cai_yaml_libdir}" DIRECTORY)
 file(READ "${CAI_CPKTMISC_PREFIX}/share/cpkt/packages/misc.json" _cai_misc_manifest)
 string(JSON CAI_CPKTMISC_PACKAGE_ID_FOR_PACKAGE GET "${_cai_misc_manifest}" package_id)
 set(CAI_CPKTMISC_VERSION "${CpktMisc_VERSION}")
+set(CAI_LIBYAML_VERSION "${CpktYaml_VERSION}")
 set(CAI_LIBYAML_LICENSE "${CAI_CPKTMISC_PREFIX}/share/doc/cpkt/misc/third_party/libyaml/LICENSE")
 if(NOT EXISTS "${CAI_LIBYAML_LICENSE}")
   message(FATAL_ERROR "Selected cpktmisc SDK is missing the libyaml license: ${CAI_LIBYAML_LICENSE}")

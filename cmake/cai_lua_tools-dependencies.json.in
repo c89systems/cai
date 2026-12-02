@@ -8,7 +8,7 @@
   "dependencies": [
     {
       "name": "Lua",
-      "version": "5.5.1",
+      "version": "@Lua_VERSION@",
       "providedBy": "cpkt",
       "providerVersion": "@CAI_CPKT_VERSION@",
       "sourceUrl": "@CAI_CPKT_URL_FOR_PACKAGE@",

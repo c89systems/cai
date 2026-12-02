@@ -95,6 +95,28 @@ if(NOT auto_host_result EQUAL 0 OR NOT auto_host_pc MATCHES "dependency_mode=hos
   message(FATAL_ERROR "auto must select a complete host SDK:\n${auto_host_output}\n${auto_host_error}")
 endif()
 
+if(EXISTS "${CAI_PSLOG_PREFIX}/lib/libpslog.a")
+  set(raw_host_dir "${CAI_BINARY_DIR}/auto-dependency-mode-no-pslog-config")
+  set(raw_pslog "${raw_host_dir}/raw-pslog")
+  file(REMOVE_RECURSE "${raw_host_dir}")
+  file(COPY "${CAI_PSLOG_PREFIX}/include" DESTINATION "${raw_pslog}")
+  file(COPY "${CAI_PSLOG_PREFIX}/lib/libpslog.a" DESTINATION "${raw_pslog}/lib")
+  set(raw_host_prefixes ${prefix_paths})
+  list(REMOVE_ITEM raw_host_prefixes "${CAI_PSLOG_PREFIX}")
+  list(PREPEND raw_host_prefixes "${raw_pslog}")
+  execute_process(COMMAND ${configure_command} -B "${raw_host_dir}"
+    -DCAI_DEPENDENCY_MODE=auto -DCAI_TARGET_ID=
+    "-DCAI_DEPS_DIR=${CAI_DEPS_DIR}" "-DCMAKE_PREFIX_PATH=${raw_host_prefixes}"
+    RESULT_VARIABLE raw_result OUTPUT_VARIABLE raw_output ERROR_VARIABLE raw_error)
+  if(NOT raw_result EQUAL 0)
+    message(FATAL_ERROR "auto could not use pinned SDKs: ${raw_output}\n${raw_error}")
+  endif()
+  file(READ "${raw_host_dir}/cai.pc" raw_pc)
+  if(NOT raw_pc MATCHES "dependency_mode=cpkt")
+    message(FATAL_ERROR "pslog headers and library without package metadata selected host mode")
+  endif()
+endif()
+
 set(auto_dir "${CAI_BINARY_DIR}/auto-dependency-mode-partial-pslog")
 set(fake_prefix "${auto_dir}/fake-host")
 file(REMOVE_RECURSE "${auto_dir}")

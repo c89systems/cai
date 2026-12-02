@@ -96,6 +96,15 @@ set(CAI_LIBMDF_VERSION "0.23.1")
 set(CAI_LOCKDC_VERSION "0.32.0")
 set(CAI_LIBLQL_VERSION "0.4.1")
 
+# Supported consumer baselines are independent of the pinned SDK archives.
+set(CAI_MINIMUM_LONEJSON_VERSION "0.50.0")
+set(CAI_MINIMUM_PSLOG_VERSION "0.13.0")
+set(CAI_MINIMUM_SOFTLINE_VERSION "0.22.0")
+set(CAI_MINIMUM_LIBMDF_VERSION "0.23.1")
+set(CAI_MINIMUM_LOCKDC_VERSION "0.32.0")
+set(CAI_MINIMUM_LUA_VERSION "5.5.1")
+set(CAI_LUA_VERSION_LIMIT "5.6")
+
 if(CAI_BUILD_APP AND NOT CAI_BUILD_STATIC)
   message(FATAL_ERROR "The CAI application requires CAI_BUILD_STATIC=ON")
 endif()
@@ -229,6 +238,10 @@ if(CAI_DEPENDENCY_MODE STREQUAL "auto")
   find_library(_cai_auto_curl_library NAMES curl)
   find_path(_cai_auto_lonejson_include lonejson.h)
   find_path(_cai_auto_pslog_include pslog.h)
+  foreach(package IN ITEMS lonejson pslog)
+    find_path(_cai_auto_${package}_config_dir NAMES "${package}Config.cmake"
+      HINTS "${${package}_DIR}" PATH_SUFFIXES "lib/cmake/${package}")
+  endforeach()
   find_file(_cai_auto_cbor_config NAMES C89CborConfig.cmake
     PATH_SUFFIXES lib/cmake/C89Cbor)
   find_path(_cai_auto_cbor_include c89cbor/cbor.h)
@@ -263,7 +276,10 @@ if(CAI_DEPENDENCY_MODE STREQUAL "auto")
   endif()
   if(_cai_auto_curl_ok AND _cai_auto_lonejson_include AND
      _cai_auto_pslog_include AND _cai_auto_lonejson_library AND
-     _cai_auto_pslog_library AND
+     _cai_auto_pslog_library AND _cai_auto_lonejson_config_dir AND
+     _cai_auto_pslog_config_dir AND
+     EXISTS "${_cai_auto_lonejson_config_dir}/lonejsonConfigVersion.cmake" AND
+     EXISTS "${_cai_auto_pslog_config_dir}/pslogConfigVersion.cmake" AND
      _cai_auto_lonejson_abi_ok AND _cai_auto_Yaml_config AND
      _cai_auto_Misc_config AND _cai_auto_Core_config AND _cai_auto_cbor_config AND
      _cai_auto_cbor_include AND _cai_auto_cbor_library)
@@ -279,6 +295,8 @@ if(CAI_DEPENDENCY_MODE STREQUAL "auto")
   unset(_cai_auto_curl_version_line)
   unset(_cai_auto_lonejson_include CACHE)
   unset(_cai_auto_pslog_include CACHE)
+  unset(_cai_auto_lonejson_config_dir CACHE)
+  unset(_cai_auto_pslog_config_dir CACHE)
   unset(_cai_auto_cbor_config CACHE)
   unset(_cai_auto_cbor_include CACHE)
   unset(_cai_auto_cbor_library CACHE)
@@ -434,8 +452,8 @@ if(CAI_BUILD_APP OR CAI_BUILD_APP_SERVER OR CAI_BUILD_CONTEXT)
         CACHE PATH "softline package directory" FORCE)
     set(libmdf_DIR "${_cai_libmdf_prefix}/lib/cmake/libmdf"
         CACHE PATH "libmdf package directory" FORCE)
-    find_package(softline CONFIG REQUIRED)
-    find_package(libmdf CONFIG REQUIRED)
+    find_package(softline ${CAI_MINIMUM_SOFTLINE_VERSION} CONFIG REQUIRED)
+    find_package(libmdf ${CAI_MINIMUM_LIBMDF_VERSION} CONFIG REQUIRED)
   endif()
 endif()
 
@@ -520,12 +538,16 @@ if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
   endif()
   set(CpktCore_DIR "${CAI_CPKT_PREFIX}/lib/cmake/CpktCore"
       CACHE PATH "cpkt core package directory" FORCE)
-  find_package(CpktCore ${CAI_CPKT_VERSION} EXACT CONFIG REQUIRED)
+  find_package(CpktCore ${CAI_MINIMUM_CPKT_VERSION} CONFIG REQUIRED)
+  if(NOT CpktCore_VERSION VERSION_EQUAL CAI_CPKT_VERSION)
+    message(FATAL_ERROR "Expected pinned cpkt ${CAI_CPKT_VERSION}, found ${CpktCore_VERSION}")
+  endif()
   if(NOT CpktCore_TARGET_ID STREQUAL CAI_TARGET_ID)
     message(FATAL_ERROR "cpkt target ${CpktCore_TARGET_ID} does not match ${CAI_TARGET_ID}")
   endif()
-  find_package(lonejson CONFIG REQUIRED COMPONENTS curl oidc openssl)
-  find_package(pslog CONFIG REQUIRED)
+  find_package(lonejson ${CAI_MINIMUM_LONEJSON_VERSION} CONFIG REQUIRED
+    COMPONENTS curl oidc openssl)
+  find_package(pslog ${CAI_MINIMUM_PSLOG_VERSION} CONFIG REQUIRED)
   cai_set_lonejson_from_target()
   cai_set_pslog_from_target()
   if(CAI_BUILD_CLI)
@@ -699,8 +721,9 @@ foreach(_kanban_asset html js css)
 endforeach()
 
 if(NOT CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
-  find_package(lonejson CONFIG QUIET COMPONENTS curl oidc openssl)
-  find_package(pslog CONFIG QUIET)
+  find_package(lonejson ${CAI_MINIMUM_LONEJSON_VERSION} CONFIG REQUIRED
+    COMPONENTS curl oidc openssl)
+  find_package(pslog ${CAI_MINIMUM_PSLOG_VERSION} CONFIG REQUIRED)
   cai_set_lonejson_from_target()
   cai_set_pslog_from_target()
   if(NOT CAI_LONEJSON_INCLUDE_DIR)
@@ -882,7 +905,8 @@ foreach(_cai_target IN ITEMS cai_static cai_shared)
   endif()
 endforeach()
 if(TARGET cai_shared)
-  target_link_libraries(cai_shared PUBLIC C89Cbor::shared)
+  target_link_libraries(cai_shared PUBLIC C89Cbor::shared
+    $<INSTALL_INTERFACE:lonejson::lonejson>)
   target_link_libraries(cai_shared PRIVATE ${CAI_CURL_SHARED_LINK}
     Threads::Threads ${CAI_OPENSSL_CRYPTO_SHARED_LINK} ${CAI_LONEJSON_LINK} CpktYaml::Yaml m)
 endif()
@@ -983,7 +1007,6 @@ include(CaiAppClient)
 include(CaiAppServer)
 
 if(CAI_BUILD_APP)
-  find_package(lockdc CONFIG REQUIRED COMPONENTS static)
   # The product and fixture entrypoints share these exact sources/options.
   # Compile them once per configuration; keep fixture substitutions in main.
   add_library(cai_cli_support OBJECT cli/completion.c cli/diagnostic.c cli/input_adapter.c cli/input_local.c
@@ -1706,27 +1729,9 @@ if(CAI_INSTALL)
       "${CAI_PSLOG_PKG_URL}" NAME)
   endif()
   set(CAI_PACKAGE_REQUIRES
-      "lonejson lonejson-curl lonejson-oidc lonejson-openssl c89cbor = ${CAI_CBOR_VERSION}")
-  if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
-    set(CAI_PACKAGE_REQUIRES_PRIVATE
-        "libcurl >= ${CAI_MINIMUM_CURL_VERSION}, openssl")
-    set(CAI_PC_DEPENDENCY_CFLAGS "")
-    set(CAI_PC_DEPENDENCY_LIBS_PRIVATE "")
-    set(CAI_CONFIG_LONEJSON_INCLUDE_HINT "")
-    set(CAI_CONFIG_PSLOG_INCLUDE_HINT "")
-    set(CAI_CONFIG_LONEJSON_LIBRARY_HINT "")
-  else()
-    set(CAI_PACKAGE_REQUIRES_PRIVATE
-        "libcurl >= ${CAI_MINIMUM_CURL_VERSION}, openssl")
-    get_filename_component(CAI_CONFIG_LONEJSON_LIBRARY_HINT
-      "${CAI_LONEJSON_LIBRARY}" DIRECTORY)
-    set(CAI_PC_DEPENDENCY_CFLAGS "")
-    set(CAI_PC_DEPENDENCY_LIBS_PRIVATE "")
-    set(CAI_CONFIG_LONEJSON_INCLUDE_HINT "${CAI_LONEJSON_INCLUDE_DIR}")
-    set(CAI_CONFIG_PSLOG_INCLUDE_HINT "${CAI_PSLOG_INCLUDE_DIR}")
-  endif()
-  string(APPEND CAI_PACKAGE_REQUIRES_PRIVATE ", yaml-0.1 >= ${CAI_LIBYAML_VERSION}")
-  string(APPEND CAI_PC_DEPENDENCY_LIBS_PRIVATE " -lm")
+      "lonejson >= ${CAI_MINIMUM_LONEJSON_VERSION}, lonejson-curl, lonejson-oidc, lonejson-openssl, c89cbor >= ${CAI_MINIMUM_CBOR_VERSION}")
+  set(CAI_PACKAGE_REQUIRES_PRIVATE
+      "libcurl >= ${CAI_MINIMUM_CURL_VERSION}, openssl, yaml-0.1 >= ${CAI_MINIMUM_LIBYAML_VERSION}")
   set(CAI_LONEJSON_PKG_SHA256_FOR_PACKAGE "${CAI_LONEJSON_PKG_SHA256}")
   if(NOT DEFINED CAI_LONEJSON_PKG_SHA256_FOR_PACKAGE OR
      CAI_LONEJSON_PKG_SHA256_FOR_PACKAGE STREQUAL "")

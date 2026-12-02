@@ -118,6 +118,11 @@ cmake_minimum_required(VERSION 3.21)
 project(app_consumer C)
 find_package(cai_app CONFIG REQUIRED)
 find_package(cai_context CONFIG REQUIRED)
+if(DEFINED EXPECTED_PSLOG_VERSION AND
+   (NOT pslog_VERSION STREQUAL EXPECTED_PSLOG_VERSION OR
+    NOT C89Cbor_VERSION STREQUAL EXPECTED_CBOR_VERSION))
+  message(FATAL_ERROR "Application did not resolve the newer dependency metadata")
+endif()
 add_executable(context_static context.c)
 target_link_libraries(context_static PRIVATE cai::context_static)
 target_compile_options(context_static PRIVATE -std=c89 -Wall -Wextra -Werror -Wpedantic -Wno-long-long)
@@ -146,9 +151,35 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/source" -B "${root}/misma
 if(result EQUAL 0 OR NOT errors MATCHES "matching cai_app_server release")
   message(FATAL_ERROR "combined SDK accepted a different private backend release: ${output}\n${errors}")
 endif()
+
+# Exercise dependency resolution with newer compatible package metadata while
+# linking and running against the pinned, ABI-compatible fixture binaries.
+function(use_newer_dependency sdk package module version_out)
+  set(fixture "${root}/newer/${package}")
+  file(COPY "${sdk}/" DESTINATION "${fixture}")
+  set(pc "${fixture}/lib/pkgconfig/${module}.pc")
+  file(READ "${pc}" pc_text)
+  string(REGEX MATCH "Version: ([0-9]+\\.[0-9]+)\\.[0-9]+" version_line "${pc_text}")
+  set(version "${CMAKE_MATCH_1}.999")
+  string(REPLACE "${version_line}" "Version: ${version}" pc_text "${pc_text}")
+  file(WRITE "${pc}" "${pc_text}")
+  set(config_version "${fixture}/lib/cmake/${package}/${package}ConfigVersion.cmake")
+  file(READ "${config_version}" version_text)
+  string(REGEX REPLACE "set\\(PACKAGE_VERSION \"[0-9.]+\"\\)"
+    "set(PACKAGE_VERSION \"${version}\")" version_text "${version_text}")
+  file(WRITE "${config_version}" "${version_text}")
+  list(REMOVE_ITEM CAI_DEPENDENCY_PREFIXES "${sdk}")
+  list(PREPEND CAI_DEPENDENCY_PREFIXES "${fixture}")
+  set(CAI_DEPENDENCY_PREFIXES "${CAI_DEPENDENCY_PREFIXES}" PARENT_SCOPE)
+  set(${version_out} "${version}" PARENT_SCOPE)
+endfunction()
+use_newer_dependency("${CAI_PSLOG_PREFIX}" pslog pslog newer_pslog)
+use_newer_dependency("${CAI_CBOR_PREFIX}" C89Cbor c89cbor newer_cbor)
+set(prefixes "${prefix};${CAI_DEPENDENCY_PREFIXES}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/source" -B "${root}/consumer"
   -G Ninja "-DCMAKE_C_COMPILER=${CAI_C_COMPILER}"
   "-DCMAKE_PREFIX_PATH=${prefixes}" -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON
+  "-DEXPECTED_PSLOG_VERSION=${newer_pslog}" "-DEXPECTED_CBOR_VERSION=${newer_cbor}"
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "configure public installed application consumer:\n${output}\n${errors}")
