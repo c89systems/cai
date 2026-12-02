@@ -1,17 +1,17 @@
 # The standalone web gateway owns HTTP. Core and the application SDKs do not
 # link libknurl.
-set(CAI_KNURL_VERSION "0.6.0")
+set(CAI_KNURL_VERSION "0.7.0")
 set(CAI_MINIMUM_KNURL_VERSION "0.6.0")
 set(_cai_knurl_targets
   x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl
   armhf-linux-gnu armhf-linux-musl)
 set(_cai_knurl_checksums
-  a364984cbedffd7da15ecaaead9b96cb414037b18489b1ed3a5cea0d9bb530a5
-  29538aac2c44eeadbcd3a5f188322c47698b21d88c7e339bbd156e551fcda2a1
-  ed60220e8b278f8a6cbdaedfd40fa461ea5c1878030eea6203f6d74020efd93a
-  d1a3437211d7998b3d4ef06fcbeff3373612a16e69c8b8a0d3cc790319be2d44
-  86ee7a399b22ed905cad182709ffa2c159aa8aeac4bdf86010d7ac1b48149407
-  4faf0526f833c891147a47e6a6a2bf938e7c8f7f0ab405478985c0b17776f4d2)
+  66b6538445401d792f2be32389170e6bd8acdc0891cef6123c6b4197a0324f4e
+  e11546cf2c80ef678d23a39f97c356b9d3c8abcf398a01f43c4547c176dab4ed
+  766789b17860234d951ae0198d108e7070d675790c670fdfa28c9ada9b61be6f
+  d8e6c166383e744a839f1f2df36c0e9bca6066e668a0e2e2384d193cc3ca7a29
+  46717b552db7e2cb087dac1c8651d5ded9c3d9a516722b414852fff8fa0b632f
+  c52670906d7d41954e6d07f61b7ddb73d0a3c77065738154e641c11475fc6551)
 list(FIND _cai_knurl_targets "${CAI_TARGET_ID}" _cai_knurl_index)
 if(_cai_knurl_index LESS 0)
   message(FATAL_ERROR "No pinned libknurl SDK for ${CAI_TARGET_ID}")
