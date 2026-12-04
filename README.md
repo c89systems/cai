@@ -23,6 +23,11 @@ cai --login
 cai -y -C /path/to/project
 ```
 
+Reusing Codex authentication, including its `auth.json`, in an independent
+client falls outside OpenAI's official support. Continued availability is
+uncertain, and users who choose CAI's `chatgpt` provider assume that risk.
+[Providers and authentication](docs/providers.md#codex-authentication)
+
 Use `/help` and `/status` in the terminal. `cai -N` starts a fresh session,
 `cai -R` lists resumable sessions, and `cai -n -i 'Summarize this project'`
 runs a prompt in batch mode. `cai --dump-config` prints the current settings

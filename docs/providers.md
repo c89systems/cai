@@ -14,6 +14,17 @@ agent. [Stored agents](stored-agents.md)
 | Berget | `BERGET_API_KEY` |
 | Custom | An explicit endpoint and model, with `CAI_API_KEY` or the variable named by `--api-key-env` |
 
+## Codex authentication
+
+CAI's `chatgpt` provider uses the Codex authentication flow. Reusing Codex
+authentication, including its `auth.json`, in an independent client falls
+outside OpenAI's official support. Continued availability is uncertain,
+and users who choose this provider assume that risk.
+
+OpenAI documents Sign in with ChatGPT (SIWC) for open-source clients that
+register their own application and request permission to use an eligible
+ChatGPT plan. [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source)
+
 ## MCP configuration credentials
 
 For a named `[mcp.NAME]` server, use `api_key` or point `api_key_env` at the

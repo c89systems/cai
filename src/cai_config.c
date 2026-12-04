@@ -117,7 +117,10 @@ static const cai_config_field globals[] = {
     {"", "config_env_has_precedence", CAI_CONFIG_BOOL, "false",
      "Config [env] overrides existing environment values when true.", NULL, 0U},
     {"client", "provider", CAI_CONFIG_STRING, "openai",
-     "Provider preset; host supplies auth objects.",
+     "Provider preset. Hosts supply auth objects. The chatgpt provider uses "
+     "Codex authentication, which falls outside OpenAI's official support "
+     "when used by independent clients. Continued availability is uncertain. "
+     "Users who choose it assume that risk.",
      "chatgpt|openai|openrouter|berget|custom", 0U},
     {"review", "allowed_models", CAI_CONFIG_STRINGS, NULL,
      "Permitted reviewer model overrides; repeat the key.", NULL, 0U},
