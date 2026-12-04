@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Leave room for Unix socket names even in the longer cross-build directories.
+cli_fixture_parent=$(dirname "$(dirname "$(realpath "$1")")")
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
 # Use the real managed terminal, not the fixture's usual --no-terminal.
@@ -8,6 +10,15 @@ export XDG_FUTURE_CAI_TEST='unchanged-xdg-value'
 printf 'YOLO_OUTSIDE_FILE\n' >"$root/outside"
 report=$(jq -c . "$support/fixtures/review.json")
 command='printf "HOME=%s XDG=%s EXTRA=%s SECRET=%s" "$HOME" "$XDG_CONFIG_HOME" "$XDG_FUTURE_CAI_TEST" "${CAI_TEST_YOLO_SECRET-unset}"'
+if [[ $(uname -s) == Linux ]]; then
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\nprintf "TERMINAL_PATH_VISIBLE\\n"\n' >"$HOME/.local/bin/terminal-path-probe"
+  chmod 0700 "$HOME/.local/bin/terminal-path-probe"
+  printf 'TERMINAL_OUTSIDE_FILE\n' >"$HOME/terminal-outside"
+  export PATH="$HOME/.local/bin:$HOME:$PATH"
+  network_namespace=$(readlink /proc/self/ns/net)
+  command+='; terminal-path-probe; cat "$HOME/terminal-outside"; touch "$HOME/terminal-created"; touch "$HOME/.local/bin/created"; touch workspace-created; printf " NET_NS=%s" "$(readlink /proc/self/ns/net)"'
+fi
 for mode in false true; do
   rm -f "$root/created"
   plan "$(jq -n --arg command "$command" '{plan:[
@@ -29,13 +40,81 @@ for mode in false true; do
     contains "$root/request" 'YOLO_OUTSIDE_FILE'
     [[ $(cat "$root/created") == YOLO_CREATED ]]
     contains "$root/logs.jsonl" 'YOLO enabled'
+    if [[ $(uname -s) == Linux ]]; then
+      contains "$root/request" TERMINAL_OUTSIDE_FILE
+      contains "$root/request" "NET_NS=$network_namespace"
+      [[ -f "$root/terminal-created" && -f "$HOME/.local/bin/created" ]]
+    fi
   else
     contains "$root/request" 'SECRET=unset'
     absent "$root/request" 'YOLO_OUTSIDE_FILE'
     [[ ! -e "$root/created" ]]
     contains "$root/logs.jsonl" 'Sandbox restrictions enabled'
+    if [[ $(uname -s) == Linux ]]; then
+      absent "$root/request" TERMINAL_OUTSIDE_FILE
+      absent "$root/request" "NET_NS=$network_namespace"
+      [[ ! -e "$root/terminal-created" && ! -e "$HOME/.local/bin/created" ]]
+    fi
+  fi
+  if [[ $(uname -s) == Linux ]]; then
+    contains "$root/request" TERMINAL_PATH_VISIBLE
+    contains "$root/request" 'NET_NS=net:['
+    [[ -f "$work/workspace-created" ]]
+    rm "$work/workspace-created"
   fi
 done
+if [[ $(uname -s) == Linux ]]; then
+  export CAI_BWRAP_PATH="$root/missing-bwrap"
+  before=$(requests)
+  run -Nni 'Must fail before requesting a turn' --no-yolo; bad
+  wait_for has "$root/stderr" 'Install bwrap, provide an absolute CAI_BWRAP_PATH outside the workspace, or enable YOLO.'
+  [[ $(requests) == "$before" ]]
+  plan '{"plan":["YOLO WORKS WITHOUT BWRAP"]}'
+  run -Nni 'Run without a sandbox' --yolo; ok
+  [[ $(stdout_text) == 'YOLO WORKS WITHOUT BWRAP' ]]
+  unset CAI_BWRAP_PATH
+
+  # Hide the installed launchers in a private mount namespace. A program
+  # named bwrap on the workspace's PATH must not be used as a fallback.
+  printf '#!/bin/sh\ntouch "%s"\n' "$root/path-bwrap-ran" >"$work/bwrap"
+  chmod 0700 "$work/bwrap"
+  sandbox=(--ro-bind / / --bind "$root" "$root" --dev /dev --proc /proc)
+  system_bwrap=
+  for candidate in /usr/bin/bwrap /bin/bwrap /usr/local/bin/bwrap; do
+    if [[ -x "$candidate" ]]; then
+      system_bwrap=${system_bwrap:-$candidate}
+      sandbox+=(--ro-bind /dev/null "$candidate")
+    fi
+  done
+  before=$(requests)
+  rc=0
+  PATH="$work:$PATH" "$system_bwrap" "${sandbox[@]}" -- "${base[@]}" \
+    --runtime-dir "$root/run" -Nni 'Require the installed helper' --no-yolo >"$root/stdout" 2>"$root/stderr" || rc=$?
+  bad
+  has "$root/stderr" 'Install bwrap, provide an absolute CAI_BWRAP_PATH outside the workspace, or enable YOLO.'
+  [[ $(requests) == "$before" && ! -e "$root/path-bwrap-ran" ]]
+
+  export CAI_BWRAP_PATH="$root/provided-bwrap"
+  printf '#!/bin/sh\nprintf "OVERRIDE_HELPER_STARTED\\n" >&2\nexec "%s" "$@"\n' \
+    "$system_bwrap" >"$CAI_BWRAP_PATH"
+  chmod 0700 "$CAI_BWRAP_PATH"
+  mkdir "$work/override-subdir"
+  sandbox_command='{"plan":[{"tool":"exec_command","arguments":{"cmd":"touch override-command-ran","workdir":"override-subdir","yield_time_ms":1000}},"OVERRIDE DONE"]}'
+  plan "$sandbox_command"
+  run -Nni 'Use the provided sandbox' --no-yolo; ok
+  tail -1 "$root/peer/requests.jsonl" >"$root/request"
+  contains "$root/request" OVERRIDE_HELPER_STARTED
+  [[ -f "$work/override-subdir/override-command-ran" ]]
+  rm "$work/override-subdir/override-command-ran"
+
+  printf '#!/bin/sh\nprintf "OVERRIDE_HELPER_REJECTED\\n" >&2\nexit 73\n' >"$CAI_BWRAP_PATH"
+  plan "$sandbox_command"
+  run -Nni 'Reject the failed sandbox setup' --no-yolo; ok
+  tail -1 "$root/peer/requests.jsonl" >"$root/request"
+  contains "$root/request" OVERRIDE_HELPER_REJECTED
+  [[ ! -e "$work/override-subdir/override-command-ran" ]]
+  unset CAI_BWRAP_PATH
+fi
 # Runtime-created reviewer and the manual review child inherit the same policy.
 plan "$(jq -n --arg report "$report" '{plan:[
   {tool:"run_review",arguments:{instructions:"Inspect the fixture"}},

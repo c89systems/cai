@@ -3943,8 +3943,9 @@ static void test_terminal_workdir_pinning(test_state *state) {
   }
   if (rc == CAI_OK) {
     rc = cai_tool_registry_run(registry, CAI_TERMINAL_EXEC_TOOL_NAME,
-                               "{\"cmd\":\"pwd\",\"yield_time_ms\":100}", sink,
-                               &error);
+                               "{\"cmd\":\"pwd; printf pinned > "
+                               "pinned-marker\",\"yield_time_ms\":100}",
+                               sink, &error);
   }
   expect_int(state, "terminal_pinned_workdir_exec", rc, CAI_OK);
   for (i = 0; rc == CAI_OK && i < 5 &&
@@ -3957,8 +3958,18 @@ static void test_terminal_workdir_pinning(test_state *state) {
   }
   expect_int(state, "terminal_pinned_workdir_poll", rc, CAI_OK);
   expect_int(state, "terminal_pinned_workdir_swapped", swap.swapped, 1L);
-  expect_substr(state, "terminal_pinned_workdir_original", writer.buffer,
-                moved_root);
+  expect_substr(state, "terminal_pinned_workdir_success", writer.buffer,
+                "\"exit_code\":0");
+  if (swap.swapped) {
+    int pinned = open(moved_root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    /* Check the pinned inode. Bubblewrap presents it at the workspace path. */
+    expect_int(state, "terminal_pinned_workdir_original",
+               pinned < 0 ? -1 : unlinkat(pinned, "pinned-marker", 0), 0L);
+    if (pinned >= 0)
+      close(pinned);
+  } else {
+    test_fail(state, "terminal_pinned_workdir_original", "no original workdir");
+  }
   expect_int(state, "terminal_pinned_workdir_not_outside",
              strstr(writer.buffer, outside_template) == NULL, 1L);
   cai_sink_close(sink);
@@ -39773,6 +39784,14 @@ static void test_terminal_tools(test_state *state) {
     expect_substr(state, "terminal_terminate_finished", writer.buffer,
                   "\"completed\":true");
     expect_int(state, "terminal_event_cancelled", events.cancelled, 1L);
+#if defined(__linux__)
+    /* Bubblewrap tears down the whole PID namespace when its monitor exits.
+     * The direct host runner still gives a TERM handler time to finish. */
+    expect_int(
+        state, "terminal_grace_enable_yolo",
+        cai_terminal_tools_yolo_internal(registry, dir_template, 1, &error),
+        CAI_OK);
+#endif
     writer.buffer[0] = '\0';
     writer.length = 0U;
     expect_int(state, "terminal_terminate_grace_exec",
@@ -39811,6 +39830,12 @@ static void test_terminal_tools(test_state *state) {
                terminate_grace_elapsed_ms >= 200LL, 1L);
     expect_int(state, "terminal_terminate_grace_cancelled", events.cancelled,
                2L);
+#if defined(__linux__)
+    expect_int(
+        state, "terminal_grace_restore_restricted",
+        cai_terminal_tools_yolo_internal(registry, dir_template, 0, &error),
+        CAI_OK);
+#endif
     writer.buffer[0] = '\0';
     writer.length = 0U;
     expect_int(state, "terminal_exec_interactive",
@@ -39972,6 +39997,17 @@ static void test_terminal_tools(test_state *state) {
   memset(&writer, 0, sizeof(writer));
   expect_int(state, "terminal_root_registry_new",
              cai_tool_registry_new(&registry, &error), CAI_OK);
+#if defined(__linux__)
+  if (registry != NULL) {
+    expect_int(
+        state, "terminal_reject_sandbox_host_root",
+        cai_tool_registry_register_terminal_tools(registry, &config, &error),
+        CAI_ERR_INVALID);
+    cai_error_cleanup(&error);
+    cai_error_init(&error);
+    config.yolo = 1;
+  }
+#endif
   if (registry != NULL) {
     expect_int(
         state, "terminal_root_register",

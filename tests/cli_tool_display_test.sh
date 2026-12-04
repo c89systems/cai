@@ -2,10 +2,10 @@
 source "$(dirname "$0")/cli_test_common.sh"
 peer_start
 base=("$cli" -p custom --endpoint "$endpoint" -m gpt-5.6-luna --no-image-generation -C "$work")
-mkdir -p "$root/toolbin"
-printf '#!/bin/sh\nprintf PATH_TOOL_OK\n' >"$root/toolbin/cai-path-probe"
-chmod 700 "$root/toolbin/cai-path-probe"
-export PATH="$root/toolbin:$PATH"
+mkdir -p "$root/toolchain/bin"
+printf '#!/bin/sh\nprintf PATH_TOOL_OK\n' >"$root/toolchain/bin/cai-path-probe"
+chmod 700 "$root/toolchain/bin/cai-path-probe"
+export PATH="$root/toolchain/bin:$PATH"
 printf 'before0\nbefore1\nold\nbetween0\nbetween1\nbetween2\nbetween3\nold2\nafter0\nafter1\n' >"$root/original"
 cat >"$root/patch" <<'PATCH'
 *** Begin Patch

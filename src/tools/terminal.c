@@ -2,6 +2,7 @@
 #include "../cai_process_child.h"
 #include "../cai_process_environment.h"
 #include "../cai_utf8.h"
+#include "exec_sandbox.h"
 
 #include <cai/tools/terminal.h>
 
@@ -137,7 +138,7 @@ static int cai_terminal_linux_fd_name(const char *name, size_t length,
 /** Some supported Linux kernels predate close_range(). Enumerating procfs with
  * raw syscalls remains safe after fork and closes precisely the descriptor
  * snapshot inherited by the child, without a costly RLIMIT_NOFILE sweep. */
-static int cai_terminal_linux_close_inherited_fds_proc(void) {
+static int cai_terminal_linux_close_inherited_fds_proc(int keep_a, int keep_b) {
 #if defined(SYS_openat) && defined(SYS_getdents64)
   char buffer[4096];
   int directory_fd;
@@ -183,7 +184,7 @@ static int cai_terminal_linux_close_inherited_fds_proc(void) {
       name_length =
           entry->record_length - offsetof(cai_terminal_linux_dirent64, name);
       if (cai_terminal_linux_fd_name(entry->name, name_length, &fd) &&
-          fd >= 3 && fd != directory_fd) {
+          fd >= 3 && fd != directory_fd && fd != keep_a && fd != keep_b) {
         (void)close(fd);
       }
       cursor += entry->record_length;
@@ -195,6 +196,8 @@ static int cai_terminal_linux_close_inherited_fds_proc(void) {
   (void)close(directory_fd);
   return rc;
 #else
+  (void)keep_a;
+  (void)keep_b;
   return -1;
 #endif
 }
@@ -204,15 +207,17 @@ static int cai_terminal_linux_close_inherited_fds_proc(void) {
  * files, pipes, or credentials through descriptors intentionally kept
  * inheritable by the embedding process. This executes only after fork, so it
  * uses direct descriptor syscalls only. */
-static void cai_terminal_close_inherited_fds(int fd_limit) {
+static void cai_terminal_close_inherited_fds(int fd_limit, int keep_a,
+                                             int keep_b) {
   int fd;
 #if defined(__linux__) && defined(SYS_close_range)
-  if (syscall(SYS_close_range, 3U, UINT_MAX, 0U) == 0) {
+  if (keep_a < 0 && keep_b < 0 &&
+      syscall(SYS_close_range, 3U, UINT_MAX, 0U) == 0) {
     return;
   }
 #endif
 #if defined(__linux__)
-  if (cai_terminal_linux_close_inherited_fds_proc() == 0) {
+  if (cai_terminal_linux_close_inherited_fds_proc(keep_a, keep_b) == 0) {
     return;
   }
 #endif
@@ -221,7 +226,8 @@ static void cai_terminal_close_inherited_fds(int fd_limit) {
    * extension happens to exist on the build host. An open descriptor can
    * never be trusted merely because it predates terminal setup. */
   for (fd = 3; fd < fd_limit; fd++) {
-    (void)close(fd);
+    if (fd != keep_a && fd != keep_b)
+      (void)close(fd);
   }
 }
 
@@ -270,6 +276,9 @@ typedef struct cai_terminal_manager {
   int root_fd;
   char *default_workdir;
   char *shell_path;
+#if defined(__linux__)
+  char bwrap_path[PATH_MAX];
+#endif
   char **environment;
   cai_environment *source_environment;
   int yolo;
@@ -1039,6 +1048,18 @@ static int cai_terminal_manager_new(const cai_terminal_tool_config *config,
     return cai_set_error(error, CAI_ERR_TRANSPORT,
                          "failed to initialize terminal manager condition");
   }
+#if defined(__linux__)
+  if (!manager->yolo) {
+    int rc = cai_exec_terminal_bwrap_path(
+        cai_environment_get(manager->source_environment, "CAI_BWRAP_PATH"),
+        manager->root_path, manager->bwrap_path, sizeof(manager->bwrap_path),
+        error);
+    if (rc != CAI_OK) {
+      cai_terminal_manager_destroy(manager);
+      return rc;
+    }
+  }
+#endif
   *out = manager;
   return CAI_OK;
 }
@@ -1127,7 +1148,8 @@ static long cai_terminal_clamp_yield(long long requested, int has_requested,
 
 static int cai_terminal_start(cai_terminal_manager *manager, const char *cmd,
                               const char *workdir, int workdir_fd, int tty,
-                              cai_error *error) {
+                              const char **sandbox_argv, int sandbox_root,
+                              int sandbox_workdir, cai_error *error) {
   int master;
   int slave;
   int input_fd;
@@ -1249,7 +1271,8 @@ static int cai_terminal_start(cai_terminal_manager *manager, const char *cmd,
     argv[3] = NULL;
 
     cai_terminal_test_before_setsid();
-    (void)setsid();
+    if (setsid() < 0 && sandbox_argv != NULL)
+      _exit(126);
     if (tty)
       (void)ioctl(slave, TIOCSCTTY, 0);
     dup2(tty ? slave : input_fd, STDIN_FILENO);
@@ -1265,10 +1288,20 @@ static int cai_terminal_start(cai_terminal_manager *manager, const char *cmd,
       _exit(126);
     }
     close(workdir_fd);
-    cai_terminal_close_inherited_fds(inherited_fd_limit);
+    cai_terminal_close_inherited_fds(inherited_fd_limit, sandbox_root,
+                                     sandbox_workdir);
     if (cai_process_child_signals() != 0)
       _exit(126);
-    execve(manager->shell_path, argv, manager->environment);
+    if (sandbox_argv != NULL) {
+      /* Bubblewrap consumes these before starting the command. */
+      if (fcntl(sandbox_root, F_SETFD, 0) < 0 ||
+          (sandbox_workdir >= 0 && fcntl(sandbox_workdir, F_SETFD, 0) < 0))
+        _exit(126);
+      execve(sandbox_argv[0], (char *const *)(void *)sandbox_argv,
+             manager->environment);
+    } else {
+      execve(manager->shell_path, argv, manager->environment);
+    }
     _exit(127);
   }
   close(workdir_fd);
@@ -1609,6 +1642,12 @@ static int cai_terminal_exec_callback(void *value, const void *params,
   int workdir_fd;
   int operation_started;
   int busy;
+  const char **sandbox_argv = NULL;
+  int sandbox_root = -1;
+  int sandbox_workdir = -1;
+#if defined(__linux__)
+  cai_exec_launch *launch = NULL;
+#endif
 
   binding = (cai_terminal_binding *)value;
   args = (const cai_terminal_exec_args *)params;
@@ -1645,11 +1684,42 @@ static int cai_terminal_exec_callback(void *value, const void *params,
                                   binding->manager->root_path, workdir,
                                   args->has_tty && args->tty, error);
   }
+#if defined(__linux__)
+  if (rc == CAI_OK && !binding->manager->yolo) {
+    cai_terminal_manager *manager = binding->manager;
+    int separate_workdir = strcmp(manager->root_path, workdir) != 0;
+    sandbox_root = fcntl(manager->root_fd, F_DUPFD_CLOEXEC, 3);
+    if (sandbox_root >= 0 && separate_workdir)
+      sandbox_workdir = fcntl(workdir_fd, F_DUPFD_CLOEXEC, 3);
+    if (sandbox_root < 0 || (separate_workdir && sandbox_workdir < 0))
+      rc = cai_set_error_detail(error, CAI_ERR_INVALID,
+                                "pin terminal sandbox directories",
+                                strerror(errno));
+    if (rc == CAI_OK)
+      launch = cai_alloc(NULL, sizeof(*launch));
+    if (rc == CAI_OK && launch == NULL)
+      rc = cai_set_error(error, CAI_ERR_NOMEM,
+                         "allocate terminal sandbox launch");
+    if (rc == CAI_OK) {
+      rc = cai_exec_terminal_bwrap_prepare(
+          manager->bwrap_path, manager->root_path, workdir, manager->shell_path,
+          args->cmd, cai_environment_get(manager->source_environment, "PATH"),
+          sandbox_root, sandbox_workdir, launch, error);
+      sandbox_argv = launch->argv;
+    }
+  }
+#endif
   if (rc == CAI_OK) {
     rc = cai_terminal_start(binding->manager, args->cmd, workdir, workdir_fd,
-                            args->has_tty && args->tty, error);
+                            args->has_tty && args->tty, sandbox_argv,
+                            sandbox_root, sandbox_workdir, error);
     workdir_fd = -1;
   }
+#if defined(__linux__)
+  cai_free_mem(NULL, launch);
+#endif
+  cai_terminal_close_fd(&sandbox_root);
+  cai_terminal_close_fd(&sandbox_workdir);
   cai_terminal_close_fd(&workdir_fd);
   cai_free_mem(NULL, workdir);
   if (rc != CAI_OK) {
@@ -1980,6 +2050,9 @@ int cai_terminal_tools_yolo_internal(cai_tool_registry *registry,
   char *root;
   char **environment = NULL;
   int fd, rc;
+#if defined(__linux__)
+  char bwrap_path[PATH_MAX] = "";
+#endif
   if (binding == NULL)
     return CAI_OK;
   manager = binding->manager;
@@ -1991,6 +2064,12 @@ int cai_terminal_tools_yolo_internal(cai_tool_registry *registry,
                               "cannot open terminal policy root")
               : cai_terminal_environment_new(manager->source_environment,
                                              enabled, &environment, error);
+#if defined(__linux__)
+  if (rc == CAI_OK && !enabled)
+    rc = cai_exec_terminal_bwrap_path(
+        cai_environment_get(manager->source_environment, "CAI_BWRAP_PATH"),
+        root, bwrap_path, sizeof(bwrap_path), error);
+#endif
   if (rc == CAI_OK) {
     pthread_mutex_lock(&manager->lock);
     if (manager->running || manager->starting || manager->operation_active)
@@ -2003,6 +2082,9 @@ int cai_terminal_tools_yolo_internal(cai_tool_registry *registry,
       manager->root_fd = fd;
       manager->environment = environment;
       manager->yolo = enabled;
+#if defined(__linux__)
+      strcpy(manager->bwrap_path, bwrap_path);
+#endif
       root = old_root;
       fd = old_fd;
       environment = old_environment;

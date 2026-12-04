@@ -47,11 +47,17 @@ host account's permissions. Explicitly disabled tools stay unavailable.
 `[agent] yolo`. In the TUI, `/yolo` shows the current mode and `/yolo on` or
 `/yolo off` changes it once active work permits the change.
 
-The managed command runner uses ordinary OS user permissions in both modes.
-Restricted mode scopes file tools and working directories and filters command
-environments. User-entered shell commands use ordinary user access. Provider
-policy diagnostics have their own tool list and use the active file access
-policy for those tools. [Tools](tools.md) · [Provider policy diagnostics](providers.md#provider-policy-diagnostics)
+On Linux, restricted managed commands use the system `bwrap` executable
+with `--bind-fd` support (Bubblewrap 0.10.0 or a distribution backport).
+Install Bubblewrap or set `CAI_BWRAP_PATH` to an absolute executable path
+outside the workspace. Startup with the terminal tool enabled requires one
+of these or YOLO mode. The sandbox exposes the writable workspace, private
+temporary directories, system runtime files and read-only `bin` and `sbin`
+directories from the effective `PATH`. Managed commands have no network
+access in this mode. `HOME` and `XDG_*` are preserved as environment
+variables. User-entered shell commands use ordinary user access.
+Provider policy diagnostics use the active file access policy for their tools.
+[Tools](tools.md) · [Provider policy diagnostics](providers.md#provider-policy-diagnostics)
 
 ## Temporary workspaces and logs
 

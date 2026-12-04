@@ -18,7 +18,7 @@ send 'Wait before changing policy\r'; wait_for request_count_is 1
 send '/yolo on\r'; expect 'Q 1. /yolo on'
 absent "$term/feed" '$ /yolo on'
 send '/status\r'; expect_table 1 'Pending execution mode'
-expect_table 2 'Restricted (terminal has no OS sandbox)'; expect_table 2 'YOLO (queued)'
+expect_table 2 'Restricted'; expect_table 2 'YOLO (queued)'
 [[ $(requests) == 1 ]]
 send '\033e'; expect_prompt '/yolo on'
 send '\025/yolo off\r'; expect 'Q 1. /yolo off'
@@ -33,7 +33,7 @@ contains "$root/request" LIVE_OUTSIDE
 absent "$root/peer/requests.jsonl" '/yolo on'
 send '/yolo off\r'; expect 'YOLO disabled.'
 send '/yolo invalid\r'; expect 'Use /yolo [on|off]'
-send '/status\r'; expect 'Restricted (terminal has no OS sandbox)'
+send '/status\r'; expect_table 2 'Restricted'
 # Explicit steering is also editable, but cannot replace a policy mid-turn.
 policy_plan '[{pause:true,pause_text:"PolicySteerBegin\n\n",text:"PolicySteerEnd"}]'
 send 'Wait for the policy steer\r'; expect PolicySteerBegin

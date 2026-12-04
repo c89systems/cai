@@ -1,6 +1,7 @@
 #include "../cai_internal.h"
 #include "../cai_process_child.h"
 #include "../cai_process_environment.h"
+#include "exec_sandbox.h"
 
 #include <cai/tools/exec.h>
 
@@ -779,6 +780,38 @@ static void cai_exec_cgroup_cleanup(cai_exec_cgroup *cgroup) {
 }
 
 #if defined(__linux__)
+static const char *const cai_bwrap_system_paths[] = {
+    "/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap", NULL};
+
+int cai_exec_terminal_bwrap_path(const char *configured, const char *workspace,
+                                 char *path, size_t capacity,
+                                 cai_error *error) {
+  struct stat info;
+  char resolved[PATH_MAX];
+
+  if (strcmp(workspace, "/") == 0)
+    return cai_set_error(
+        error, CAI_ERR_INVALID,
+        "sandboxed terminal commands need a workspace below /");
+  if (configured == NULL || configured[0] == '\0') {
+    if (cai_exec_find_trusted(cai_bwrap_system_paths, path, capacity))
+      configured = path;
+  }
+  if (configured != NULL && configured[0] == '/' &&
+      realpath(configured, resolved) != NULL &&
+      !cai_exec_path_is_under_root(workspace, resolved) &&
+      stat(resolved, &info) == 0 && S_ISREG(info.st_mode) &&
+      access(resolved, X_OK) == 0 && strlen(resolved) < capacity) {
+    strcpy(path, resolved);
+    return CAI_OK;
+  }
+  return cai_set_error_detail(
+      error, CAI_ERR_INVALID,
+      "Terminal sandbox requires Bubblewrap. Install bwrap, provide an "
+      "absolute CAI_BWRAP_PATH outside the workspace, or enable YOLO.",
+      configured);
+}
+
 static int cai_exec_bwrap_arg(const char **argv, size_t *i, size_t cap,
                               const char *arg) {
   if (*i + 1U >= cap) {
@@ -906,7 +939,7 @@ static int cai_exec_shell_bin_dir(const char *shell_path, char *out,
   return 1;
 }
 
-static const char *cai_exec_bwrap_path_env(const cai_exec_context *ctx,
+static const char *cai_exec_bwrap_path_env(const char *workspace,
                                            const char *shell_path,
                                            char dirs[][PATH_MAX],
                                            size_t *dir_count, size_t dir_cap) {
@@ -914,7 +947,7 @@ static const char *cai_exec_bwrap_path_env(const cai_exec_context *ctx,
   int n;
 
   if (cai_exec_shell_bin_dir(shell_path, bin_dir, sizeof(bin_dir)) &&
-      !cai_exec_path_is_under_root(ctx->root_path, bin_dir) &&
+      !cai_exec_path_is_under_root(workspace, bin_dir) &&
       !cai_exec_path_is_under_mount(bin_dir) && access(bin_dir, F_OK) == 0 &&
       *dir_count < dir_cap) {
     n = snprintf(dirs[*dir_count], PATH_MAX, "%s:/usr/local/bin:/usr/bin:/bin",
@@ -928,13 +961,13 @@ static const char *cai_exec_bwrap_path_env(const cai_exec_context *ctx,
 }
 
 static int cai_exec_bwrap_bind_custom_shell_prefix(
-    const cai_exec_context *ctx, const char **argv, size_t *i, size_t cap,
+    const char *workspace, const char **argv, size_t *i, size_t cap,
     const char *shell_path, char dirs[][PATH_MAX], size_t *dir_count,
     size_t dir_cap) {
   char prefix[PATH_MAX];
 
   if (!cai_exec_shell_runtime_prefix(shell_path, prefix, sizeof(prefix)) ||
-      cai_exec_path_is_under_root(ctx->root_path, prefix) ||
+      cai_exec_path_is_under_root(workspace, prefix) ||
       cai_exec_path_is_under_mount(prefix) || access(prefix, F_OK) != 0 ||
       *dir_count >= dir_cap) {
     return 0;
@@ -956,7 +989,7 @@ static int cai_exec_bwrap_bind_custom_shell_prefix(
   return 1;
 }
 
-static int cai_exec_bwrap_bind_custom_shell(const cai_exec_context *ctx,
+static int cai_exec_bwrap_bind_custom_shell(const char *workspace,
                                             const char **argv, size_t *i,
                                             size_t cap, const char *shell_path,
                                             char dirs[][PATH_MAX],
@@ -964,12 +997,12 @@ static int cai_exec_bwrap_bind_custom_shell(const cai_exec_context *ctx,
   int prefix_result;
 
   if (shell_path == NULL || shell_path[0] != '/' ||
-      cai_exec_path_is_under_root(ctx->root_path, shell_path) ||
+      cai_exec_path_is_under_root(workspace, shell_path) ||
       cai_exec_path_is_under_mount(shell_path)) {
     return 0;
   }
   prefix_result = cai_exec_bwrap_bind_custom_shell_prefix(
-      ctx, argv, i, cap, shell_path, dirs, dir_count, dir_cap);
+      workspace, argv, i, cap, shell_path, dirs, dir_count, dir_cap);
   if (prefix_result != 0) {
     return prefix_result < 0 ? -1 : 0;
   }
@@ -980,11 +1013,67 @@ static int cai_exec_bwrap_bind_custom_shell(const cai_exec_context *ctx,
   return cai_exec_bwrap_bind_file_if_exists(argv, i, cap, shell_path);
 }
 
-static int cai_exec_build_bwrap_argv(
-    const cai_exec_context *ctx, const char *workdir, const char *shell_path,
-    const char *cmd, const char *bwrap_path, int login_shell, const char **argv,
-    size_t argv_cap, char dirs[][PATH_MAX], size_t *dir_count, size_t dir_cap) {
+static int cai_exec_bwrap_is_bin(const char *path) {
+  const char *leaf = strrchr(path, '/');
+
+  return leaf != NULL &&
+         (strcmp(leaf, "/bin") == 0 || strcmp(leaf, "/sbin") == 0);
+}
+
+static int cai_exec_bwrap_bind_path(const char *workspace, const char *search,
+                                    const char **argv, size_t *index,
+                                    size_t cap, char dirs[][PATH_MAX],
+                                    size_t *dir_count, size_t dir_cap) {
+  while (search != NULL && *search != '\0') {
+    const char *end = strchr(search, ':');
+    size_t length = end != NULL ? (size_t)(end - search) : strlen(search);
+    char resolved[PATH_MAX];
+    struct stat info;
+
+    if (length > 1U && length < PATH_MAX && search[0] == '/') {
+      char *entry;
+      if (*dir_count >= dir_cap)
+        return -1;
+      entry = dirs[*dir_count];
+      memcpy(entry, search, length);
+      while (length > 1U && entry[length - 1U] == '/')
+        --length;
+      entry[length] = '\0';
+      /* PATH is not a general filesystem grant. Bind only canonical bin or
+       * sbin trees and keep the original spelling usable by command lookup. */
+      if (cai_exec_bwrap_is_bin(entry) &&
+          !cai_exec_path_is_under_root(workspace, entry) &&
+          !cai_exec_path_is_under_root(entry, workspace) &&
+          !cai_exec_path_is_under_mount(entry) && strcmp(entry, "/sbin") != 0 &&
+          realpath(entry, resolved) != NULL &&
+          cai_exec_bwrap_is_bin(resolved) &&
+          !cai_exec_path_is_under_root("/proc", resolved) &&
+          !cai_exec_path_is_under_root("/sys", resolved) &&
+          !cai_exec_path_is_under_root("/dev", resolved) &&
+          /* Reject paths containing .. and intermediate symlink aliases. */
+          strcmp(entry, resolved) == 0 && stat(resolved, &info) == 0 &&
+          S_ISDIR(info.st_mode)) {
+        if (cai_exec_bwrap_bind_if_exists(argv, index, cap, "--ro-bind",
+                                          entry) != 0)
+          return -1;
+        ++*dir_count;
+      }
+    }
+    search = end != NULL ? end + 1U : NULL;
+  }
+  return 0;
+}
+
+static int cai_exec_build_bwrap_argv(const char *workspace, const char *workdir,
+                                     const char *shell_path, const char *cmd,
+                                     const char *bwrap_path, int login_shell,
+                                     int allow_network, const char *root_fd,
+                                     const char *workdir_fd, const char *search,
+                                     const char **argv, size_t argv_cap,
+                                     char dirs[][PATH_MAX], size_t *dir_count,
+                                     size_t dir_cap) {
   size_t i;
+  int managed = root_fd != NULL;
 
 #define CAI_EXEC_BWRAP_ADD(arg_)                                               \
   do {                                                                         \
@@ -1000,23 +1089,29 @@ static int cai_exec_build_bwrap_argv(
   *dir_count = 0U;
   CAI_EXEC_BWRAP_ADD(bwrap_path);
   CAI_EXEC_BWRAP_ADD("--die-with-parent");
-  CAI_EXEC_BWRAP_ADD("--new-session");
+  /* The managed child already starts its own session and owns its PTY. */
+  if (!managed)
+    CAI_EXEC_BWRAP_ADD("--new-session");
   CAI_EXEC_BWRAP_ADD("--unshare-pid");
   CAI_EXEC_BWRAP_ADD("--unshare-ipc");
   CAI_EXEC_BWRAP_ADD("--unshare-uts");
-  if (!ctx->allow_network) {
+  if (!allow_network) {
     CAI_EXEC_BWRAP_ADD("--unshare-net");
   }
-  CAI_EXEC_BWRAP_ADD("--setenv");
-  CAI_EXEC_BWRAP_ADD("PATH");
-  CAI_EXEC_BWRAP_ADD(
-      cai_exec_bwrap_path_env(ctx, shell_path, dirs, dir_count, dir_cap));
+  if (!managed) {
+    CAI_EXEC_BWRAP_ADD("--setenv");
+    CAI_EXEC_BWRAP_ADD("PATH");
+    CAI_EXEC_BWRAP_ADD(cai_exec_bwrap_path_env(workspace, shell_path, dirs,
+                                               dir_count, dir_cap));
+  }
   CAI_EXEC_BWRAP_ADD("--setenv");
   CAI_EXEC_BWRAP_ADD("TMPDIR");
   CAI_EXEC_BWRAP_ADD("/tmp");
-  CAI_EXEC_BWRAP_ADD("--setenv");
-  CAI_EXEC_BWRAP_ADD("LANG");
-  CAI_EXEC_BWRAP_ADD("C");
+  if (!managed) {
+    CAI_EXEC_BWRAP_ADD("--setenv");
+    CAI_EXEC_BWRAP_ADD("LANG");
+    CAI_EXEC_BWRAP_ADD("C");
+  }
   CAI_EXEC_BWRAP_ADD("--dev");
   CAI_EXEC_BWRAP_ADD("/dev");
   CAI_EXEC_BWRAP_ADD("--proc");
@@ -1027,13 +1122,14 @@ static int cai_exec_build_bwrap_argv(
   CAI_EXEC_BWRAP_ADD("/var");
   CAI_EXEC_BWRAP_ADD("--tmpfs");
   CAI_EXEC_BWRAP_ADD("/var/tmp");
-  if (cai_exec_bwrap_parent_dirs(argv, &i, argv_cap, ctx->root_path, dirs,
-                                 dir_count, dir_cap) != 0) {
-    return -1;
+  if (!managed) {
+    if (cai_exec_bwrap_parent_dirs(argv, &i, argv_cap, workspace, dirs,
+                                   dir_count, dir_cap) != 0)
+      return -1;
+    CAI_EXEC_BWRAP_ADD("--bind");
+    CAI_EXEC_BWRAP_ADD(workspace);
+    CAI_EXEC_BWRAP_ADD(workspace);
   }
-  CAI_EXEC_BWRAP_ADD("--bind");
-  CAI_EXEC_BWRAP_ADD(ctx->root_path);
-  CAI_EXEC_BWRAP_ADD(ctx->root_path);
   if (cai_exec_bwrap_bind_if_exists(argv, &i, argv_cap, "--ro-bind", "/usr") !=
           0 ||
       cai_exec_bwrap_bind_if_exists(argv, &i, argv_cap, "--ro-bind", "/bin") !=
@@ -1042,11 +1138,22 @@ static int cai_exec_build_bwrap_argv(
           0 ||
       cai_exec_bwrap_bind_if_exists(argv, &i, argv_cap, "--ro-bind",
                                     "/lib64") != 0 ||
-      cai_exec_bwrap_bind_custom_shell(ctx, argv, &i, argv_cap, shell_path,
-                                       dirs, dir_count, dir_cap) != 0) {
+      (!managed && cai_exec_bwrap_bind_custom_shell(workspace, argv, &i,
+                                                    argv_cap, shell_path, dirs,
+                                                    dir_count, dir_cap) != 0)) {
     return -1;
   }
-  if (access("/etc/ld.so.cache", F_OK) == 0 || ctx->allow_network) {
+  if (managed &&
+      (cai_exec_bwrap_bind_if_exists(argv, &i, argv_cap, "--ro-bind",
+                                     "/sbin") != 0 ||
+       cai_exec_bwrap_bind_path(workspace, search, argv, &i, argv_cap, dirs,
+                                dir_count, dir_cap) != 0))
+    return -1;
+  if (managed && !cai_exec_path_is_under_mount(shell_path) &&
+      !cai_exec_path_is_under_root(workspace, shell_path) &&
+      cai_exec_bwrap_bind_file_if_exists(argv, &i, argv_cap, shell_path) != 0)
+    return -1;
+  if (access("/etc/ld.so.cache", F_OK) == 0 || allow_network) {
     CAI_EXEC_BWRAP_ADD("--dir");
     CAI_EXEC_BWRAP_ADD("/etc");
   }
@@ -1055,7 +1162,7 @@ static int cai_exec_build_bwrap_argv(
     CAI_EXEC_BWRAP_ADD("/etc/ld.so.cache");
     CAI_EXEC_BWRAP_ADD("/etc/ld.so.cache");
   }
-  if (ctx->allow_network) {
+  if (allow_network) {
     if (cai_exec_bwrap_bind_file_if_exists(argv, &i, argv_cap,
                                            "/etc/resolv.conf") != 0 ||
         cai_exec_bwrap_bind_file_if_exists(argv, &i, argv_cap,
@@ -1069,6 +1176,16 @@ static int cai_exec_build_bwrap_argv(
       return -1;
     }
   }
+  if (managed) {
+    CAI_EXEC_BWRAP_ADD("--bind-fd");
+    CAI_EXEC_BWRAP_ADD(root_fd);
+    CAI_EXEC_BWRAP_ADD(workspace);
+    if (workdir_fd != NULL) {
+      CAI_EXEC_BWRAP_ADD("--bind-fd");
+      CAI_EXEC_BWRAP_ADD(workdir_fd);
+      CAI_EXEC_BWRAP_ADD(workdir);
+    }
+  }
   CAI_EXEC_BWRAP_ADD("--chdir");
   CAI_EXEC_BWRAP_ADD(workdir);
   CAI_EXEC_BWRAP_ADD("--");
@@ -1078,6 +1195,25 @@ static int cai_exec_build_bwrap_argv(
   argv[i] = NULL;
 #undef CAI_EXEC_BWRAP_ADD
   return 0;
+}
+
+int cai_exec_terminal_bwrap_prepare(const char *path, const char *workspace,
+                                    const char *workdir, const char *shell,
+                                    const char *command, const char *search,
+                                    int root_fd, int workdir_fd,
+                                    cai_exec_launch *launch, cai_error *error) {
+  size_t count;
+
+  snprintf(launch->root_fd, sizeof(launch->root_fd), "%d", root_fd);
+  snprintf(launch->workdir_fd, sizeof(launch->workdir_fd), "%d", workdir_fd);
+  if (cai_exec_build_bwrap_argv(
+          workspace, workdir, shell, command, path, 0, 0, launch->root_fd,
+          workdir_fd >= 0 ? launch->workdir_fd : NULL, search, launch->argv,
+          sizeof(launch->argv) / sizeof(launch->argv[0]), launch->dirs, &count,
+          sizeof(launch->dirs) / sizeof(launch->dirs[0])) != 0)
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "terminal bubblewrap argument list is too large");
+  return CAI_OK;
 }
 #endif
 
@@ -1227,14 +1363,14 @@ static int cai_exec_build_sandbox_exec_argv(
 /* Prepared before fork: the child only reads inherited argv storage and calls
  * async-signal-safe operations. No large child frame or post-fork allocation.
  */
+#if !defined(__linux__)
 typedef struct cai_exec_launch {
   const char *argv[96];
-#if defined(__linux__)
-  char dirs[32][PATH_MAX];
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
   char profile[8192];
 #endif
 } cai_exec_launch;
+#endif
 
 static int cai_exec_launch_prepare(const cai_exec_context *ctx,
                                    const cai_exec_args *args,
@@ -1246,10 +1382,10 @@ static int cai_exec_launch_prepare(const cai_exec_context *ctx,
 #if defined(__linux__)
   size_t count;
   if (cai_exec_build_bwrap_argv(
-          ctx, workdir, shell, args->cmd, path,
+          ctx->root_path, workdir, shell, args->cmd, path,
           args->has_login && args->login && ctx->allow_login_shell,
-          launch->argv, sizeof(launch->argv) / sizeof(launch->argv[0]),
-          launch->dirs, &count,
+          ctx->allow_network, NULL, NULL, NULL, launch->argv,
+          sizeof(launch->argv) / sizeof(launch->argv[0]), launch->dirs, &count,
           sizeof(launch->dirs) / sizeof(launch->dirs[0])) == 0)
     return CAI_OK;
 #elif defined(__APPLE__)
@@ -1770,8 +1906,6 @@ static int cai_exec_prepare_sandbox(const cai_exec_context *ctx, char *buffer,
                                     size_t buffer_size, int *use_sandbox,
                                     cai_error *error) {
 #if defined(__linux__)
-  static const char *const bwrap_candidates[] = {"/usr/bin/bwrap", "/bin/bwrap",
-                                                 "/usr/local/bin/bwrap", NULL};
   const char *path;
 
   *use_sandbox = 0;
@@ -1782,7 +1916,8 @@ static int cai_exec_prepare_sandbox(const cai_exec_context *ctx, char *buffer,
       *use_sandbox = 1;
       return CAI_OK;
     }
-  } else if (cai_exec_find_trusted(bwrap_candidates, buffer, buffer_size)) {
+  } else if (cai_exec_find_trusted(cai_bwrap_system_paths, buffer,
+                                   buffer_size)) {
     *use_sandbox = 1;
     return CAI_OK;
   }

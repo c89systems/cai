@@ -1591,8 +1591,13 @@ static int cli_sandbox_notice(cli_state *state) {
             "inherit the full environment and run with your user permissions."
           : "Sandbox restrictions enabled: local file tools are "
             "workspace-scoped and command environments are filtered. HOME and "
-            "XDG_* are preserved. Managed terminal commands are not "
-            "OS-sandboxed. Use --yolo to disable these restrictions.");
+            "XDG_* are preserved. "
+#if defined(__linux__)
+            "Managed terminal commands use Bubblewrap. "
+#else
+            "Managed terminal commands use host permissions. "
+#endif
+            "Use --yolo to disable these restrictions.");
   return 0;
 }
 
@@ -4545,8 +4550,7 @@ static int cli_handle_command(cli_state *state, const char *line,
       return rc;
     has_pending_yolo = cli_yolo_pending(state, &pending_yolo);
     snprintf(policy_row, sizeof(policy_row), "| Execution mode | %s |\n%s%s%s",
-             yolo ? "YOLO (unrestricted)"
-                  : "Restricted (terminal has no OS sandbox)",
+             yolo ? "YOLO (unrestricted)" : "Restricted",
              has_pending_yolo ? "| Pending execution mode | " : "",
              has_pending_yolo ? (pending_yolo ? "YOLO" : "Restricted") : "",
              has_pending_yolo ? " (queued) |\n" : "");

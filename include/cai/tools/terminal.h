@@ -94,8 +94,9 @@ typedef int (*cai_terminal_policy_fn)(void *context, const char *command,
  * fallback only when unset. LANG, LC_ALL, TERM, TMPDIR and LESSHISTFILE have
  * controlled defaults. YOLO snapshots the complete host environment instead.
  * PAGER, GIT_PAGER and GH_PAGER are set to cat in both modes. Commands use
- * pipes and closed stdin by default; tty=true requests a PTY. This runner
- * does not provide an OS sandbox in either mode.
+ * pipes and closed stdin by default; tty=true requests a PTY. On Linux,
+ * restricted commands run through system Bubblewrap. An absolute
+ * CAI_BWRAP_PATH in the captured environment can select another executable.
  */
 typedef struct cai_terminal_tool_config {
   /** Retained immutable environment. NULL inherits the agent client's view,
@@ -150,7 +151,8 @@ typedef struct cai_terminal_tool_config {
    */
   long max_poll_yield_time_ms;
   /** Ordinary host filesystem/environment access; bypass policy callback.
-   * Zero confines workdirs and filters environment, preserving HOME/XDG_*. */
+   * Zero confines workdirs, filters the environment, and enables the Linux
+   * Bubblewrap sandbox. */
   int yolo;
   /** Wait for completion/cancellation regardless of model-requested yields.
    * Default zero permits yielding. Captured separately for each tool wait. */

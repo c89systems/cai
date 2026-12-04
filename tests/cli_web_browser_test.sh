@@ -45,6 +45,13 @@ printf -v padding '%2030s' ''
 patch=$(printf '*** Begin Patch\n*** Update File: browser-diff.txt\n@@\n context\n-old value\n+new %s tail\n*** End Patch' "${padding// /x}")
 command="printf 'command %s\\n' 'started'; while [ ! -f command-release ]; do sleep .02; done; printf 'command %s\\n' 'finished'"
 interrupt="printf '%s\\n' 'before interrupt'; kill -s INT \$\$"
+interrupt_label='e => e?.textContent.startsWith("Interrupted ") && e.textContent.endsWith(" (SIGINT)")'
+interrupt_result='[signal 2]'
+if [[ $(uname -s) == Linux ]]; then
+  # Bubblewrap returns 128 + signal for commands killed inside the sandbox.
+  interrupt_label='e => e?.textContent.startsWith("Failed ") && e.textContent.endsWith(" (exit 130)")'
+  interrupt_result='[exit 130]'
+fi
 plan "$(jq -nc --arg patch "$patch" --arg command "$command" --arg interrupt "$interrupt" '{
   plan:[{tool:"exec_command",arguments:{cmd:$command,yield_time_ms:0}},
         {tool:"exec_command",arguments:{cmd:$interrupt,yield_time_ms:0}},
@@ -122,8 +129,7 @@ feed_rendered='const feed = document.getElementById("messages");
   const running = [...feed.querySelectorAll(".feed-label")].find(e => e.textContent.startsWith("Running "));
   const outputLabel = running || completion[0];
   const commandOutput = outputLabel?.closest(".feed-card").querySelector(".feed-text");
-  const interrupted = [...feed.querySelectorAll(".feed-label")].find(e =>
-    e.textContent.startsWith("Interrupted ") && e.textContent.endsWith(" (SIGINT)"));
+  const interrupted = [...feed.querySelectorAll(".feed-label")].find('"$interrupt_label"');
   const response = [...feed.querySelectorAll("article.assistant")].find(e =>
     e.querySelector("strong")?.textContent === "Browser Markdown rendered.");
   return completion.length === 1 && commandOutput?.textContent === "command started\ncommand finished\n" &&
@@ -173,8 +179,9 @@ wait_for satisfied "$literal_rendered"
 wait_for satisfied "$feed_rendered"
 wait_for satisfied 'return ![...document.querySelectorAll("#messages .feed-label")].some(e =>
   e.textContent.startsWith("Running "));'
-wait_for satisfied 'return [...document.querySelectorAll("#messages .feed-card")].some(e =>
-  e.querySelector(".feed-label")?.textContent.startsWith("Interrupted ") &&
+wait_for satisfied 'const matches = '"$interrupt_label"';
+return [...document.querySelectorAll("#messages .feed-card")].some(e =>
+  matches(e.querySelector(".feed-label")) &&
   e.querySelector(".feed-text")?.textContent === "before interrupt\n");'
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" && !document.getElementById("prompt").disabled'
 
@@ -202,8 +209,8 @@ split_rendered='const feed = document.getElementById("messages");
     e.textContent.includes("split continued\n"));
   const reasoning = [...feed.querySelectorAll("blockquote")].find(e =>
     e.textContent.includes("Visible reasoning belongs here"));
-  const outcome = [...feed.querySelectorAll(".feed-label")].find(e =>
-    e.textContent.startsWith("Interrupted ") && e.textContent.includes("release-visible"));
+  const outcome = [...feed.querySelectorAll(".feed-label")].filter('"$interrupt_label"')
+    .find(e => e.textContent.includes("release-visible"));
   return entries.length === 2 && entries[0].textContent === "split first\nsplit last\n" &&
     entries[1].textContent === "split continued\n" && !!reasoning && !!outcome &&
     !!(entries[1].compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING) &&
@@ -234,7 +241,7 @@ commands_rendered='const rows = Array.from(document.querySelectorAll("#transcrip
   return pipe > 0 && rows.some(row => row.startsWith("$ printf") && row.includes("command-release")) &&
     rows[pipe+1] === "command finished" &&
     pty > pipe && rows.some(row => row.startsWith("$ printf") && row.includes("release-split")) && rows[pty+1] === "split last" &&
-    rows[pty+2] === "split continued" && rows[pty+3] === "[signal 2]" &&
+    rows[pty+2] === "split continued" && rows[pty+3] === "'"$interrupt_result"'" &&
     rows.filter(row => row === "split first").length === 1;'
 wait_for satisfied "$commands_rendered"
 evaluate 'document.getElementById("transcript-close").click();' >/dev/null
