@@ -325,6 +325,9 @@ F("terminal", "default_workdir", STR, TERMINAL, default_workdir,
   "Initial terminal working directory; empty uses root_path.")
 F("terminal", "shell_path", STR, TERMINAL, shell_path, CAI_CONFIG_PATH, NULL,
   "Agent command shell; empty uses /bin/sh.")
+F("terminal", "allow_network", BOOL, TERMINAL, allow_network, 0, NULL,
+  "Share host networking with sandboxed Linux commands, including localhost. "
+  "Default false isolates the network.")
 F("terminal", "default_yield_time_ms", LONG, TERMINAL, default_yield_time_ms, 0,
   NULL, "Initial exec wait; zero selects 10000 ms.")
 F("terminal", "foreground", BOOL, TERMINAL, foreground, 0, NULL,

@@ -53,9 +53,19 @@ Install Bubblewrap or set `CAI_BWRAP_PATH` to an absolute executable path
 outside the workspace. Startup with the terminal tool enabled requires one
 of these or YOLO mode. The sandbox exposes the writable workspace, private
 temporary directories, system runtime files and read-only `bin` and `sbin`
-directories from the effective `PATH`. Managed commands have no network
-access in this mode. `HOME` and `XDG_*` are preserved as environment
-variables. User-entered shell commands use ordinary user access.
+directories from the effective `PATH`. `HOME` and `XDG_*` are preserved as
+environment variables. User-entered shell commands use ordinary user access.
+
+Managed commands default to a private network namespace. Set
+`[terminal] allow_network = true` or start CAI with `--terminal-network full`
+to let them use host networking, including host localhost, inside the
+filesystem and process sandbox. `--terminal-network off` overrides the
+configured setting. Set this policy when starting the workspace owner and
+check the effective mode with `/status`. YOLO always uses host networking.
+In C, set `cai_terminal_tool_config.allow_network`. Lua Smith constructors
+accept `terminal_allow_network = true`. Provider requests use CAI's own
+network connection.
+
 Provider policy diagnostics use the active file access policy for their tools.
 [Tools](tools.md) · [Provider policy diagnostics](providers.md#provider-policy-diagnostics)
 

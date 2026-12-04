@@ -23,7 +23,8 @@ int cai_exec_terminal_bwrap_prepare(const char *path, const char *workspace,
                                     const char *workdir, const char *shell,
                                     const char *command, const char *search,
                                     int root_fd, int workdir_fd,
-                                    cai_exec_launch *launch, cai_error *error);
+                                    int allow_network, cai_exec_launch *launch,
+                                    cai_error *error);
 #endif
 
 #endif

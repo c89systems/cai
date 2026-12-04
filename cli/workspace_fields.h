@@ -74,6 +74,7 @@
   X("plugins", "enabled", plugins, 'b') \
   X("agent", "web_search", web_search, 'b') \
   X("agent", "terminal", terminal, 'b') \
+  X("terminal", "allow_network", terminal_allow_network, 'b') \
   X("agent", "image_generation", image_generation, 'b') \
   X("agent", "review_subagent", review_subagent, 'b') \
   X("agent", "codex_agents_md", codex_agents_md, 'b') \

@@ -157,6 +157,9 @@ typedef struct cai_terminal_tool_config {
   /** Wait for completion/cancellation regardless of model-requested yields.
    * Default zero permits yielding. Captured separately for each tool wait. */
   int foreground;
+  /** Linux sandbox network policy. Zero isolates the network, including
+   * host loopback. Nonzero shares the host network with sandboxed commands. */
+  int allow_network;
 } cai_terminal_tool_config;
 
 /**

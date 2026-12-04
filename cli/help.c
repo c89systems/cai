@@ -347,6 +347,8 @@ static const cai_app_option options[] = {
      "Hosted image generation (default on)", 0, 1},
     {"--terminal", '\0', CAI_APP_FLAG, NULL, "Terminal tools (default on)", 0,
      1},
+    {"--terminal-network", '\0', CAI_APP_STRING, "off|full",
+     "Network access for sandboxed Linux commands (default off)", 0, 0},
     {"--foreground", '\0', CAI_APP_FLAG, NULL,
      "Wait for command completion or cancellation", 0, 1},
     {"--background", '\0', CAI_APP_FLAG, NULL,

@@ -58,4 +58,19 @@ for _, settings in ipairs({{yield_time_ms=0}, {yield_time_ms=25},
          ((settings.foreground or settings.yield_time_ms == 0) and 0 or 25))
   runtime:close()
 end
+if arg[3] == "full" then
+  runtime = assert(client:new_smith_runtime {
+    workspace_directory=work, terminal_allow_network=true, foreground=true,
+    disable_default_session_store=true, disable_chrome=true,
+    disable_web_search=true, model="gpt-6-luna"
+  })
+  assert(runtime:submit("Reach a host service inside the terminal sandbox"))
+  for _=1,100 do
+    local state = assert(runtime:pump(100))
+    assert(state ~= "failed", "Sandboxed Lua network turn failed")
+    if state == "completed" then break end
+  end
+  assert(runtime:state() == "completed")
+  runtime:close()
+end
 client:close()

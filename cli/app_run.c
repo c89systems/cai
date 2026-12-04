@@ -1999,6 +1999,7 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     config.plugins = state->services->plugins;
   terminal.default_yield_time_ms = state->options.yield_time_ms;
   terminal.foreground = state->options.foreground;
+  terminal.allow_network = state->options.terminal_allow_network;
   if (state->suppress_replay) {
     /* A live catalog change must restore the current commit settings,
      * rather than reapply the invocation's original explicit overrides. */
@@ -4554,6 +4555,14 @@ static int cli_handle_command(cli_state *state, const char *line,
              has_pending_yolo ? "| Pending execution mode | " : "",
              has_pending_yolo ? (pending_yolo ? "YOLO" : "Restricted") : "",
              has_pending_yolo ? " (queued) |\n" : "");
+#if defined(__linux__)
+    if (state->options.terminal) {
+      size_t used = strlen(policy_row);
+      snprintf(policy_row + used, sizeof(policy_row) - used,
+               "| Terminal network | %s |\n",
+               yolo || state->options.terminal_allow_network ? "Full" : "Off");
+    }
+#endif
     if (state->pouch.active_agent_name[0] != '\0')
       snprintf(agent_row, sizeof(agent_row),
                "| Agent | `%s` |\n| Agent revision | `%s` |\n",

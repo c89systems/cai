@@ -61,6 +61,7 @@ reject paths.clipboard_dir --clipboard-dir "$root/other-clipboard"
 reject paths.export_dir --export-dir "$root/other-exports"
 reject agent.shell_context_max_lines --shell-context-max-lines 19
 reject agent.shell_context_max_bytes --shell-context-max-bytes 4096
+reject terminal.allow_network --terminal-network full
 reject messaging.ack_timeout_ms --message-ack-timeout-ms 17
 reject messaging.delay_seconds --message-delay-seconds 17
 [[ ! -e "$root/other-clipboard" && ! -e "$root/other-exports" ]]
@@ -69,7 +70,7 @@ reject paths.config --config "$root/other.ini"
 # Same canonical config, matching explicit values, and frontend-only theme
 # changes must remain valid. No failed attempt may have submitted startup text.
 terminal_start --config "$root/config/cai/config.ini" --state-dir "$root/state/cai" --no-plugins --theme gruvbox \
-  --shell-context-max-lines 5000 --shell-context-max-bytes 4194304 \
+  --shell-context-max-lines 5000 --shell-context-max-bytes 4194304 --terminal-network off \
   --message-ack-timeout-ms 300000 --clipboard-dir "$root/cache/cai/clipboard" \
   --export-dir "$root/data/cai/exports"
 send '/status\r'; expect 'Session ID'

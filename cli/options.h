@@ -178,6 +178,7 @@ typedef struct cai_cli_options {
   int review_uncommitted;
   int image_generation;
   int terminal;
+  int terminal_allow_network;
   int foreground;
   long yield_time_ms;
   int yolo;

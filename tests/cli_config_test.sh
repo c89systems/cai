@@ -9,6 +9,7 @@ run --dump-config; ok; [[ ! -e "$config" && ! -e "$root/state" && ! -e "$root/ca
 contains "$root/stdout" '## Configuration.'
 contains "$root/stdout" '# prompt_history_limit = 200'
 contains "$root/stdout" '# eager = false'
+contains "$root/stdout" '# allow_network = false'
 absent "$root/stdout" '# lazy ='
 contains "$root/stdout" '# conversation_retention_days = 30'
 absent "$root/stdout" history_dir

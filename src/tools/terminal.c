@@ -278,6 +278,7 @@ typedef struct cai_terminal_manager {
   char *shell_path;
 #if defined(__linux__)
   char bwrap_path[PATH_MAX];
+  int allow_network;
 #endif
   char **environment;
   cai_environment *source_environment;
@@ -960,6 +961,9 @@ static int cai_terminal_manager_new(const cai_terminal_tool_config *config,
   manager->root_fd = -1;
   manager->yolo = config->yolo;
   manager->foreground = config->foreground;
+#if defined(__linux__)
+  manager->allow_network = config->allow_network;
+#endif
   manager->root_path = cai_strdup(NULL, config->yolo ? "/" : resolved);
   if (manager->root_path != NULL) {
     manager->root_fd = open(manager->root_path,
@@ -1704,7 +1708,7 @@ static int cai_terminal_exec_callback(void *value, const void *params,
       rc = cai_exec_terminal_bwrap_prepare(
           manager->bwrap_path, manager->root_path, workdir, manager->shell_path,
           args->cmd, cai_environment_get(manager->source_environment, "PATH"),
-          sandbox_root, sandbox_workdir, launch, error);
+          sandbox_root, sandbox_workdir, manager->allow_network, launch, error);
       sandbox_argv = launch->argv;
     }
   }

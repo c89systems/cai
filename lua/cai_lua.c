@@ -3024,8 +3024,8 @@ static int cai_lua_client_list_models(lua_State *L) {
   return 1;
 }
 
-static void cai_lua_terminal_wait_config(lua_State *L, int index,
-                                         cai_terminal_tool_config *config) {
+static void cai_lua_terminal_config(lua_State *L, int index,
+                                    cai_terminal_tool_config *config) {
   long long interval = cai_lua_opt_ll_field(L, index, "yield_time_ms",
                                             CAI_TERMINAL_DEFAULT_YIELD_TIME_MS);
   luaL_argcheck(L, interval >= 0LL && interval <= 30000LL, index,
@@ -3035,6 +3035,8 @@ static void cai_lua_terminal_wait_config(lua_State *L, int index,
       interval == 0LL || cai_lua_opt_bool_field(L, index, "foreground", 0);
   config->default_yield_time_ms =
       interval != 0LL ? (long)interval : CAI_TERMINAL_DEFAULT_YIELD_TIME_MS;
+  config->allow_network =
+      cai_lua_opt_bool_field(L, index, "terminal_allow_network", 0);
 }
 
 static int cai_lua_client_new_smith_agent(lua_State *L) {
@@ -3109,7 +3111,7 @@ static int cai_lua_client_new_smith_agent(lua_State *L) {
       cai_lua_opt_string_field(L, 2, "developer_instructions_extension", NULL);
   config.disable_terminal = cai_lua_opt_int_field(L, 2, "disable_terminal", 0);
   config.yolo = cai_lua_opt_bool_field(L, 2, "yolo", 0);
-  cai_lua_terminal_wait_config(L, 2, &terminal);
+  cai_lua_terminal_config(L, 2, &terminal);
   config.terminal_tool_config = &terminal;
   config.image_directory =
       cai_lua_opt_string_field(L, 2, "image_directory", NULL);
@@ -3833,7 +3835,7 @@ static int cai_lua_client_new_smith_runtime_common(lua_State *L,
   config.enable_image_generation =
       cai_lua_opt_bool_field(L, 2, "enable_image_generation", 0);
   config.disable_terminal = cai_lua_opt_bool_field(L, 2, "disable_terminal", 0);
-  cai_lua_terminal_wait_config(L, 2, &terminal);
+  cai_lua_terminal_config(L, 2, &terminal);
   config.terminal_tool_config = &terminal;
   config.yolo = cai_lua_opt_bool_field(L, 2, "yolo", 0);
   config.disable_web_search =

@@ -733,6 +733,17 @@ static int cli_read_options(int argc, char *const *argv,
         options->review_theme_offset = offset;
       continue;
     }
+    if (strcmp(flag, "--terminal-network") == 0) {
+      if (++i >= argc ||
+          (strcmp(argv[i], "off") != 0 && strcmp(argv[i], "full") != 0)) {
+        cai_cli_option_error(options, "%s requires off or full", flag);
+        return -1;
+      }
+      options->terminal_allow_network = strcmp(argv[i], "full") == 0;
+      cai_cli_options_mark_owner(
+          options, offsetof(cai_cli_options, terminal_allow_network));
+      continue;
+    }
     if (strcmp(flag, "--background") == 0 ||
         strcmp(flag, "--no-background") == 0) {
       int foreground = strcmp(flag, "--no-background") == 0;

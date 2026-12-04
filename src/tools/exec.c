@@ -1201,15 +1201,17 @@ int cai_exec_terminal_bwrap_prepare(const char *path, const char *workspace,
                                     const char *workdir, const char *shell,
                                     const char *command, const char *search,
                                     int root_fd, int workdir_fd,
-                                    cai_exec_launch *launch, cai_error *error) {
+                                    int allow_network, cai_exec_launch *launch,
+                                    cai_error *error) {
   size_t count;
 
   snprintf(launch->root_fd, sizeof(launch->root_fd), "%d", root_fd);
   snprintf(launch->workdir_fd, sizeof(launch->workdir_fd), "%d", workdir_fd);
   if (cai_exec_build_bwrap_argv(
-          workspace, workdir, shell, command, path, 0, 0, launch->root_fd,
-          workdir_fd >= 0 ? launch->workdir_fd : NULL, search, launch->argv,
-          sizeof(launch->argv) / sizeof(launch->argv[0]), launch->dirs, &count,
+          workspace, workdir, shell, command, path, 0, allow_network,
+          launch->root_fd, workdir_fd >= 0 ? launch->workdir_fd : NULL, search,
+          launch->argv, sizeof(launch->argv) / sizeof(launch->argv[0]),
+          launch->dirs, &count,
           sizeof(launch->dirs) / sizeof(launch->dirs[0])) != 0)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "terminal bubblewrap argument list is too large");

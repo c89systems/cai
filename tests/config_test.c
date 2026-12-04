@@ -406,6 +406,7 @@ int main(int argc, char **argv) {
       "reasoning_effort=high\nterminal=false\n[review]\nallowed_models="
       "one\nallowed_models=two\n"
       "[response]\nmax_output_tokens=123\n[terminal]\noutput_max_bytes=4096\n"
+      "allow_network=true\n"
       "[env]\nCAI_TEST_CONFIG_VALUE=\"secret-DO-NOT-LOG\\nline\"\n"
       "[mcp.team]\nendpoint=http://127.0.0.1:1/mcp\n"
       "enabled=true\neager=false\n[mcp.other]\nenabled=false\neager=true\n";
@@ -437,6 +438,7 @@ int main(int argc, char **argv) {
       "[client]\nprovider=\"\"",
       "[response]\nsession_continuity=\"\"",
       "[response]\ncompact_threshold_percent=101",
+      "[terminal]\nallow_network=relay",
       "[env]\nCAI_TEST_CONFIG_VALUE=one\nCAI_TEST_CONFIG_VALUE=two"};
   assert(argc == 2);
   if (getenv("CAI_TEST_CONFIG_LOCALE") != NULL) {
@@ -477,7 +479,7 @@ int main(int argc, char **argv) {
          agent.max_output_tokens == 123);
   memset(&terminal, 0, sizeof(terminal));
   assert(config->apply_terminal(config, &terminal, &error) == CAI_OK &&
-         terminal.output_max_bytes == 4096U);
+         terminal.output_max_bytes == 4096U && terminal.allow_network);
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
     assert(load(config, invalid[i], 1U, 0, &error) == CAI_ERR_INVALID);
     assert(strstr(error.message, "sample.ini:") != NULL &&

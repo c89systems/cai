@@ -1378,6 +1378,8 @@ static int cai_cli_configure_at_with_scratch(
       cfg, "agent", "image_generation", scratch->defaults.image_generation);
   scratch->defaults.terminal =
       cai_config_get_bool(cfg, "agent", "terminal", scratch->defaults.terminal);
+  scratch->defaults.terminal_allow_network =
+      cai_config_get_bool(cfg, "terminal", "allow_network", 0);
   scratch->defaults.foreground =
       cai_config_get_bool(cfg, "terminal", "foreground", 0);
   {

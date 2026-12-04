@@ -64,6 +64,60 @@ for mode in false true; do
   fi
 done
 if [[ $(uname -s) == Linux ]]; then
+  # Test a host service over real HTTP and check that sharing the network
+  # still denies host filesystem access and filters the shell environment.
+  rm "$root/terminal-created" "$HOME/.local/bin/created"
+  printf '[terminal]\nallow_network = true\n' >"$root/network.ini"
+  for case_name in full config_full config_override_off; do
+    args=(--no-yolo)
+    if [[ $case_name == full ]]; then
+      args+=(--terminal-network full)
+    else
+      args+=(--config "$root/network.ini")
+      if [[ $case_name == config_override_off ]]; then
+        args+=(--terminal-network off)
+      fi
+    fi
+    route="/terminal-network-$case_name"
+    network_command="$command; curl --noproxy '*' -fsS --max-time 2 'http://localhost:$(cat "$root/peer/port")$route'"
+    plan "$(jq -n --arg cmd "$network_command" '{plan:[
+      {tool:"exec_command",arguments:{cmd:$cmd,yield_time_ms:3000}},
+      "NETWORK CHECK DONE"]}')"
+    # An explicit INI seeds a fresh agent repository.
+    XDG_STATE_HOME="$root/net-state-$case_name" run -Nni 'Check terminal networking' "${args[@]}"; ok
+    [[ $(stdout_text) == 'NETWORK CHECK DONE' ]]
+    tail -1 "$root/peer/requests.jsonl" >"$root/request"
+    contains "$root/request" 'SECRET=unset'
+    absent "$root/request" TERMINAL_OUTSIDE_FILE
+    [[ ! -e "$root/terminal-created" && ! -e "$HOME/.local/bin/created" ]]
+    [[ -f "$work/workspace-created" ]]
+    rm "$work/workspace-created"
+    if [[ $case_name == config_override_off ]]; then
+      absent "$root/peer/gets" "$route"
+      absent "$root/request" "NET_NS=$network_namespace"
+    else
+      contains "$root/peer/gets" "$route"
+      contains "$root/request" "NET_NS=$network_namespace"
+    fi
+  done
+  before=$(requests)
+  run -Nni 'Reject an unsupported network policy' --terminal-network relay; bad
+  has "$root/stderr" '--terminal-network requires off or full'
+  [[ $(requests) == "$before" ]]
+
+  terminal_start -N --runtime-dir "$root/run" --no-yolo --terminal-network full
+  send '/status\r'; expect 'Terminal network'; expect_table 2 Full
+  send '/yolo on\r'; expect 'YOLO enabled'
+  send '/yolo off\r'; expect 'YOLO disabled'
+  send '/status\r'; expect_table 2 Restricted; expect_table 2 Full
+  network_command="curl --noproxy '*' -fsS --max-time 2 'http://localhost:$(cat "$root/peer/port")/after-yolo'"
+  plan "$(jq -n --arg cmd "$network_command" '{plan:[
+    {tool:"exec_command",arguments:{cmd:$cmd,yield_time_ms:3000}},
+    "AFTER YOLO DONE"]}')"
+  prompt 'Check networking after turning off YOLO' 'AFTER YOLO DONE'
+  contains "$root/peer/gets" /after-yolo
+  terminal_close
+
   export CAI_BWRAP_PATH="$root/missing-bwrap"
   before=$(requests)
   run -Nni 'Must fail before requesting a turn' --no-yolo; bad
