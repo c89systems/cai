@@ -121,7 +121,7 @@ static const cai_config_field globals[] = {
      "Codex authentication, which falls outside OpenAI's official support "
      "when used by independent clients. Continued availability is uncertain. "
      "Users who choose it assume that risk.",
-     "chatgpt|openai|openrouter|berget|custom", 0U},
+     "siwc|chatgpt|openai|openrouter|berget|custom", 0U},
     {"review", "allowed_models", CAI_CONFIG_STRINGS, NULL,
      "Permitted reviewer model overrides; repeat the key.", NULL, 0U},
     {"review", "allowed_reasoning_efforts", CAI_CONFIG_STRINGS, NULL,

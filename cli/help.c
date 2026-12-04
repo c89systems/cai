@@ -235,7 +235,7 @@ static const cai_app_option options[] = {
     {"--lockd-client-pem", '\0', CAI_APP_STRING, "FILE",
      "Remote lockd mTLS PEM bundle", 0, 0},
     {"--provider", 'p', CAI_APP_STRING, "NAME",
-     "chatgpt|openai|openrouter|berget|custom", 0, 0},
+     "siwc|chatgpt|openai|openrouter|berget|custom", 0, 0},
     {"--endpoint", '\0', CAI_APP_STRING, "URL", "Custom provider API base URL",
      0, 0},
     {"--api-key-env", '\0', CAI_APP_STRING, "NAME",

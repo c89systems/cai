@@ -51,7 +51,7 @@ void cai_cli_options_init(cai_cli_options *options) {
   options->environment_prefix[i] = '\0';
   snprintf(options->default_api_key_env, sizeof(options->default_api_key_env),
            "%sAPI_KEY", options->environment_prefix);
-  options->provider = "chatgpt";
+  options->provider = "siwc";
   options->model = CAI_MODEL_GPT_6_LUNA;
   options->reasoning_effort = "medium";
   options->normal_reasoning_effort = "medium";
@@ -1075,8 +1075,8 @@ int cai_cli_store_name_valid(const char *name) {
 }
 
 int cai_cli_validate_options(cai_cli_options *options) {
-  static const char *const providers[] = {"chatgpt", "openai", "openrouter",
-                                          "berget",  "custom", NULL};
+  static const char *const providers[] = {
+      "siwc", "chatgpt", "openai", "openrouter", "berget", "custom", NULL};
   if ((options->agent_build != NULL) + (options->agent_make != NULL) +
               (options->agent_dump != NULL) +
               (options->agent_dump_all != NULL) +

@@ -1,14 +1,21 @@
 # Providers and authentication
 
-The default ChatGPT provider uses OAuth. `cai --login` saves login state in the
-selected stored agent. `--use NAME` selects a named agent for login.
-`--auth-json FILE` explicitly selects a file, and `--make DIR --from-auth-json
-FILE` imports an existing login into an agent. Native refresh updates the selected
-agent. [Stored agents](stored-agents.md)
+`cai --login` uses Sign in with ChatGPT (SIWC) by default. CAI registers
+its own client, saves credentials locally for the selected agent, and
+refreshes them as needed. Use `--use NAME --login` to sign in for a named
+agent. SIWC uses the Responses API and keeps conversation history in CAI.
+[SIWC plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
+
+With SIWC, CAI can select an available model from your account when the
+default model is unavailable. Local tools and delegated agents work through
+the streaming Responses API. OpenAI's SIWC preview limits hosted features,
+including image generation and Responses tool search.
+[SIWC preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 
 | Provider | Authentication |
 | --- | --- |
-| ChatGPT | Managed OAuth login or an explicitly selected login file |
+| SIWC (`siwc`) | Sign in with ChatGPT for eligible plans |
+| Codex-compatible ChatGPT (`chatgpt`) | `cai --provider chatgpt --login` or an explicitly selected login file |
 | OpenAI | `OPENAI_API_KEY` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | Berget | `BERGET_API_KEY` |
@@ -20,10 +27,11 @@ CAI's `chatgpt` provider uses the Codex authentication flow. Reusing Codex
 authentication, including its `auth.json`, in an independent client falls
 outside OpenAI's official support. Continued availability is uncertain,
 and users who choose this provider assume that risk.
-
-OpenAI documents Sign in with ChatGPT (SIWC) for open-source clients that
-register their own application and request permission to use an eligible
-ChatGPT plan. [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source)
+`--auth-json FILE` selects a login file for this provider, and
+`--make DIR --from-auth-json FILE` imports a login into a stored agent.
+Resume existing Codex-backed sessions with `--provider chatgpt`. After
+signing into SIWC, use `cai -N` to start a fresh session on the new provider.
+[Stored agents](stored-agents.md)
 
 ## MCP configuration credentials
 

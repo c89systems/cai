@@ -30,6 +30,7 @@
 #include "runtime_options.h"
 #include "session_commands.h"
 #include "shell.h"
+#include "siwc_path.h"
 #include "skills.h"
 #include "status.h"
 #include "stores.h"
@@ -85,12 +86,15 @@ typedef struct cli_agent_services {
   cai_context *context;
   cai_network_tools_config network_tools;
   cai_chatgpt_auth *auth;
+  cai_chatgpt_auth *siwc_auth;
   cai_cli_agent_auth agent_auth;
   cai_chatgpt_auth shared_auth;
+  cai_chatgpt_auth shared_siwc_auth;
   pthread_mutex_t auth_lock;
   int has_auth_lock;
   cai_client *client;
   cai_client *model_client;
+  char *siwc_default_model;
   pslog_logger *model_log;
   cai_client *quota_client;
   cai_plugins *plugins;
@@ -324,18 +328,24 @@ static void cli_diagnostic(cli_state *state, pslog_level level,
 static int cli_auth_token(cai_chatgpt_auth *auth, char **out,
                           cai_error *error) {
   cli_agent_services *services = auth->impl;
+  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
+                                   ? services->siwc_auth
+                                   : services->auth;
   int rc;
   pthread_mutex_lock(&services->auth_lock);
-  rc = services->auth->access_token(services->auth, out, error);
+  rc = receiver->access_token(receiver, out, error);
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
 
 static int cli_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
   cli_agent_services *services = auth->impl;
+  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
+                                   ? services->siwc_auth
+                                   : services->auth;
   int rc;
   pthread_mutex_lock(&services->auth_lock);
-  rc = services->auth->refresh(services->auth, error);
+  rc = receiver->refresh(receiver, error);
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
@@ -343,12 +353,14 @@ static int cli_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
 static int cli_auth_account(cai_chatgpt_auth *auth, char **out,
                             cai_error *error) {
   cli_agent_services *services = auth->impl;
+  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
+                                   ? services->siwc_auth
+                                   : services->auth;
   int rc;
   pthread_mutex_lock(&services->auth_lock);
   *out = NULL;
-  rc = services->auth->account_id != NULL
-           ? services->auth->account_id(services->auth, out, error)
-           : CAI_OK;
+  rc = receiver->account_id != NULL ? receiver->account_id(receiver, out, error)
+                                    : CAI_OK;
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
@@ -1714,6 +1726,8 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   const cai_blob_store *native_auth = NULL;
   const char *auth_file;
   char *metadata_json = NULL;
+  char *siwc_path = NULL;
+  int siwc = strcmp(state->options.provider, "siwc") == 0;
   int rc = CAI_OK;
   auth_file = state->options.auth_json;
   if (strcmp(state->options.provider, "chatgpt") == 0 ||
@@ -1771,7 +1785,20 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
       cai_error_init(error);
     }
   }
-  if (state->services->auth != NULL) {
+  if (siwc) {
+    rc = cai_cli_siwc_paths(state->normal_options.state_dir,
+                            state->options.source_agent_name, &siwc_path, NULL,
+                            error);
+    if (rc != CAI_OK)
+      goto done;
+    cai_chatgpt_auth_config_init(&auth_config);
+    auth_config.auth_json_path = siwc_path;
+    rc = cai_siwc_auth_open(&auth_config, &state->services->siwc_auth, error);
+    free(siwc_path);
+    if (rc != CAI_OK)
+      goto done;
+  }
+  if (state->services->auth != NULL || state->services->siwc_auth != NULL) {
     if (pthread_mutex_init(&state->services->auth_lock, NULL) != 0) {
       cai_cli_error(error, CAI_ERR_TRANSPORT, "initialize shared auth lock");
       goto done;
@@ -1781,6 +1808,7 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     state->services->shared_auth.refresh = cli_auth_refresh;
     state->services->shared_auth.account_id = cli_auth_account;
     state->services->shared_auth.impl = state->services;
+    state->services->shared_siwc_auth = state->services->shared_auth;
   }
   if (strcmp(state->options.provider, "chatgpt") == 0) {
     client_config.chatgpt_auth = &state->services->shared_auth;
@@ -1804,6 +1832,14 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     client_config.api_key_env = state->options.api_key_env;
   if (metadata_json != NULL)
     client_config.model_metadata_json = metadata_json;
+  if (siwc) {
+    client_config.chatgpt_auth = &state->services->shared_siwc_auth;
+    client_config.base_url = CAI_OPENAI_BASE_URL;
+    client_config.api_protocol = CAI_API_PROTOCOL_RESPONSES;
+    client_config.insecure_skip_verify = 0;
+    client_config.organization_id = NULL;
+    client_config.project_id = NULL;
+  }
   rc = cai_client_open(&client_config, &state->services->client, error);
   if (rc != CAI_OK) {
     goto done;
@@ -1823,6 +1859,25 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   rc = cai_client_open(&client_config, &state->services->model_client, error);
   if (rc != CAI_OK) {
     goto done;
+  }
+  if (siwc && !state->options.model_configured &&
+      !state->options.model_explicit) {
+    cai_model_catalog *catalog = NULL;
+    cai_error catalog_error;
+    cai_error_init(&catalog_error);
+    if (cai_client_list_models(state->services->model_client,
+                               CAI_MODEL_CATALOG_REFRESH_ONLINE_IF_UNCACHED,
+                               &catalog, &catalog_error) == CAI_OK &&
+        catalog->count > 0U &&
+        cai_model_catalog_find(catalog, state->options.model) == NULL) {
+      state->services->siwc_default_model = strdup(catalog->entries[0].slug);
+      if (state->services->siwc_default_model == NULL)
+        rc = cai_cli_error(error, CAI_ERR_NOMEM, "retain SIWC default model");
+    }
+    cai_model_catalog_close(catalog);
+    cai_error_cleanup(&catalog_error);
+    if (rc != CAI_OK)
+      goto done;
   }
   if (state->services->auth != NULL &&
       strcmp(state->options.provider, "chatgpt") == 0) {
@@ -1870,12 +1925,15 @@ static void cli_agent_services_close(cli_agent_services *services) {
     services->client->close(services->client);
   if (services->model_client != NULL)
     services->model_client->close(services->model_client);
+  free(services->siwc_default_model);
   if (services->model_log != NULL)
     services->model_log->destroy(services->model_log);
   if (services->quota_client != NULL)
     services->quota_client->close(services->quota_client);
   if (services->auth != NULL)
     services->auth->close(services->auth);
+  if (services->siwc_auth != NULL)
+    services->siwc_auth->close(services->siwc_auth);
   if (services->has_auth_lock)
     pthread_mutex_destroy(&services->auth_lock);
   cai_context_close(services->context);
@@ -1988,6 +2046,10 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     config.revgeo.response_spool_dir = state->temporary.private_dir;
   }
   cai_cli_apply_runtime_options(&state->options, &config, &preset, &skills);
+  if (strcmp(state->options.provider, "siwc") == 0)
+    config.enable_image_generation = 0;
+  if (state->services->siwc_default_model != NULL)
+    preset.default_model = state->services->siwc_default_model;
   config.workspace_approval_directory =
       state->workspace_approval_root[0] != '\0' ? state->workspace_approval_root
                                                 : NULL;

@@ -554,6 +554,8 @@ cai_sink_from_lc
 cai_sink_stderr
 cai_sink_stdout
 cai_sink_write
+cai_siwc_auth_open
+cai_siwc_login_start
 cai_skill_config_init
 cai_skill_metadata_close
 cai_skill_metadata_description

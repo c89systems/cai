@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -20,18 +22,31 @@
 
 #define CAI_AUTH_STORAGE_KEY_DEFAULT "auth.json"
 #define CAI_AUTH_STORAGE_MAX_BYTES (1024U * 1024U)
+#define CAI_SIWC_REGISTRATION_CLIENT "dynamic_agent_client"
+#define CAI_SIWC_RESOURCE "https://api.openai.com/v1"
+#define CAI_SIWC_TOKEN_PATH "/api/accounts/oauth/token"
+#define CAI_SIWC_PLAN_SCOPE "chatgpt.tokens.use.direct"
+#define CAI_SIWC_SCOPES                                                        \
+  "openid profile email offline_access resource.invoke " CAI_SIWC_PLAN_SCOPE
 
 typedef struct cai_auth_tokens_doc {
   char *id_token;
   char *access_token;
   char *refresh_token;
   char *account_id;
+  char *scope;
+  char *token_type;
+  long long expires_in;
+  int has_expires_in;
 } cai_auth_tokens_doc;
 
 typedef struct cai_auth_file_doc {
   char *auth_mode;
   cai_auth_tokens_doc tokens;
   char *last_refresh;
+  char *client_id;
+  long long expires_at;
+  int has_expires_at;
 } cai_auth_file_doc;
 
 typedef struct cai_auth_refresh_request_doc {
@@ -77,6 +92,9 @@ typedef struct cai_chatgpt_auth_impl {
   char *access_token;
   char *refresh_token;
   char *account_id;
+  char *scope;
+  long long expires_at;
+  int siwc;
 } cai_chatgpt_auth_impl;
 
 typedef struct cai_chatgpt_login_impl {
@@ -101,6 +119,10 @@ typedef struct cai_chatgpt_login_impl {
   struct pslog_logger *logger;
   int logger_disabled;
   int completed;
+  char *host_id;
+  char *nonce;
+  char *subject;
+  int siwc;
 } cai_chatgpt_login_impl;
 
 static cai_chatgpt_auth_impl *
@@ -138,7 +160,12 @@ static const lonejson_field cai_auth_tokens_fields[] = {
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_tokens_doc, refresh_token,
                                           "refresh_token"),
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_tokens_doc, account_id,
-                                          "account_id")};
+                                          "account_id"),
+    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_tokens_doc, scope, "scope"),
+    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_tokens_doc, token_type,
+                                          "token_type"),
+    LONEJSON_FIELD_I64_PRESENT(cai_auth_tokens_doc, expires_in, has_expires_in,
+                               "expires_in")};
 LONEJSON_MAP_DEFINE(cai_auth_tokens_map, cai_auth_tokens_doc,
                     cai_auth_tokens_fields);
 
@@ -148,7 +175,11 @@ static const lonejson_field cai_auth_file_fields[] = {
     LONEJSON_FIELD_OBJECT(cai_auth_file_doc, tokens, "tokens",
                           &cai_auth_tokens_map),
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_file_doc, last_refresh,
-                                          "last_refresh")};
+                                          "last_refresh"),
+    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_auth_file_doc, client_id,
+                                          "client_id"),
+    LONEJSON_FIELD_I64_PRESENT(cai_auth_file_doc, expires_at, has_expires_at,
+                               "expires_at")};
 LONEJSON_MAP_DEFINE(cai_auth_file_map, cai_auth_file_doc, cai_auth_file_fields);
 
 static const lonejson_field cai_auth_refresh_request_fields[] = {
@@ -260,7 +291,8 @@ static size_t cai_auth_curl_write(char *ptr, size_t size, size_t nmemb,
 
   buffer = (cai_auth_buffer *)userdata;
   count = size * nmemb;
-  if (size != 0U && count / size != nmemb) {
+  if ((size != 0U && count / size != nmemb) ||
+      count > CAI_AUTH_STORAGE_MAX_BYTES - buffer->length) {
     return 0U;
   }
   lonejson_error_init(&json_error);
@@ -385,7 +417,8 @@ int cai_chatgpt_auth_default_path(char **out, cai_error *error) {
   return rc;
 }
 
-static int cai_auth_read_file(const char *path, char **out, cai_error *error) {
+static int cai_auth_read_file(const char *path, int private_file, char **out,
+                              cai_error *error) {
   FILE *fp;
   char *data;
   long size;
@@ -396,7 +429,22 @@ static int cai_auth_read_file(const char *path, char **out, cai_error *error) {
                          "auth JSON path and output are required");
   }
   *out = NULL;
-  fp = fopen(path, "rb");
+  if (private_file) {
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+      return cai_set_error(error, CAI_ERR_TRANSPORT, "cannot open SIWC state");
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+        info.st_uid != geteuid() || (info.st_mode & 077U) != 0U) {
+      close(fd);
+      return cai_set_error(error, CAI_ERR_INVALID,
+                           "SIWC credentials require a private, owned file");
+    }
+    fp = fdopen(fd, "rb");
+    if (fp == NULL)
+      close(fd);
+  } else
+    fp = fopen(path, "rb");
   if (fp == NULL) {
     return cai_set_error(error, CAI_ERR_TRANSPORT, "failed to open auth JSON");
   }
@@ -405,7 +453,7 @@ static int cai_auth_read_file(const char *path, char **out, cai_error *error) {
     return cai_set_error(error, CAI_ERR_TRANSPORT, "failed to seek auth JSON");
   }
   size = ftell(fp);
-  if (size < 0L) {
+  if (size < 0L || size > (long)CAI_AUTH_STORAGE_MAX_BYTES) {
     fclose(fp);
     return cai_set_error(error, CAI_ERR_TRANSPORT, "failed to size auth JSON");
   }
@@ -428,6 +476,37 @@ static int cai_auth_read_file(const char *path, char **out, cai_error *error) {
   data[read_count] = '\0';
   *out = data;
   return CAI_OK;
+}
+
+static int cai_siwc_private_file(const char *path, int *exists,
+                                 cai_error *error) {
+  struct stat info;
+
+  *exists = 0;
+  if (lstat(path, &info) == 0) {
+    if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+        (info.st_mode & 077U) != 0U)
+      return cai_set_error(error, CAI_ERR_INVALID,
+                           "SIWC credentials require a private, owned file");
+    *exists = 1;
+    return CAI_OK;
+  }
+  return errno == ENOENT ? CAI_OK
+                         : cai_set_error_detail(error, CAI_ERR_TRANSPORT,
+                                                "inspect SIWC credential file",
+                                                strerror(errno));
+}
+
+static int cai_siwc_has_plan_scope(const char *scope) {
+  while (scope != NULL && *scope != '\0') {
+    size_t length = strcspn(scope, " ");
+    if (length == sizeof(CAI_SIWC_PLAN_SCOPE) - 1U &&
+        strncmp(scope, CAI_SIWC_PLAN_SCOPE, length) == 0)
+      return 1;
+    scope += length;
+    scope += strspn(scope, " ");
+  }
+  return 0;
 }
 
 static int cai_auth_read_storage(const cai_blob_store *storage, const char *key,
@@ -1001,7 +1080,7 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
   char *json;
   lonejson_error json_error;
   lonejson_status status;
-  int rc;
+  int rc, exists;
 
   json = NULL;
   memset(doc, 0, sizeof(*doc));
@@ -1010,10 +1089,18 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
     return cai_set_error_detail(error, CAI_ERR_NOMEM,
                                 "initialize authentication record",
                                 json_error.message);
+  if (auth->siwc) {
+    rc = cai_siwc_private_file(auth->auth_json_path, &exists, error);
+    if (rc != CAI_OK)
+      return rc;
+    if (!exists)
+      return cai_set_error(error, CAI_ERR_INVALID,
+                           "selected agent has no SIWC login. Run cai --login");
+  }
   rc = auth->has_storage
            ? cai_auth_read_storage(&auth->storage, auth->storage_key, &json,
                                    error)
-           : cai_auth_read_file(auth->auth_json_path, &json, error);
+           : cai_auth_read_file(auth->auth_json_path, auth->siwc, &json, error);
   if (rc != CAI_OK) {
     return rc;
   }
@@ -1023,14 +1110,25 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
   cai_auth_secure_clear(json);
   cai_free_mem(NULL, json);
   if (status != LONEJSON_STATUS_OK) {
+    if (auth->siwc)
+      return cai_set_error(error, CAI_ERR_PROTOCOL,
+                           "invalid saved SIWC credentials");
     return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
                                 "failed to parse auth JSON",
                                 json_error.message);
   }
-  if (doc->auth_mode == NULL || strcmp(doc->auth_mode, "chatgpt") != 0 ||
+  if (!cai_auth_secret_equal(doc->auth_mode, auth->siwc ? "siwc" : "chatgpt") ||
       doc->tokens.access_token == NULL || doc->tokens.refresh_token == NULL) {
     return cai_set_error(error, CAI_ERR_INVALID,
                          "auth JSON does not contain ChatGPT tokens");
+  }
+  if (auth->siwc) {
+    if (doc->client_id == NULL || strncmp(doc->client_id, "oaiapp_", 7U) != 0 ||
+        doc->tokens.account_id == NULL || !doc->has_expires_at ||
+        !cai_siwc_has_plan_scope(doc->tokens.scope))
+      return cai_set_error(error, CAI_ERR_INVALID,
+                           "incomplete SIWC plan credentials");
+    return CAI_OK;
   }
   return cai_auth_complete_account_id(&doc->tokens, error);
 }
@@ -1053,6 +1151,15 @@ static int cai_chatgpt_auth_apply_doc(cai_chatgpt_auth_impl *auth,
   if (rc == CAI_OK) {
     rc = cai_auth_replace_secret(&auth->allocator, &auth->account_id,
                                  doc->tokens.account_id, error);
+  }
+  if (rc == CAI_OK && auth->siwc) {
+    rc = cai_auth_replace_secret(&auth->allocator, &auth->scope,
+                                 doc->tokens.scope, error);
+    if (rc == CAI_OK)
+      rc = cai_auth_replace_secret(&auth->allocator, &auth->client_id,
+                                   doc->client_id, error);
+    if (rc == CAI_OK)
+      auth->expires_at = doc->expires_at;
   }
   return rc;
 }
@@ -1090,10 +1197,13 @@ static int cai_chatgpt_auth_reload_changed(cai_chatgpt_auth_impl *auth,
       !cai_auth_secret_equal(auth->id_token, doc.tokens.id_token) ||
       !cai_auth_secret_equal(auth->access_token, doc.tokens.access_token) ||
       !cai_auth_secret_equal(auth->refresh_token, doc.tokens.refresh_token) ||
-      !cai_auth_secret_equal(auth->account_id, doc.tokens.account_id);
-  if (changed && auth->account_id != NULL &&
-      (doc.tokens.account_id == NULL ||
-       strcmp(auth->account_id, doc.tokens.account_id) != 0)) {
+      !cai_auth_secret_equal(auth->account_id, doc.tokens.account_id) ||
+      (auth->siwc && (auth->expires_at != doc.expires_at ||
+                      !cai_auth_secret_equal(auth->scope, doc.tokens.scope)));
+  if ((auth->siwc && !cai_auth_secret_equal(auth->client_id, doc.client_id)) ||
+      (changed && auth->account_id != NULL &&
+       (doc.tokens.account_id == NULL ||
+        strcmp(auth->account_id, doc.tokens.account_id) != 0))) {
     CAI_LJ->cleanup(CAI_LJ, &cai_auth_file_map, &doc, NULL);
     return cai_set_error(error, CAI_ERR_INVALID,
                          "auth JSON changed to a different ChatGPT account");
@@ -1108,8 +1218,8 @@ static int cai_chatgpt_auth_reload_changed(cai_chatgpt_auth_impl *auth,
   return rc;
 }
 
-int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
-                          cai_chatgpt_auth **out, cai_error *error) {
+static int cai_auth_open(const cai_chatgpt_auth_config *config, int siwc,
+                         cai_chatgpt_auth **out, cai_error *error) {
   cai_chatgpt_auth_config defaults;
   const cai_chatgpt_auth_config *effective;
   cai_chatgpt_auth *auth;
@@ -1136,6 +1246,10 @@ int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
                          "custom allocator requires malloc, realloc, and free");
   }
   auth_json_path = effective->auth_json_path;
+  if (siwc && (effective->storage != NULL || auth_json_path == NULL ||
+               auth_json_path[0] != '/'))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "SIWC requires an absolute local credential file");
   if (effective->storage != NULL && auth_json_path != NULL &&
       auth_json_path[0] != '\0') {
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -1180,6 +1294,7 @@ int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
   memset(impl, 0, sizeof(*impl));
   auth->impl = impl;
   impl->allocator = effective->allocator;
+  impl->siwc = siwc;
   impl->has_storage = effective->storage != NULL ? 1 : 0;
   if (impl->has_storage) {
     impl->storage = *effective->storage;
@@ -1230,6 +1345,16 @@ int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
   return CAI_OK;
 }
 
+int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
+                          cai_chatgpt_auth **out, cai_error *error) {
+  return cai_auth_open(config, 0, out, error);
+}
+
+int cai_siwc_auth_open(const cai_chatgpt_auth_config *config,
+                       cai_chatgpt_auth **out, cai_error *error) {
+  return cai_auth_open(config, 1, out, error);
+}
+
 static int cai_chatgpt_auth_should_refresh(cai_chatgpt_auth_impl *auth,
                                            cai_error *error) {
   long long exp;
@@ -1238,7 +1363,9 @@ static int cai_chatgpt_auth_should_refresh(cai_chatgpt_auth_impl *auth,
   if (auth == NULL || auth->access_token == NULL) {
     return 1;
   }
-  if (cai_auth_jwt_exp(auth->access_token, &exp, error) != CAI_OK) {
+  if (auth->siwc) {
+    exp = auth->expires_at;
+  } else if (cai_auth_jwt_exp(auth->access_token, &exp, error) != CAI_OK) {
     cai_error_cleanup(error);
     return 1;
   }
@@ -1532,10 +1659,12 @@ static int cai_auth_http_post(cai_allocator *allocator, const char *url,
   }
   curl_easy_setopt(curl, CURLOPT_URL, url);
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-  curl_easy_setopt(curl, CURLOPT_POST, 1L);
-  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body_text);
-  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
-                   (curl_off_t)strlen(body_text));
+  if (body_text != NULL) {
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body_text);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+                     (curl_off_t)strlen(body_text));
+  }
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, cai_auth_curl_write);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -1573,6 +1702,8 @@ static int cai_auth_http_post_json(cai_chatgpt_auth_impl *auth, const char *url,
                             auth->ca_path, out_json, out_status, error);
 }
 
+#include "cai_siwc_identity.inc"
+
 static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
                                  cai_error *error) {
   cai_auth_file_doc doc;
@@ -1584,7 +1715,7 @@ static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
   int rc;
 
   memset(&doc, 0, sizeof(doc));
-  mode = cai_strdup(NULL, "chatgpt");
+  mode = cai_strdup(NULL, auth->siwc ? "siwc" : "chatgpt");
   if (mode == NULL) {
     return cai_set_error(error, CAI_ERR_NOMEM, "failed to allocate auth mode");
   }
@@ -1600,6 +1731,12 @@ static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
   doc.tokens.refresh_token = auth->refresh_token;
   doc.tokens.account_id = auth->account_id;
   doc.last_refresh = refreshed_at;
+  if (auth->siwc) {
+    doc.client_id = auth->client_id;
+    doc.expires_at = auth->expires_at;
+    doc.has_expires_at = 1;
+    doc.tokens.scope = auth->scope;
+  }
   json = NULL;
   rc = cai_auth_serialize_cstr(&cai_auth_file_map, &doc, &json, error);
   if (rc == CAI_OK) {
@@ -1611,6 +1748,134 @@ static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
   cai_auth_secure_clear(json);
   cai_free_mem(NULL, json);
   cai_free_mem(NULL, mode);
+  return rc;
+}
+
+static int cai_auth_append_form_param(cai_auth_buffer *, const char *,
+                                      const char *, int *, cai_error *);
+
+static int cai_siwc_lock(const char *path, int *out, cai_error *error) {
+  char *lock_path;
+  struct stat info;
+  int fd, rc;
+
+  *out = -1;
+  rc = cai_auth_mkdirs_for_file(path, error);
+  if (rc != CAI_OK)
+    return rc;
+  lock_path = cai_alloc(NULL, strlen(path) + sizeof(".lock"));
+  if (lock_path == NULL)
+    return cai_set_error(error, CAI_ERR_NOMEM, "allocate SIWC lock path");
+  strcpy(lock_path, path);
+  strcat(lock_path, ".lock");
+  fd = open(lock_path, O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_RDWR, 0600);
+  cai_free_mem(NULL, lock_path);
+  if (fd < 0)
+    return cai_set_error_detail(error, CAI_ERR_TRANSPORT, "open SIWC lock",
+                                strerror(errno));
+  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+      info.st_uid != geteuid() || (info.st_mode & 077U) != 0U) {
+    close(fd);
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "SIWC lock must be private and owned");
+  }
+  do {
+    rc = flock(fd, LOCK_EX);
+  } while (rc != 0 && errno == EINTR);
+  if (rc != 0) {
+    close(fd);
+    return cai_set_error(error, CAI_ERR_TRANSPORT,
+                         "acquire SIWC credential lock");
+  }
+  *out = fd;
+  return CAI_OK;
+}
+
+static int cai_siwc_token_response(const char *json, const char *prior_scope,
+                                   cai_auth_tokens_doc *token, long long *exp,
+                                   cai_error *error) {
+  long long now = (long long)time(NULL);
+  int rc = cai_siwc_json(&cai_auth_tokens_map, token, json, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (token->access_token == NULL || token->access_token[0] == '\0' ||
+      strcspn(token->access_token, "\r\n\t ") != strlen(token->access_token) ||
+      token->refresh_token == NULL || token->refresh_token[0] == '\0' ||
+      token->token_type == NULL ||
+      strcasecmp(token->token_type, "Bearer") != 0 || !token->has_expires_in ||
+      token->expires_in <= 0 || token->expires_in > 86400 || now < 0)
+    return cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "incomplete SIWC token response");
+  if (!cai_siwc_has_plan_scope(token->scope != NULL ? token->scope
+                                                    : prior_scope))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "ChatGPT plan usage was not granted");
+  *exp = now + token->expires_in;
+  return CAI_OK;
+}
+
+static int cai_siwc_auth_refresh(cai_chatgpt_auth_impl *auth,
+                                 cai_error *error) {
+  cai_auth_tokens_doc token = {0};
+  cai_auth_buffer form = {0};
+  char *url = NULL, *json = NULL;
+  long status = 0L;
+  long long exp = 0;
+  int first = 1, fd, changed;
+  int rc = cai_siwc_lock(auth->auth_json_path, &fd, error);
+
+  if (rc != CAI_OK)
+    return rc;
+  rc = cai_chatgpt_auth_reload_changed(auth, &changed, error);
+  if (rc == CAI_OK && changed && !cai_chatgpt_auth_should_refresh(auth, error))
+    goto done;
+  if (rc == CAI_OK)
+    rc = cai_auth_append_form_param(&form, "grant_type", "refresh_token",
+                                    &first, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_append_form_param(&form, "client_id", auth->client_id, &first,
+                                    error);
+  if (rc == CAI_OK)
+    rc = cai_auth_append_form_param(&form, "refresh_token", auth->refresh_token,
+                                    &first, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_append_form_param(&form, "resource", CAI_SIWC_RESOURCE,
+                                    &first, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_issuer_url(NULL, auth->issuer, CAI_SIWC_TOKEN_PATH, &url,
+                             error);
+  if (rc == CAI_OK)
+    rc = cai_auth_http_post(NULL, url, "application/x-www-form-urlencoded",
+                            form.data, auth->http_timeout_ms,
+                            auth->insecure_skip_verify, auth->ca_bundle_path,
+                            auth->ca_path, &json, &status, error);
+  if (rc == CAI_OK && status != 200L)
+    rc = cai_set_error_http(
+        error, status < 500L ? CAI_ERR_INVALID : CAI_ERR_TRANSPORT, status,
+        status < 500L ? "SIWC renewal failed. Run cai --login"
+                      : "SIWC token service unavailable",
+        NULL, NULL, NULL);
+  if (rc == CAI_OK)
+    rc = cai_siwc_token_response(json, auth->scope, &token, &exp, error);
+  if (rc == CAI_OK) {
+    cai_chatgpt_auth_impl view = *auth;
+    view.access_token = token.access_token;
+    view.refresh_token = token.refresh_token;
+    view.scope = token.scope != NULL ? token.scope : auth->scope;
+    view.expires_at = exp;
+    rc = cai_chatgpt_auth_save(&view, error);
+    if (rc == CAI_OK)
+      rc = cai_chatgpt_auth_reload_changed(auth, &changed, error);
+  }
+done:
+  cai_auth_free_secret(NULL, form.data);
+  cai_auth_free_secret(NULL, json);
+  cai_free_mem(NULL, url);
+  cai_auth_secure_clear(token.access_token);
+  cai_auth_secure_clear(token.refresh_token);
+  cai_auth_secure_clear(token.id_token);
+  CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &token, NULL);
+  close(fd);
   return rc;
 }
 
@@ -1629,6 +1894,8 @@ int cai_chatgpt_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
   int reloaded;
 
   impl = cai_chatgpt_auth_impl_from_public(auth);
+  if (impl != NULL && impl->siwc)
+    return cai_siwc_auth_refresh(impl, error);
   if (impl == NULL || impl->refresh_token == NULL ||
       impl->refresh_token[0] == '\0') {
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -1765,7 +2032,13 @@ int cai_chatgpt_auth_account_id(cai_chatgpt_auth *auth, char **out,
   if (out == NULL || impl == NULL)
     return cai_set_error(error, CAI_ERR_INVALID,
                          "auth and account ID output are required");
-  *out = cai_strdup(NULL, impl->account_id);
+  if (impl->siwc && impl->account_id != NULL) {
+    size_t size = strlen(impl->client_id) + strlen(impl->account_id) + 2U;
+    *out = cai_alloc(NULL, size);
+    if (*out != NULL)
+      snprintf(*out, size, "%s:%s", impl->client_id, impl->account_id);
+  } else
+    *out = cai_strdup(NULL, impl->account_id);
   return impl->account_id != NULL && *out == NULL
              ? cai_set_error(error, CAI_ERR_NOMEM, "copy ChatGPT account ID")
              : CAI_OK;
@@ -1997,7 +2270,9 @@ static int cai_chatgpt_login_build_authorize_url(cai_chatgpt_login_impl *login,
   base = NULL;
   challenge = NULL;
   memset(&url, 0, sizeof(url));
-  rc = cai_auth_issuer_url(&login->allocator, login->issuer, "/oauth/authorize",
+  rc = cai_auth_issuer_url(&login->allocator, login->issuer,
+                           login->siwc ? "/api/accounts/authorize"
+                                       : "/oauth/authorize",
                            &base, error);
   if (rc == CAI_OK) {
     rc = cai_auth_pkce_challenge(login->code_verifier, &challenge, error);
@@ -2034,15 +2309,27 @@ static int cai_chatgpt_login_build_authorize_url(cai_chatgpt_login_impl *login,
     rc =
         cai_auth_append_query_param(&url, "state", login->state, &first, error);
   }
-  if (rc == CAI_OK) {
+  if (rc == CAI_OK && login->siwc)
+    rc =
+        cai_auth_append_query_param(&url, "nonce", login->nonce, &first, error);
+  if (rc == CAI_OK && login->siwc)
+    rc = cai_auth_append_query_param(&url, "resource", CAI_SIWC_RESOURCE,
+                                     &first, error);
+  if (rc == CAI_OK && login->siwc)
+    rc = cai_auth_append_query_param(&url, "ext_agent_host_id", login->host_id,
+                                     &first, error);
+  if (rc == CAI_OK && login->siwc && login->subject == NULL)
+    rc = cai_auth_append_query_param(&url, "agent_name_hint", "CAI", &first,
+                                     error);
+  if (rc == CAI_OK && !login->siwc) {
     rc = cai_auth_append_query_param(&url, "id_token_add_organizations", "true",
                                      &first, error);
   }
-  if (rc == CAI_OK) {
+  if (rc == CAI_OK && !login->siwc) {
     rc = cai_auth_append_query_param(&url, "codex_cli_simplified_flow", "true",
                                      &first, error);
   }
-  if (rc == CAI_OK) {
+  if (rc == CAI_OK && !login->siwc) {
     rc = cai_auth_append_query_param(&url, "originator", login->originator,
                                      &first, error);
   }
@@ -2056,9 +2343,87 @@ static int cai_chatgpt_login_build_authorize_url(cai_chatgpt_login_impl *login,
   return CAI_OK;
 }
 
-int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
-                            cai_chatgpt_login **out, char **out_authorize_url,
-                            cai_error *error) {
+static int cai_siwc_load_host_id(const char *path, char **out,
+                                 cai_error *error) {
+  unsigned char bytes[16];
+  char id[46];
+  int fd, exists, rc;
+
+  *out = NULL;
+  rc = cai_siwc_lock(path, &fd, error);
+  if (rc != CAI_OK)
+    return rc;
+  rc = cai_siwc_private_file(path, &exists, error);
+  if (rc == CAI_OK && !exists) {
+    rc = cai_auth_random_bytes(bytes, sizeof(bytes), error);
+    if (rc == CAI_OK) {
+      bytes[6] = (unsigned char)((bytes[6] & 15U) | 64U);
+      bytes[8] = (unsigned char)((bytes[8] & 63U) | 128U);
+      snprintf(id, sizeof(id),
+               "urn:uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%"
+               "02x%02x%02x%02x",
+               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+               bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+               bytes[12], bytes[13], bytes[14], bytes[15]);
+      rc = cai_auth_write_file(path, id, error);
+    }
+  }
+  if (rc == CAI_OK)
+    rc = cai_auth_read_file(path, 1, out, error);
+  if (rc == CAI_OK &&
+      (strlen(*out) != sizeof(id) - 1U || strncmp(*out, "urn:uuid:", 9U) != 0 ||
+       strspn(*out + 9U, "0123456789abcdef-") != sizeof(id) - 10U)) {
+    cai_free_mem(NULL, *out);
+    *out = NULL;
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                       "invalid saved SIWC host identifier");
+  }
+  close(fd);
+  return rc;
+}
+
+static int cai_siwc_login_seed(cai_chatgpt_login_impl *login, const char *path,
+                               cai_error *error) {
+  cai_auth_file_doc doc = {0};
+  cai_chatgpt_auth_impl view = {0};
+  char *host = NULL, *nonce = NULL;
+  int exists;
+  int rc = cai_siwc_load_host_id(path, &host, error);
+
+  if (rc == CAI_OK)
+    rc = cai_auth_random_b64(32U, &nonce, error);
+  if (rc == CAI_OK)
+    rc = cai_siwc_private_file(login->auth_json_path, &exists, error);
+  if (rc == CAI_OK && exists) {
+    view.siwc = 1;
+    view.auth_json_path = login->auth_json_path;
+    rc = cai_chatgpt_auth_parse_file(&view, &doc, error);
+  }
+  if (rc == CAI_OK)
+    rc = cai_auth_replace_secret(
+        &login->allocator, &login->client_id,
+        exists ? doc.client_id : CAI_SIWC_REGISTRATION_CLIENT, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_replace_secret(&login->allocator, &login->subject,
+                                 doc.tokens.account_id, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_replace_secret(&login->allocator, &login->scopes,
+                                 CAI_SIWC_SCOPES, error);
+  if (rc == CAI_OK)
+    rc = cai_auth_replace_secret(&login->allocator, &login->host_id, host,
+                                 error);
+  if (rc == CAI_OK)
+    rc =
+        cai_auth_replace_secret(&login->allocator, &login->nonce, nonce, error);
+  cai_free_mem(NULL, host);
+  cai_auth_free_secret(NULL, nonce);
+  CAI_LJ->cleanup(CAI_LJ, &cai_auth_file_map, &doc, NULL);
+  return rc;
+}
+
+static int cai_login_start(const cai_chatgpt_login_config *config,
+                           const char *host_id_path, cai_chatgpt_login **out,
+                           char **out_authorize_url, cai_error *error) {
   cai_chatgpt_login_config defaults;
   const cai_chatgpt_login_config *effective;
   cai_chatgpt_login *login;
@@ -2088,6 +2453,13 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
                          "custom allocator requires malloc, realloc, and free");
   }
   auth_json_path = effective->auth_json_path;
+  if (host_id_path != NULL &&
+      (effective->storage != NULL || auth_json_path == NULL ||
+       auth_json_path[0] != '/' || host_id_path[0] != '/' ||
+       strcmp(auth_json_path, host_id_path) == 0))
+    return cai_set_error(
+        error, CAI_ERR_INVALID,
+        "SIWC requires distinct absolute local credential and host paths");
   if (effective->storage != NULL && auth_json_path != NULL &&
       auth_json_path[0] != '\0') {
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -2136,6 +2508,7 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
   memset(impl, 0, sizeof(*impl));
   login->impl = impl;
   impl->allocator = effective->allocator;
+  impl->siwc = host_id_path != NULL;
   rc = CAI_OK;
   if (effective->state == NULL) {
     rc = cai_auth_random_b64(24U, &generated_state, error);
@@ -2207,6 +2580,8 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
   cai_free_mem(NULL, generated_verifier);
   cai_free_mem(NULL, generated_state);
   cai_free_mem(NULL, default_auth_json_path);
+  if (rc == CAI_OK && impl->siwc)
+    rc = cai_siwc_login_seed(impl, host_id_path, error);
   if (rc == CAI_OK) {
     rc = cai_chatgpt_login_build_authorize_url(impl, &impl->authorize_url,
                                                error);
@@ -2223,6 +2598,20 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
   }
   *out = login;
   return CAI_OK;
+}
+
+int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
+                            cai_chatgpt_login **out, char **out_authorize_url,
+                            cai_error *error) {
+  return cai_login_start(config, NULL, out, out_authorize_url, error);
+}
+
+int cai_siwc_login_start(const cai_chatgpt_login_config *config,
+                         const char *host_id_path, cai_chatgpt_login **out,
+                         char **out_authorize_url, cai_error *error) {
+  if (host_id_path == NULL)
+    return cai_set_error(error, CAI_ERR_INVALID, "SIWC host path is required");
+  return cai_login_start(config, host_id_path, out, out_authorize_url, error);
 }
 
 static int cai_chatgpt_login_target_matches(cai_chatgpt_login_impl *login,
@@ -2298,6 +2687,8 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
   lonejson_status json_status;
   int first;
   int rc;
+  long long expiry = 0;
+  char *subject = NULL;
 
   memset(&form, 0, sizeof(form));
   url = NULL;
@@ -2320,8 +2711,12 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
     rc = cai_auth_append_form_param(&form, "code_verifier",
                                     login->code_verifier, &first, error);
   }
+  if (rc == CAI_OK && login->siwc)
+    rc = cai_auth_append_form_param(&form, "resource", CAI_SIWC_RESOURCE,
+                                    &first, error);
   if (rc == CAI_OK) {
-    rc = cai_auth_issuer_url(&login->allocator, login->issuer, "/oauth/token",
+    rc = cai_auth_issuer_url(&login->allocator, login->issuer,
+                             login->siwc ? CAI_SIWC_TOKEN_PATH : "/oauth/token",
                              &url, error);
   }
   if (rc == CAI_OK) {
@@ -2344,28 +2739,38 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
                               NULL, NULL, NULL);
   }
   memset(&response, 0, sizeof(response));
-  json_status =
-      CAI_LJ->init(CAI_LJ, &cai_auth_tokens_map, &response, &json_error);
-  if (json_status == LONEJSON_STATUS_OK)
-    json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_tokens_map, &response,
-                                     response_json, &json_error);
-  cai_auth_secure_clear(response_json);
-  cai_free_mem(NULL, response_json);
-  if (json_status != LONEJSON_STATUS_OK) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
-    return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
-                                "failed to parse code exchange response",
-                                json_error.message);
-  }
-  if (response.access_token == NULL || response.refresh_token == NULL) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
-    return cai_set_error(error, CAI_ERR_PROTOCOL,
-                         "code exchange response omitted required tokens");
-  }
-  rc = cai_auth_complete_account_id(&response, error);
-  if (rc != CAI_OK) {
-    CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
-    return rc;
+  if (login->siwc) {
+    rc =
+        cai_siwc_token_response(response_json, NULL, &response, &expiry, error);
+    cai_auth_free_secret(NULL, response_json);
+    if (rc == CAI_OK)
+      rc = cai_siwc_verify_identity(login, response.id_token, &subject, error);
+    if (rc != CAI_OK)
+      goto cleanup;
+  } else {
+    json_status =
+        CAI_LJ->init(CAI_LJ, &cai_auth_tokens_map, &response, &json_error);
+    if (json_status == LONEJSON_STATUS_OK)
+      json_status = CAI_LJ->parse_cstr(CAI_LJ, &cai_auth_tokens_map, &response,
+                                       response_json, &json_error);
+    cai_auth_secure_clear(response_json);
+    cai_free_mem(NULL, response_json);
+    if (json_status != LONEJSON_STATUS_OK) {
+      CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
+      return cai_set_error_detail(error, CAI_ERR_PROTOCOL,
+                                  "failed to parse code exchange response",
+                                  json_error.message);
+    }
+    if (response.access_token == NULL || response.refresh_token == NULL) {
+      CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
+      return cai_set_error(error, CAI_ERR_PROTOCOL,
+                           "code exchange response omitted required tokens");
+    }
+    rc = cai_auth_complete_account_id(&response, error);
+    if (rc != CAI_OK) {
+      CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
+      return rc;
+    }
   }
   memset(&auth_view, 0, sizeof(auth_view));
   auth_view.allocator = login->allocator;
@@ -2376,8 +2781,36 @@ static int cai_chatgpt_login_exchange_code(cai_chatgpt_login_impl *login,
   auth_view.id_token = response.id_token;
   auth_view.access_token = response.access_token;
   auth_view.refresh_token = response.refresh_token;
-  auth_view.account_id = response.account_id;
-  rc = cai_chatgpt_auth_save(&auth_view, error);
+  auth_view.account_id = login->siwc ? subject : response.account_id;
+  if (login->siwc) {
+    cai_auth_file_doc current = {0};
+    int fd, exists;
+    auth_view.siwc = 1;
+    auth_view.client_id = login->client_id;
+    auth_view.scope = response.scope;
+    auth_view.expires_at = expiry;
+    rc = cai_siwc_lock(auth_view.auth_json_path, &fd, error);
+    if (rc == CAI_OK) {
+      rc = cai_siwc_private_file(auth_view.auth_json_path, &exists, error);
+      if (rc == CAI_OK && exists)
+        rc = cai_chatgpt_auth_parse_file(&auth_view, &current, error);
+      if (rc == CAI_OK && exists &&
+          (!cai_auth_secret_equal(current.client_id, login->client_id) ||
+           !cai_auth_secret_equal(current.tokens.account_id, subject)))
+        rc = cai_set_error(error, CAI_ERR_INVALID,
+                           "SIWC credentials changed during sign-in");
+      if (rc == CAI_OK)
+        rc = cai_chatgpt_auth_save(&auth_view, error);
+      close(fd);
+    }
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_file_map, &current, NULL);
+  } else
+    rc = cai_chatgpt_auth_save(&auth_view, error);
+cleanup:
+  cai_auth_free_secret(NULL, subject);
+  cai_auth_secure_clear(response.id_token);
+  cai_auth_secure_clear(response.access_token);
+  cai_auth_secure_clear(response.refresh_token);
   CAI_LJ->cleanup(CAI_LJ, &cai_auth_tokens_map, &response, NULL);
   return rc;
 }
@@ -2390,6 +2823,7 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
   char *state;
   char *code;
   char *oauth_error;
+  char *issued_id = NULL;
   int rc;
 
   if (response != NULL) {
@@ -2417,6 +2851,11 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
   code = NULL;
   oauth_error = NULL;
   rc = cai_auth_query_param(request->target, "error", &oauth_error, error);
+  if (rc == CAI_OK && impl->siwc)
+    rc = cai_auth_query_param(request->target, "state", &state, error);
+  if (rc == CAI_OK && impl->siwc && !cai_auth_secret_equal(state, impl->state))
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                       "SIWC OAuth state did not match");
   if (rc == CAI_OK && oauth_error != NULL) {
     rc = cai_chatgpt_login_set_response(
         response, 400,
@@ -2425,7 +2864,7 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
         "error.</p>",
         1, error);
   }
-  if (rc == CAI_OK && oauth_error == NULL) {
+  if (rc == CAI_OK && oauth_error == NULL && !impl->siwc) {
     rc = cai_auth_query_param(request->target, "state", &state, error);
   }
   if (rc == CAI_OK && oauth_error == NULL &&
@@ -2435,6 +2874,23 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
         "<!doctype html><title>ChatGPT login failed</title>"
         "<h1>ChatGPT login failed</h1><p>OAuth state did not match.</p>",
         1, error);
+  }
+  if (rc == CAI_OK && impl->siwc && response->body == NULL) {
+    rc = cai_auth_query_param(request->target, "client_id", &issued_id, error);
+    if (rc == CAI_OK && impl->subject == NULL) {
+      if (issued_id == NULL || strncmp(issued_id, "oaiapp_", 7U) != 0 ||
+          issued_id[7] == '\0' ||
+          strspn(issued_id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx"
+                            "yz0123456789_-") != strlen(issued_id))
+        rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                           "SIWC callback omitted a valid issued client ID");
+      else
+        rc = cai_auth_replace_secret(&impl->allocator, &impl->client_id,
+                                     issued_id, error);
+    } else if (rc == CAI_OK && issued_id != NULL &&
+               strcmp(issued_id, impl->client_id) != 0)
+      rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                         "SIWC callback changed client ID");
   }
   if (rc == CAI_OK && oauth_error == NULL && response->body == NULL) {
     rc = cai_auth_query_param(request->target, "code", &code, error);
@@ -2463,6 +2919,7 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
   cai_free_mem(NULL, code);
   cai_free_mem(NULL, state);
   cai_free_mem(NULL, oauth_error);
+  cai_free_mem(NULL, issued_id);
   return rc;
 }
 
@@ -2497,6 +2954,9 @@ void cai_chatgpt_login_close(cai_chatgpt_login *login) {
     cai_free_mem(&impl->allocator, impl->issuer);
     cai_free_mem(&impl->allocator, impl->client_id);
     cai_free_mem(&impl->allocator, impl->redirect_uri);
+    cai_free_mem(&impl->allocator, impl->host_id);
+    cai_auth_free_secret(&impl->allocator, impl->nonce);
+    cai_auth_free_secret(&impl->allocator, impl->subject);
     cai_free_mem(&impl->allocator, impl->callback_path);
     cai_free_mem(&impl->allocator, impl->scopes);
     cai_free_mem(&impl->allocator, impl->originator);
@@ -2532,6 +2992,7 @@ void cai_chatgpt_auth_close(cai_chatgpt_auth *auth) {
     cai_auth_free_secret(&impl->allocator, impl->access_token);
     cai_auth_free_secret(&impl->allocator, impl->refresh_token);
     cai_auth_free_secret(&impl->allocator, impl->account_id);
+    cai_auth_free_secret(&impl->allocator, impl->scope);
     memset(impl, 0, sizeof(*impl));
     cai_free_mem(&allocator, impl);
   }

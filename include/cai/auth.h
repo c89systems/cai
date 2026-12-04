@@ -195,6 +195,10 @@ int cai_chatgpt_auth_default_path(char **out, cai_error *error);
  */
 int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
                           cai_chatgpt_auth **out, cai_error *error);
+/** Open a Sign in with ChatGPT session from its dedicated local credential
+ * file. Set auth_json_path to an absolute path. Blob storage is unsupported. */
+int cai_siwc_auth_open(const cai_chatgpt_auth_config *config,
+                       cai_chatgpt_auth **out, cai_error *error);
 /** Return the current access token, refreshing first when it is near expiry. */
 int cai_chatgpt_auth_access_token(cai_chatgpt_auth *auth, char **out,
                                   cai_error *error);
@@ -226,6 +230,11 @@ int cai_chatgpt_login_open_browser_with_config(
 int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
                             cai_chatgpt_login **out, char **out_authorize_url,
                             cai_error *error);
+/** Start Sign in with ChatGPT using a stable identifier saved at host_id_path.
+ * The credential file and host identifier must use distinct absolute paths. */
+int cai_siwc_login_start(const cai_chatgpt_login_config *config,
+                         const char *host_id_path, cai_chatgpt_login **out,
+                         char **out_authorize_url, cai_error *error);
 /** Handle one HTTP callback request and persist auth.json on success. */
 int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
                                       const cai_chatgpt_login_request *request,

@@ -3803,15 +3803,39 @@ static int cai_response_create_params_build_input_json(
                               json_error.message);
 }
 
+typedef struct cai_request_tool_type {
+  char *type;
+} cai_request_tool_type;
+static const lonejson_field cai_request_tool_type_fields[] = {
+    LONEJSON_FIELD_STRING_ALLOC(cai_request_tool_type, type, "type")};
+LONEJSON_MAP_DEFINE(cai_request_tool_type_map, cai_request_tool_type,
+                    cai_request_tool_type_fields);
+
+static int cai_siwc_hosted_tool(const char *json) {
+  cai_request_tool_type tool = {0};
+  int supported = 0;
+  if (CAI_LJ->init(CAI_LJ, &cai_request_tool_type_map, &tool, NULL) ==
+          LONEJSON_STATUS_OK &&
+      CAI_LJ->parse_cstr(CAI_LJ, &cai_request_tool_type_map, &tool, json,
+                         NULL) == LONEJSON_STATUS_OK &&
+      tool.type != NULL)
+    supported = strcmp(tool.type, "web_search") == 0 ||
+                strcmp(tool.type, "web_search_preview") == 0;
+  CAI_LJ->cleanup(CAI_LJ, &cai_request_tool_type_map, &tool, NULL);
+  return supported;
+}
+
 static int cai_response_create_params_build_tools_json(
     const cai_response_create_params *params, lonejson_spooled *out,
-    cai_response_spooled_reader_context *reader_context, cai_error *error) {
+    cai_response_spooled_reader_context *reader_context, int siwc,
+    cai_error *error) {
   lonejson_writer writer;
   lonejson_error json_error;
   lonejson_status status;
   struct cai_function_tool *tools;
   size_t i;
   int writer_initialized;
+  int namespaced = 0;
 
   if (params == NULL || params->tools.count == 0U) {
     return cai_set_error(error, CAI_ERR_INVALID, "tools are required");
@@ -3829,8 +3853,36 @@ static int cai_response_create_params_build_tools_json(
     status = writer.begin_array(&writer, &json_error);
   }
   tools = (struct cai_function_tool *)params->tools.items;
+  if (siwc) {
+    for (i = 0U; i < params->tools.count; i++)
+      namespaced |= !tools[i].is_raw;
+  }
+  if (status == LONEJSON_STATUS_OK && namespaced) {
+    /* A namespace is a typed object with an array of local tools. */
+    status = writer.begin_object(&writer, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.key(&writer, "type", 4U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.string(&writer, "namespace", 9U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.key(&writer, "name", 4U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.string(&writer, "cai", 3U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.key(&writer, "description", 11U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.string(&writer, "Tools available in this CAI session",
+                             sizeof("Tools available in this CAI session") - 1U,
+                             &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.key(&writer, "tools", 5U, &json_error);
+    if (status == LONEJSON_STATUS_OK)
+      status = writer.begin_array(&writer, &json_error);
+  }
   for (i = 0U; status == LONEJSON_STATUS_OK && i < params->tools.count; i++) {
     if (tools[i].is_raw) {
+      if (siwc)
+        continue;
       status = writer.json_value_buffer(&writer, tools[i].raw_json,
                                         strlen(tools[i].raw_json), &json_error);
     } else if (tools[i].is_custom) {
@@ -3932,6 +3984,16 @@ static int cai_response_create_params_build_tools_json(
         status = writer.end_object(&writer, &json_error);
       }
     }
+  }
+  if (status == LONEJSON_STATUS_OK && namespaced)
+    status = writer.end_array(&writer, &json_error);
+  if (status == LONEJSON_STATUS_OK && namespaced)
+    status = writer.end_object(&writer, &json_error);
+  if (siwc) {
+    for (i = 0U; status == LONEJSON_STATUS_OK && i < params->tools.count; i++)
+      if (tools[i].is_raw && cai_siwc_hosted_tool(tools[i].raw_json))
+        status = writer.json_value_buffer(
+            &writer, tools[i].raw_json, strlen(tools[i].raw_json), &json_error);
   }
   if (status == LONEJSON_STATUS_OK) {
     status = writer.end_array(&writer, &json_error);
@@ -4066,10 +4128,11 @@ static lonejson_status cai_response_request_count_sink(void *user,
 
 static int cai_response_request_state_prepare(
     cai_response_request_state *state, const cai_response_create_params *params,
-    int stream, int default_has_store, int default_store,
-    int omit_max_output_tokens, const char *event_type, cai_error *error) {
+    int stream, int default_has_store, int default_store, int options,
+    const char *event_type, cai_error *error) {
   lonejson_error json_error;
   int rc;
+  int siwc = (options & CAI_REQUEST_SIWC) != 0;
 
   if (params == NULL || params->model == NULL ||
       (params->input.count == 0U && !params->has_raw_input_spooled &&
@@ -4091,7 +4154,15 @@ static int cai_response_request_state_prepare(
   state->doc.prompt_cache_key = params->prompt_cache_key;
   state->doc.service_tier = params->service_tier;
   state->doc.truncation = params->truncation;
-  if (params->metadata_json != NULL) {
+  if (siwc) {
+    if (!stream || params->previous_response_id != NULL ||
+        params->conversation_id != NULL)
+      return cai_set_error(
+          error, CAI_ERR_INVALID,
+          "SIWC requires streaming requests with local conversation history");
+    state->doc.truncation = NULL;
+  }
+  if (!siwc && params->metadata_json != NULL) {
     lonejson_error_init(&json_error);
     if (state->doc.metadata.methods->set_buffer(
             &state->doc.metadata, params->metadata_json,
@@ -4111,7 +4182,7 @@ static int cai_response_request_state_prepare(
                                   json_error.message);
     }
   }
-  if (params->prompt_json != NULL) {
+  if (!siwc && params->prompt_json != NULL) {
     lonejson_error_init(&json_error);
     if (state->doc.prompt.methods->set_buffer(
             &state->doc.prompt, params->prompt_json,
@@ -4158,19 +4229,23 @@ static int cai_response_request_state_prepare(
     }
     cai_free_mem(NULL, choice_builder.data);
   }
-  if (params->max_output_tokens > 0 && !omit_max_output_tokens) {
+  if (params->max_output_tokens > 0 &&
+      (options & (CAI_REQUEST_OMIT_OUTPUT_LIMIT | CAI_REQUEST_SIWC)) == 0) {
     state->doc.max_output_tokens = params->max_output_tokens;
     state->doc.has_max_output_tokens = 1;
   }
-  if (params->max_tool_calls > 0) {
+  if (!siwc && params->max_tool_calls > 0) {
     state->doc.max_tool_calls = params->max_tool_calls;
     state->doc.has_max_tool_calls = 1;
   }
-  if (params->has_background) {
+  if (!siwc && params->has_background) {
     state->doc.background = params->background ? true : false;
     state->doc.has_background = 1;
   }
-  if (params->has_store || default_has_store) {
+  if (siwc) {
+    state->doc.store = false;
+    state->doc.has_store = 1;
+  } else if (params->has_store || default_has_store) {
     state->doc.store =
         (params->has_store ? params->store : default_store) ? true : false;
     state->doc.has_store = 1;
@@ -4199,7 +4274,7 @@ static int cai_response_request_state_prepare(
     state->doc.parallel_tool_calls = params->parallel_tool_calls ? true : false;
     state->doc.has_parallel_tool_calls = 1;
   }
-  if (params->compact_threshold_tokens > 0LL) {
+  if (!siwc && params->compact_threshold_tokens > 0LL) {
     state->context_item.type = "compaction";
     state->context_item.compact_threshold = params->compact_threshold_tokens;
     state->doc.context_management.items = &state->context_item;
@@ -4224,7 +4299,7 @@ static int cai_response_request_state_prepare(
   }
   if (params->tools.count > 0U) {
     rc = cai_response_create_params_build_tools_json(
-        params, &state->tools_json, &state->tools_reader, error);
+        params, &state->tools_json, &state->tools_reader, siwc, error);
     if (rc != CAI_OK) {
       return rc;
     }

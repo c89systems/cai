@@ -3,7 +3,7 @@ source "$(dirname "$0")/cli_test_common.sh"
 mkdir "$root/bin"
 printf '#!/bin/sh\nexit 0\n' >"$root/bin/xdg-open"; chmod 700 "$root/bin/xdg-open"
 export PATH="$root/bin:$PATH"
-base=("$cli" --login)
+base=("$cli" --provider chatgpt --login)
 for level in warn debug; do
   export LOG_LEVEL="$level" XDG_STATE_HOME="$root/state-$level"
   "${base[@]}" >"$root/stdout" 2>"$root/stderr" & login_pid=$!
@@ -18,3 +18,20 @@ for level in warn debug; do
   else jq -se 'any(.[]; .lvl == "info" and .msg == "Waiting for OAuth callback")' "$root/stderr" >/dev/null; fi
   [[ ! -e "$XDG_STATE_HOME/cai/auth.json" ]]
 done
+
+export XDG_STATE_HOME="$root/state-siwc" LOG_LEVEL=warn
+"$cli" --login >"$root/stdout" 2>"$root/stderr" & login_pid=$!
+peer_pid=$login_pid
+wait_for has "$root/stdout" 'Waiting for OAuth callback'
+url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
+authorize=$(sed -n '/^https:/p' "$root/stdout")
+[[ "$url" == http://127.0.0.1:*/auth/callback ]]
+[[ "$authorize" == https://auth.openai.com/api/accounts/authorize\?* ]]
+[[ "$authorize" == *'client_id=dynamic_agent_client'* ]]
+state=${authorize#*'&state='}
+state=${state%%&*}
+[[ -n "$state" && "$state" != "$authorize" ]]
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied&state=$state") == 400 ]]
+rc=0; wait "$login_pid" || rc=$?; [[ "$rc" == 1 ]]
+peer_pid=
+[[ -s "$XDG_STATE_HOME/cai/siwc/host-id" && ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]

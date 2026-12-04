@@ -4,7 +4,7 @@ peer_start
 source_dir="$root/New Agent!"
 run --build "$source_dir"; ok
 contains "$source_dir/config.ini" 'name = "new_agent"'
-contains "$source_dir/config.ini" '# provider = "chatgpt"'
+contains "$source_dir/config.ini" '# provider = "siwc"'
 contains "$source_dir/config.ini" '# prompt_history_limit = 200'
 contains "$source_dir/config.ini" '# auth_json = ""'
 contains "$source_dir/config.ini" '# [mcp.example]'
@@ -23,7 +23,7 @@ contains "$root/By Default/config.ini" 'name = "by_default"'
 run -C "$root/By Default" --make; ok
 run -C "$root/By Default" --dump-agent by_default; ok
 [[ -f "$root/By Default/by_default/SYSTEM_PROMPT.md" ]]
-contains "$root/By Default/by_default/config.ini" '# provider = "chatgpt"'
+contains "$root/By Default/by_default/config.ini" '# provider = "siwc"'
 contains "$root/By Default/by_default/config.ini" '# prompt_history_limit = 200'
 
 # User edits override both the build-time inferred name and directory name.
@@ -170,7 +170,7 @@ for name in engineer_name other; do
   contains "$dumped_config" 'provider = "custom"'
   contains "$dumped_config" '# prompt_history_limit = 200'
   contains "$dumped_config" '# [mcp.example]'
-  absent "$dumped_config" '# provider = "chatgpt"'
+  absent "$dumped_config" '# provider = "siwc"'
 done
 absent "$root/all-agents/engineer_name/config.ini" agent-package-private-key
 

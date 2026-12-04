@@ -3,6 +3,7 @@
 #include <cai/auth.h>
 
 #include <curl/curl.h>
+#include <openssl/crypto.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -431,20 +432,39 @@ int cai_append_bearer_header(cai_client *client, struct curl_slist **headers,
   size_t prefix_len;
   size_t key_len;
   char *header;
+  const char *key = CAI_CLIENT_IMPL(client)->api_key;
+  char *fresh_token = NULL;
   int rc;
 
+  if (cai_client_uses_siwc(client) &&
+      CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL) {
+    cai_chatgpt_auth *auth = CAI_CLIENT_IMPL(client)->chatgpt_auth;
+    rc = auth->access_token(auth, &fresh_token, error);
+    if (rc != CAI_OK)
+      return rc;
+    key = fresh_token;
+  }
   prefix_len = sizeof(prefix) - 1U;
-  key_len = strlen(CAI_CLIENT_IMPL(client)->api_key);
+  key_len = strlen(key);
   header = (char *)cai_alloc(&CAI_CLIENT_IMPL(client)->allocator,
                              prefix_len + key_len + 1U);
   if (header == NULL) {
+    if (fresh_token != NULL) {
+      OPENSSL_cleanse(fresh_token, key_len);
+      cai_free_mem(NULL, fresh_token);
+    }
     return cai_set_error(error, CAI_ERR_NOMEM,
                          "failed to allocate authorization header");
   }
   memcpy(header, prefix, prefix_len);
-  memcpy(header + prefix_len, CAI_CLIENT_IMPL(client)->api_key, key_len);
+  memcpy(header + prefix_len, key, key_len);
   header[prefix_len + key_len] = '\0';
   rc = cai_append_header(headers, header, error);
+  OPENSSL_cleanse(header, prefix_len + key_len);
+  if (fresh_token != NULL) {
+    OPENSSL_cleanse(fresh_token, key_len);
+    cai_free_mem(NULL, fresh_token);
+  }
   cai_free_mem(&CAI_CLIENT_IMPL(client)->allocator, header);
   return rc;
 }
@@ -483,7 +503,8 @@ int cai_append_client_headers(cai_client *client, struct curl_slist **headers,
   if (client == NULL || CAI_CLIENT_IMPL(client) == NULL) {
     return cai_set_error(error, CAI_ERR_INVALID, "client is required");
   }
-  if (CAI_CLIENT_IMPL(client)->chatgpt_auth == NULL) {
+  if (CAI_CLIENT_IMPL(client)->chatgpt_auth == NULL ||
+      cai_client_uses_siwc(client)) {
     return CAI_OK;
   }
   rc = cai_append_prefixed_header(client, headers, "originator: ",
@@ -794,6 +815,9 @@ int cai_http_response_params_request(cai_client *client, const char *path,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "client, path, and response params are required");
   }
+  if (cai_client_uses_siwc(client))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "SIWC uses streaming for Responses API requests");
   retried_auth = 0;
 retry_request:
   url = NULL;

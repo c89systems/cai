@@ -3236,7 +3236,7 @@ static int cai_client_should_use_responses_websocket(cai_client *client) {
   const char *force_websocket;
 #endif
 
-  if (client == NULL) {
+  if (client == NULL || cai_client_uses_siwc(client)) {
     return 0;
   }
   impl = CAI_CLIENT_IMPL(client);
@@ -3407,7 +3407,12 @@ retry_request:
 
   rc = cai_response_request_upload_open(
       params, 1, CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL, 0,
-      CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL, NULL, &upload, error);
+      cai_client_uses_siwc(client)
+          ? CAI_REQUEST_SIWC
+          : (CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL
+                 ? CAI_REQUEST_OMIT_OUTPUT_LIMIT
+                 : 0),
+      NULL, &upload, error);
   if (rc == CAI_OK) {
     rc = cai_build_url(&CAI_CLIENT_IMPL(client)->allocator,
                        CAI_CLIENT_IMPL(client)->base_url, "responses", &url,

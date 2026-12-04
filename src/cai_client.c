@@ -420,6 +420,12 @@ int cai_client_usage(const cai_client *client, cai_usage_accounting *out,
   return CAI_OK;
 }
 
+int cai_client_uses_siwc(const cai_client *client) {
+  const cai_client_impl *impl = client != NULL ? CAI_CLIENT_IMPL(client) : NULL;
+  return impl != NULL && impl->metadata_provider != NULL &&
+         strcmp(impl->metadata_provider, "siwc") == 0;
+}
+
 int cai_client_refresh_chatgpt_auth(cai_client *client, cai_error *error) {
   cai_client_impl *impl;
   char *access_token;
@@ -467,6 +473,8 @@ int cai_client_refresh_chatgpt_auth_after_http(cai_client *client,
   if (client == NULL || CAI_CLIENT_IMPL(client)->chatgpt_auth == NULL) {
     return CAI_OK;
   }
+  if (cai_client_uses_siwc(client) && http_status != 401L)
+    return CAI_OK;
   return cai_client_refresh_chatgpt_auth(client, error);
 }
 

@@ -71,11 +71,15 @@ static const cai_catalog_policy *cai_catalog_policy_for_url(const char *url) {
 
 static const cai_catalog_policy *
 cai_client_catalog_policy(const cai_client *client) {
+  static const cai_catalog_policy siwc = {"api.openai.com", "models", 0, NULL,
+                                          0U};
   const cai_client_impl *impl;
   if (client == NULL || client->impl == NULL) {
     return NULL;
   }
   impl = CAI_CLIENT_IMPL(client);
+  if (cai_client_uses_siwc(client))
+    return &siwc;
   return cai_catalog_policy_for_url(impl->catalog_policy_origin != NULL
                                         ? impl->catalog_policy_origin
                                         : impl->base_url);
@@ -235,6 +239,27 @@ static const lonejson_field cai_provider_catalog_fields[] = {
 LONEJSON_MAP_DEFINE(cai_provider_catalog_map, cai_provider_catalog_doc,
                     cai_provider_catalog_fields);
 
+static void cai_model_catalog_clear_entry(cai_model_catalog_impl *impl,
+                                          cai_model_catalog_entry *entry) {
+  size_t j;
+  for (j = 0U; j < entry->reasoning_effort_count; j++)
+    cai_free_mem(&impl->allocator, entry->reasoning_efforts[j]);
+  cai_free_mem(&impl->allocator, entry->reasoning_efforts);
+  cai_free_mem(&impl->allocator, entry->default_reasoning_effort);
+  for (j = 0U; j < entry->service_tier_count; j++)
+    cai_free_mem(&impl->allocator, entry->service_tiers[j]);
+  cai_free_mem(&impl->allocator, entry->service_tiers);
+  cai_free_mem(&impl->allocator, entry->default_service_tier);
+  cai_free_mem(&impl->allocator, entry->slug);
+  cai_free_mem(&impl->allocator, entry->display_name);
+  cai_free_mem(&impl->allocator, entry->description);
+  cai_free_mem(&impl->allocator, entry->compaction_compatibility_hash);
+  cai_free_mem(&impl->allocator, entry->model_type);
+  cai_free_mem(&impl->allocator, entry->lifecycle_status);
+  cai_free_mem(&impl->allocator, entry->pricing_currency);
+  cai_free_mem(&impl->allocator, entry->pricing_unit);
+}
+
 static void cai_model_catalog_destroy(cai_model_catalog *catalog) {
   cai_model_catalog_impl *impl;
   size_t i;
@@ -244,26 +269,8 @@ static void cai_model_catalog_destroy(cai_model_catalog *catalog) {
   }
   impl = (cai_model_catalog_impl *)catalog->impl;
   if (impl != NULL) {
-    for (i = 0U; i < catalog->count; i++) {
-      size_t j;
-      for (j = 0U; j < impl->entries[i].reasoning_effort_count; j++)
-        cai_free_mem(&impl->allocator, impl->entries[i].reasoning_efforts[j]);
-      cai_free_mem(&impl->allocator, impl->entries[i].reasoning_efforts);
-      cai_free_mem(&impl->allocator, impl->entries[i].default_reasoning_effort);
-      for (j = 0U; j < impl->entries[i].service_tier_count; j++)
-        cai_free_mem(&impl->allocator, impl->entries[i].service_tiers[j]);
-      cai_free_mem(&impl->allocator, impl->entries[i].service_tiers);
-      cai_free_mem(&impl->allocator, impl->entries[i].default_service_tier);
-      cai_free_mem(&impl->allocator, impl->entries[i].slug);
-      cai_free_mem(&impl->allocator, impl->entries[i].display_name);
-      cai_free_mem(&impl->allocator, impl->entries[i].description);
-      cai_free_mem(&impl->allocator,
-                   impl->entries[i].compaction_compatibility_hash);
-      cai_free_mem(&impl->allocator, impl->entries[i].model_type);
-      cai_free_mem(&impl->allocator, impl->entries[i].lifecycle_status);
-      cai_free_mem(&impl->allocator, impl->entries[i].pricing_currency);
-      cai_free_mem(&impl->allocator, impl->entries[i].pricing_unit);
-    }
+    for (i = 0U; i < catalog->count; i++)
+      cai_model_catalog_clear_entry(impl, &impl->entries[i]);
     cai_free_mem(&impl->allocator, impl->entries);
     cai_free_mem(&impl->allocator, impl);
   }
@@ -926,6 +933,8 @@ typedef struct cai_codex_catalog_reader {
   int reasoning_seen;
   int tier_seen;
   int models_seen;
+  int siwc;
+  int visible;
   int field;
   int rc;
   cai_error *error;
@@ -980,6 +989,10 @@ static lonejson_status cai_codex_catalog_begin(cai_codex_catalog_reader *reader,
                                                char type) {
   unsigned int mask;
   int field = cai_codex_catalog_field(path);
+  if (reader->siwc && path->segment_count == 3U &&
+      cai_catalog_segment(path, 0U, "models") &&
+      cai_catalog_segment(path, 2U, "visibility"))
+    field = 14;
   reader->field = field;
   if (path->segment_count == 0U && type != 'o')
     return cai_codex_catalog_invalid(reader,
@@ -1017,7 +1030,8 @@ static lonejson_status cai_codex_catalog_begin(cai_codex_catalog_reader *reader,
     return cai_codex_catalog_invalid(reader,
                                      "duplicate Codex model catalog field");
   reader->seen |= mask;
-  if (((field <= 4 || field == 8 || field == 11) && type == 's') ||
+  if (((field <= 4 || field == 8 || field == 11 || field == 14) &&
+       type == 's') ||
       ((field == 9 || field == 12) && type == 'a') ||
       ((field == 5 || field == 6) && type == 'n') ||
       (field == 7 && type == 'b') ||
@@ -1071,6 +1085,7 @@ static lonejson_status cai_codex_catalog_object(void *context,
   }
   reader->catalog->count++;
   reader->seen = 0U;
+  reader->visible = 0;
   return LONEJSON_STATUS_OK;
 }
 
@@ -1093,6 +1108,13 @@ cai_codex_catalog_object_end(void *context, const lonejson_value_path *path,
                      reader, "reasoning level requires an effort");
   if (path->segment_count != 2U || !cai_catalog_segment(path, 0U, "models"))
     return LONEJSON_STATUS_OK;
+  if (reader->siwc && !reader->visible) {
+    cai_model_catalog_entry *entry =
+        &reader->impl->entries[--reader->catalog->count];
+    cai_model_catalog_clear_entry(reader->impl, entry);
+    memset(entry, 0, sizeof(*entry));
+    return LONEJSON_STATUS_OK;
+  }
   slug = reader->catalog->entries[reader->catalog->count - 1U].slug;
   if (slug == NULL || *slug == '\0')
     return cai_codex_catalog_invalid(
@@ -1169,7 +1191,10 @@ cai_codex_catalog_value_end(void *context, const lonejson_value_path *path,
   if (field == 0)
     return LONEJSON_STATUS_OK;
   entry = reader->impl->entries + reader->catalog->count - 1U;
-  if (field == 13) {
+  if (field == 14) {
+    reader->visible =
+        reader->text.length == 4U && memcmp(reader->text.data, "list", 4U) == 0;
+  } else if (field == 13) {
     char **tiers;
     char *tier;
     size_t i;
@@ -1279,6 +1304,7 @@ static int cai_model_catalog_parse(cai_client *client, const char *json,
   int rc;
   memset(&reader, 0, sizeof(reader));
   reader.error = error;
+  reader.siwc = cai_client_uses_siwc(client);
   config.json_value_max_string_bytes = strlen(json) + 1U;
   config.json_value_max_total_bytes = strlen(json) + 1U;
   rc = cai_lonejson_runtime_open(&config, &runtime, error);

@@ -15,7 +15,8 @@ build/debug/cai --help
 ```
 
 Use `cai` from your PATH or substitute the built executable in the commands
-below. Log in for the default ChatGPT provider or configure an API-key provider.
+below. Log in with Sign in with ChatGPT (SIWC), the default provider for
+eligible ChatGPT plans, or configure an API-key provider.
 Approve the project directory on first use and start an interactive session.
 
 ```sh
@@ -156,7 +157,7 @@ cc -std=c89 hello.c -o hello $(pkg-config --cflags --libs cai)
 Save this as `app.c`. The application accepts ordinary CAI arguments and
 uses the default CAI configuration and credential locations. Give an
 interactive run exclusive use of its terminal. Run `./cai-host --login`
-to set up the default ChatGPT provider if the app needs credentials.
+to set up the default SIWC provider if the app needs credentials.
 
 ```c
 #include <cai/app.h>

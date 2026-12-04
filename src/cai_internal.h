@@ -399,6 +399,7 @@ int cai_resolve_api_key(const cai_allocator *allocator,
 /** Refresh configured ChatGPT credentials before issuing an authenticated call.
  */
 int cai_client_refresh_chatgpt_auth(cai_client *client, cai_error *error);
+int cai_client_uses_siwc(const cai_client *client);
 /** Apply authentication recovery for an HTTP response when appropriate. */
 int cai_client_refresh_chatgpt_auth_after_http(cai_client *client,
                                                long http_status,
@@ -551,6 +552,7 @@ int cai_response_create_params_write_json_sink(
     cai_error *error);
 /** Open the incremental Responses upload producer with explicit wire defaults.
  * Close it after curl stops reading, including failed/cancelled requests. */
+enum { CAI_REQUEST_OMIT_OUTPUT_LIMIT = 1, CAI_REQUEST_SIWC = 2 };
 int cai_response_request_upload_open(
     const cai_response_create_params *params, int stream, int default_has_store,
     int default_store, int omit_max_output_tokens, const char *event_type,
