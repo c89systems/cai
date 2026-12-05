@@ -19,6 +19,7 @@ cat > "$fixture/home/.codex/auth.json" <<'JSON'
 JSON
 export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY=
 "$cli" -C "$fixture/work" --build "$fixture/default" --use default
+printf '\n[client]\nprovider = chatgpt\n' >>"$fixture/default/config.ini"
 "$cli" -C "$fixture/work" --yes --make "$fixture/default" --from-auth-json "$fixture/home/.codex/auth.json"
 status=$(printf '/status\n/quit\n' | "$cli" -C "$fixture/work")
 [[ "$status" == *"Provider"* && "$status" == *"chatgpt"* ]]
@@ -89,7 +90,7 @@ if printf '/quit\n' | "$cli" -C "$fixture/work" >"$fixture/out" 2>"$fixture/err"
   echo 'missing auth was accepted' >&2
   exit 1
 fi
-grep -q 'credentials' "$fixture/err"
+grep -q 'selected agent has no SIWC login' "$fixture/err"
 help=$("$cli" --help)
 [[ "$help" == $'cai and libcai Copyright (C) 2026 C89 Systems AB https://c89.systems\n\nUsage: cai '* ]]
 [[ "$("$cli" -h)" == "$help" ]]

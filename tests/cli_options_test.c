@@ -68,6 +68,8 @@ static int value_option_instructions(void) {
       value = "compact";
     else if (strcmp(option->long_flag, "--todo-layout") == 0)
       value = "board";
+    else if (strcmp(option->long_flag, "--terminal-network") == 0)
+      value = "full";
     else if (strcmp(option->long_flag, "--proto") == 0)
       value = "tcpv4";
     for (form = 0; form < (option->short_flag != '\0' ? 2 : 1); form++) {
@@ -880,7 +882,7 @@ int main(void) {
     fputs("CLI runtime settings failed\n", stderr);
     return 1;
   }
-  if (strcmp(options.provider, "chatgpt") != 0 || options.login)
+  if (strcmp(options.provider, "siwc") != 0 || options.login)
     return 1;
   if (cai_cli_parse_options(3, openrouter, &options) != 1 ||
       strcmp(options.model, CAI_OPENROUTER_MODEL_DEFAULT_RESPONSES) != 0 ||

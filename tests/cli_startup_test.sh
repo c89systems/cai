@@ -5,7 +5,7 @@ printf '%s\n' '{"auth_mode":"chatgpt","tokens":{"id_token":"fixture","access_tok
 mkfifo "$root/began" "$root/release"
 exec 8<>"$root/began" 9<>"$root/release"
 export CAI_TEST_QUOTA_STARTED=8 CAI_TEST_QUOTA_RELEASE=9
-base=("$cli" --auth-json "$root/.codex/auth.json" -C "$work")
+base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" -C "$work")
 terminal_start -N
 read -r -n1 -t5 began <&8; [[ "$began" == Q ]]
 # The API is blocked, but prompt and help are usable.
