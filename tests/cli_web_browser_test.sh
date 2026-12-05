@@ -274,11 +274,14 @@ image=$(evaluate 'return document.getElementById("prompt").value' | jq -er .valu
 # A session switch reconnects the served client and takes a new replay window.
 send_browser '/new'
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
-  !document.getElementById("prompt").disabled &&
+  !document.getElementById("prompt").readOnly &&
   !document.getElementById("messages").textContent.includes("Browser Markdown rendered.")'
 send_browser 'After browser reconnect'
 wait_for satisfied 'return [...document.querySelectorAll("#messages strong")].some(e => e.textContent === "Second session ready.")'
 send_browser "/resume $restored_session"
+wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
+  !document.getElementById("prompt").readOnly &&
+  !document.getElementById("messages").textContent.includes("Second session ready.")'
 wait_for satisfied "$split_rendered"
 evaluate 'document.getElementById("transcript-toggle").click();' >/dev/null
 wait_for satisfied "$commands_rendered"
@@ -406,7 +409,8 @@ wait_for satisfied 'return document.getElementById("messages").textContent.inclu
 send_browser '/revert_last'
 wait_for satisfied 'const prompt = document.getElementById("prompt");
   const feed = document.getElementById("messages").textContent;
-  return !prompt.readOnly && prompt.value === "Old browser prompt €\nsecond line" &&
+  return document.getElementById("connection").textContent === "Connected" &&
+    !prompt.readOnly && prompt.value === "Old browser prompt €\nsecond line" &&
     !feed.includes("Browser old answer") && feed.includes("restored draft");'
 [[ $(requests) == $((before+1)) ]]
 send_browser 'Edited browser prompt'
@@ -426,7 +430,8 @@ wait_for satisfied 'return document.getElementById("queue").textContent.includes
 send_browser '/revert_last'
 wait_for satisfied 'const prompt = document.getElementById("prompt");
   const feed = document.getElementById("messages").textContent;
-  return !prompt.readOnly && prompt.value === "In-flight browser prompt" &&
+  return document.getElementById("connection").textContent === "Connected" &&
+    !prompt.readOnly && prompt.value === "In-flight browser prompt" &&
     !feed.includes("In-flight browser answer") &&
     document.getElementById("queue").textContent.includes("Later browser prompt");'
 [[ $(requests) == $((before+1)) ]]
