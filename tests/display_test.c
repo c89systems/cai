@@ -130,6 +130,7 @@ static void numbered_patches(capture *c) {
       "* Edited file.c\n 280  same\n 281 -old\n 281 "
       "+abcdefghijklmnopqrstuvwxyz\n      1234567890\n 282 +next\n 283  "
       "tail\n\n* Added new.c\n   1 +hello\n";
+  static const char locations[] = "280 290\n900 910\n";
   cai_sink *sink = NULL;
   cai_sink_callbacks callbacks;
   cai_tool_display_config config;
@@ -246,8 +247,8 @@ static void numbered_patches(capture *c) {
   e.type = CAI_AGENT_EVENT_TOOL_CALL_STARTED;
   assert(cai_tool_display_event(d, &e, &error) == CAI_OK);
   e.type = CAI_AGENT_EVENT_TOOL_PATCH_LOCATIONS;
-  for (i = 0U; i < strlen("280 290\n900 910\n"); i++) {
-    e.data = "280 290\n900 910\n" + i;
+  for (i = 0U; i < sizeof(locations) - 1U; i++) {
+    e.data = &locations[i];
     e.data_length = 1U;
     assert(cai_tool_display_event(d, &e, &error) == CAI_OK);
   }

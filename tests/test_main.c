@@ -20979,8 +20979,8 @@ static void test_mcp_streamable_http_roundtrip(test_state *state) {
       "\"description\":\"prompt result\",\"messages\":[]}}";
   static const char *discover[] = {
       "MCP-Protocol-Version: 2026-07-28", "Mcp-Method: server/discover",
-      "\"io.modelcontextprotocol/"
-      "clientCapabilities\":{\"elicitation\":{\"form\":{},\"url\":{}}}",
+      ("\"io.modelcontextprotocol/"
+       "clientCapabilities\":{\"elicitation\":{\"form\":{},\"url\":{}}}"),
       "\"io.modelcontextprotocol/clientInfo\":"};
   static const char *call[] = {"Mcp-Method: tools/call", "Mcp-Name: review",
                                "\"arguments\":{\"a\":\"same\"}"};
@@ -41261,8 +41261,8 @@ static void test_todo_tool(test_state *state) {
     static const char *requests[] = {
         "{\"operation\":\"get_item\"}",
         "{\"operation\":\"get_item\",\"item_id\":\"DEF-999\"}",
-        "{\"operation\":\"get_item\",\"board_name\":\"missing\",\"item_id\":"
-        "\"DEF-002\"}",
+        ("{\"operation\":\"get_item\",\"board_name\":\"missing\",\"item_id\":"
+         "\"DEF-002\"}"),
         "{\"operation\":\"get_item\",\"item_id\":\"def2\"}",
         "{\"operation\":\"get_item\",\"item_id\":\"DEF-001\"}"};
     static const char *expected[] = {"invalid_request", "item_not_found",
@@ -42302,8 +42302,8 @@ static void test_parallel_tool_execution(test_state *state) {
   static const char *provider_option[] = {"\"parallel_tool_calls\":true"};
   static const char *results[] = {
       "\"call_id\":\"1\",\"output\":\"1\"",
-      "\"call_id\":\"2\",\"output\":\"{\\\"ok\\\":false,"
-      "\\\"error\\\":{\\\"message\\\":\\\"probe failed\\\"",
+      ("\"call_id\":\"2\",\"output\":\"{\\\"ok\\\":false,"
+       "\\\"error\\\":{\\\"message\\\":\\\"probe failed\\\""),
       "\"call_id\":\"3\",\"output\":\"3\"",
       "\"call_id\":\"4\",\"output\":\"4\"",
       "\"call_id\":\"5\",\"output\":\"5\""};
@@ -42987,8 +42987,8 @@ static void test_smith_compaction_instructions(test_state *state) {
                                 "cai/skills/continuity/SKILL.md"};
   static const char *contents[] = {
       "COMPACT_CAI_ORIGINAL", "COMPACT_CODEX_POLICY", "COMPACT_REPO_POLICY",
-      "---\nname: continuity\ndescription: COMPACT_SKILL_CATALOG\n---\n"
-      "Read the complete skill when needed.\n"};
+      ("---\nname: continuity\ndescription: COMPACT_SKILL_CATALOG\n---\n"
+       "Read the complete skill when needed.\n")};
   static const char *loaded[] = {
       "COMPACT_CAI_ORIGINAL",        "COMPACT_CODEX_POLICY",
       "COMPACT_REPO_POLICY",         "COMPACT_SKILL_CATALOG",
@@ -53394,8 +53394,8 @@ static void test_session_state_validation(test_state *state) {
       "{\"version\":1,\"reasoning_summary\":\"\"}",
       "{\"version\":1,\"reasoning_summary\":\"invalid mode\"}",
       "{\"version\":1,\"agent_binding\":{\"name\":\"../unsafe\"}}",
-      "{\"version\":1,\"agent_binding\":{\"name\":\"safe\",\"backend\":"
-      "\"short\"}}",
+      ("{\"version\":1,\"agent_binding\":{\"name\":\"safe\",\"backend\":"
+       "\"short\"}}"),
       "{\"version\":1,\"agent_binding\":{\"sequence\":1}}"};
   cai_client_config client_config;
   cai_agent_config agent_config;
