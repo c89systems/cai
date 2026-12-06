@@ -24,13 +24,17 @@ file to coordinate session use, deletion, and writers. Use the upgraded CAI
 in every process sharing the store.
 [Session journals](journal.md)
 
-Back up a legacy Pouch directory and its key before trying an in-place migration.
-Close clients using the directory first. The reissued liblockdc 0.32.0 converts
-eligible multifile stores at the same path. Set `disable_migration=true` on the
-Pouch endpoint to defer conversion. The withdrawn first 0.32.0 build wrote
-an earlier single-file layout. Export any stores created with it using that
-build before switching to the reissued SDK.
-[Pouch upgrade and recovery](https://github.com/c89systems/liblockdc/blob/v0.32.0/docs/pouch-storage.md#upgrade-a-multifile-root)
+On first open, liblockdc 0.33.0 upgrades encrypted stores from the reissued
+0.32.0 so their application metadata is encrypted too. It also migrates
+eligible multifile stores. Stop all clients before upgrading, back up the
+store and its key, and leave space for a second copy alongside the original.
+Keep the same endpoint and key. Set `disable_migration=true` on the Pouch
+endpoint to defer migration.
+[Encrypted container upgrade](https://github.com/c89systems/liblockdc/blob/v0.33.0/docs/pouch-storage.md#upgrade-a-v0320-encrypted-container)
+· [Multifile upgrade](https://github.com/c89systems/liblockdc/blob/v0.33.0/docs/pouch-storage.md#upgrade-a-multifile-root)
+
+If a store was created by the withdrawn first 0.32.0 build, export it using
+that build before upgrading.
 
 ## Workspace approval
 
