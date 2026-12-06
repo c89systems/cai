@@ -58,7 +58,8 @@ function(cai_download_tarball name url archive prefix sha256 marker)
   if(NOT EXISTS "${marker}")
     get_filename_component(extract_directory "${prefix}" DIRECTORY)
     file(MAKE_DIRECTORY "${extract_directory}")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xzf "${archive}"
+    # cpkt validates the archived file modes against its SDK manifest.
+    execute_process(COMMAND tar --no-same-owner -xpzf "${archive}"
       WORKING_DIRECTORY "${extract_directory}" RESULT_VARIABLE result)
     if(NOT result EQUAL 0 OR NOT EXISTS "${marker}")
       message(FATAL_ERROR "${name} extraction failed or expected payload is missing: ${marker}")
