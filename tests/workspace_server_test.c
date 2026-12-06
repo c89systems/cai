@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include <assert.h>
 #include <cai/workspace.h>
 #include <cai/workspace_server.h>
@@ -672,11 +673,14 @@ static void producer_backlog(const char *runtime, const char *workspace) {
   cai_workspace_server_close(state.server);
 }
 static void *worker(void *unused) {
-  char root[] = "/tmp/cai-host-XXXXXX", runtime[128], workspace[128], path[256];
+  char temporary[] = "/tmp/cai-host-XXXXXX", *root;
+  char runtime[128], workspace[128], path[256];
   DIR *dir;
   struct dirent *entry;
   (void)unused;
-  assert(mkdtemp(root) != NULL);
+  assert(mkdtemp(temporary) != NULL);
+  root = realpath(temporary, NULL);
+  assert(root != NULL);
   snprintf(runtime, sizeof(runtime), "%s/run", root);
   snprintf(workspace, sizeof(workspace), "%s/work", root);
   assert(mkdir(runtime, 0700) == 0 && mkdir(workspace, 0700) == 0);
@@ -696,6 +700,7 @@ static void *worker(void *unused) {
   }
   closedir(dir);
   assert(rmdir(runtime) == 0 && rmdir(workspace) == 0 && rmdir(root) == 0);
+  free(root);
   return NULL;
 }
 int main(void) {

@@ -12,7 +12,7 @@ import urllib.parse
 root = pathlib.Path(sys.argv[1])
 private_key = root / "test-rsa.pem"
 subprocess.run(
-    ["openssl", "genpkey", "-quiet", "-algorithm", "RSA", "-out", private_key],
+    ["openssl", "genpkey", "-algorithm", "RSA", "-out", private_key],
     check=True,
 )
 modulus = subprocess.check_output(

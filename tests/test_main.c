@@ -803,6 +803,16 @@ static void expect_str(test_state *state, const char *name, const char *actual,
   }
 }
 
+static void expect_canonical_tmp(test_state *state, const char *name,
+                                 const char *actual) {
+  char resolved[PATH_MAX];
+  if (realpath("/tmp", resolved) == NULL) {
+    test_fail(state, name, "cannot resolve /tmp");
+    return;
+  }
+  expect_str(state, name, actual, resolved);
+}
+
 static void test_chatgpt_auth_close(cai_chatgpt_auth *auth) {
   if (auth != NULL) {
     auth->close(auth);
@@ -2236,6 +2246,7 @@ static int test_subagent_prepare(
     void *context, const cai_agent_subagent_prepare_request *request,
     cai_agent_subagent_prepare_result *result, cai_error *error) {
   test_subagent_prepare_state *state;
+  char workspace[PATH_MAX];
 
   (void)error;
   state = (test_subagent_prepare_state *)context;
@@ -2244,7 +2255,8 @@ static int test_subagent_prepare(
   }
   state->calls++;
   if (strcmp(request->profile_name, "worker") == 0 &&
-      strcmp(request->workspace_directory, "/tmp") == 0 &&
+      realpath("/tmp", workspace) != NULL &&
+      strcmp(request->workspace_directory, workspace) == 0 &&
       request->argument_count == 2U &&
       strcmp(request->arguments[0].name, "format") == 0 &&
       request->arguments[0].is_present &&
@@ -29527,7 +29539,7 @@ static void test_agent_runtime_lifecycle(test_state *state) {
     expect_int(state, "runtime_event_turn_queued", events.saw_turn_queued, 1L);
     expect_int(state, "runtime_events_owner_thread", events.wrong_thread, 0L);
     expect_int(state, "runtime_input_commit", store_state.commits, 2L);
-    expect_str(state, "runtime_input_commit_scope", store_state.scope, "/tmp");
+    expect_canonical_tmp(state, "runtime_input_commit_scope", store_state.scope);
     expect_substr(state, "runtime_input_commit_turn", store_state.saved_commit,
                   "offline turn");
     cai_agent_runtime_close(runtime);
@@ -34043,7 +34055,7 @@ static void test_agent_runtime_resume(test_state *state) {
   expect_int(state, "runtime_resume_load_count", store_state.loads, 1L);
   expect_int(state, "runtime_resume_single_journal_pass",
              store_state.journal_loads, 1L);
-  expect_str(state, "runtime_resume_scope", store_state.scope, "/tmp");
+  expect_canonical_tmp(state, "runtime_resume_scope", store_state.scope);
   if (runtime != NULL) {
     expect_str(state, "runtime_resume_session_id",
                cai_agent_runtime_session_id(runtime), "resumed_session");
@@ -47220,7 +47232,9 @@ static void test_chat_connection_failure(test_state *state) {
                                                     NULL, NULL, &error);
     cai_chat_test_set_retry_sleep_fn(NULL);
     expect_int(state, "chat_connection_failure", rc, CAI_ERR_TRANSPORT);
-    expect_substr(state, "chat_connection_detail", error.detail, "connect");
+    if (error.detail == NULL || strstr(error.detail, "connect") == NULL)
+      test_fail(state, "chat_connection_detail",
+                error.detail != NULL ? error.detail : "missing detail");
     expect_int(state, "chat_connection_no_http_status", error.http_status, 0L);
     expect_int(state, "chat_connection_no_response", response == NULL, 1L);
     expect_int(state, "chat_connection_attempts",

@@ -136,6 +136,7 @@ static void *run(void *context) {
     memset(&exec_config, 0, sizeof(exec_config));
     exec_config.root_path = args->root;
     exec_config.bwrap_path = args->sandbox;
+    exec_config.sandbox_exec_path = args->sandbox;
     exec_config.yolo = strcmp(args->mode, "plain") == 0;
     assert(cai_tool_registry_register_exec_tool(registry, &exec_config,
                                                 &error) == CAI_OK);

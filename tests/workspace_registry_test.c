@@ -240,7 +240,7 @@ static void *worker(void *context) {
   return NULL;
 }
 int main(int argc, char **argv) {
-  char root[] = "/tmp/cai-reg-XXXXXX", a[256], b[256], path[512];
+  char temporary[] = "/tmp/cai-reg-XXXXXX", *root, a[256], b[256], path[512];
   DIR *directory;
   struct dirent *entry;
   pthread_t thread;
@@ -252,7 +252,9 @@ int main(int argc, char **argv) {
     _exit(0); /* No library close: emulate abrupt process death. */
   }
   assert(argc == 1);
-  assert(mkdtemp(root));
+  assert(mkdtemp(temporary));
+  root = realpath(temporary, NULL);
+  assert(root != NULL);
   snprintf(a, sizeof(a), "%s/a", root);
   snprintf(b, sizeof(b), "%s/b", root);
   assert(mkdir(a, 0700) == 0 && mkdir(b, 0700) == 0);
@@ -274,5 +276,6 @@ int main(int argc, char **argv) {
   }
   closedir(directory);
   assert(rmdir(root) == 0);
+  free(root);
   return 0;
 }

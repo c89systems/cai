@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$1
+if [[ $(uname -s) == Darwin ]]; then
+  stat_mode=(-f %Lp)
+  stat_owner=(-f %u)
+else
+  stat_mode=(-c %a)
+  stat_owner=(-c %u)
+fi
 scratch=$(mktemp -d "${TMPDIR:-$repo/build}/devenv-test.XXXXXX")
 peer=
 finish() { rc=$?; if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; wait "$peer" 2>/dev/null || true; fi; rm -rf "$scratch"; exit "$rc"; }
@@ -29,10 +36,6 @@ case "$1:${2:-}" in
   exec:*) for kind in state tmp; do for service in mcp-everything searxng inspector; do directory="$CAI_FAKE_CHECKOUT/build/devenv/$kind/$service"; if [[ -d "$directory" ]]; then printf owner >"$directory/.cai-owner-check"; fi; done; done ;;
 esac
 SH
-cat >"$scratch/bin/id" <<'SH'
-#!/bin/sh
-case "$1" in -u|-g) printf '1000\n' ;; esac
-SH
 chmod +x "$scratch/bin/"*
 export PATH="$scratch/bin:$PATH" CAI_FAKE_ROOT="$scratch" CAI_FAKE_CHECKOUT="$checkout"
 controller="$checkout/scripts/devenv.sh"
@@ -48,8 +51,8 @@ done
 bash "$controller" render mcp-everything
 manifest="$checkout/build/devenv/mcp-everything.yaml"
 grep -q 'kind: Pod' "$manifest"; grep -q 'keep-id' "$manifest"
-[[ $(stat -c %a "$manifest") == 600 ]]
-[[ $(stat -c %a "$checkout/build/devenv/credentials/searxng-secret") == 600 ]]
+[[ $(stat "${stat_mode[@]}" "$manifest") == 600 ]]
+[[ $(stat "${stat_mode[@]}" "$checkout/build/devenv/credentials/searxng-secret") == 600 ]]
 for failure in info exists; do
   if CAI_FAKE_FAIL="$failure" bash "$controller" exists mcp-everything >"$scratch/out" 2>"$scratch/err"; then exit 1; else [[ $? == 2 ]]; fi
 done
@@ -75,7 +78,7 @@ for n in {1..100}; do [[ ! -s "$scratch/peer/port" ]] || break; sleep .01; done
 [[ -s "$scratch/peer/port" ]]
 export CAI_MCP_EVERYTHING_BASE_URL="http://127.0.0.1:$(cat "$scratch/peer/port")/mcp"
 bash "$controller" up mcp-everything
-[[ $(stat -c %u "$checkout/build/devenv/state/mcp-everything/.cai-owner-check") == 1000 ]]
+[[ $(stat "${stat_owner[@]}" "$checkout/build/devenv/state/mcp-everything/.cai-owner-check") == "$(id -u)" ]]
 # A live pod never grants permission to synthesize a lost teardown manifest.
 cp "$checkout/build/devenv/mcp-everything.settings" "$scratch/settings"
 cp "$scratch/pods" "$scratch/retained-pods"

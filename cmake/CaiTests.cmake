@@ -813,6 +813,10 @@ if(CAI_BUILD_TESTS)
       LABELS "unit;local"
       TIMEOUT 3)
   endforeach()
+  # This fixture asserts bubblewrap, Linux namespaces, /proc, and cgroups.
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_tests_properties(cai_tests.exec_tool PROPERTIES DISABLED TRUE)
+  endif()
   set_tests_properties(cai_tests.mcp_raw_input_cancellation PROPERTIES TIMEOUT 12)
   # This test intentionally exercises two queued network-backed turns. Its
   # internal HTTP and pump bounds exceed the default short unit-test timeout.
@@ -823,6 +827,7 @@ if(CAI_BUILD_TESTS)
     LABELS "integration;live"
     TIMEOUT 180)
   set_tests_properties(cai_tests.chat_transient_retries PROPERTIES TIMEOUT 15)
+  set_tests_properties(cai_tests.chat_connection_failure PROPERTIES TIMEOUT 12)
   set_tests_properties(cai_tests.berget_live_canaries PROPERTIES
     LABELS "integration;live" TIMEOUT 900)
   set_tests_properties(cai_tests.lonejson_selected_array_rewrite PROPERTIES

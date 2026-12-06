@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include <assert.h>
 #include <cai/workspace.h>
 #include <cai/workspace_client.h>
@@ -979,11 +980,13 @@ static void delayed_detach(const char *root, int persist, int force) {
   cai_workspace_server_close(server);
 }
 static void *run(void *unused) {
-  char root[] = "/tmp/cai-client-XXXXXX", path[256];
+  char temporary[] = "/tmp/cai-client-XXXXXX", *root, path[256];
   DIR *directory;
   struct dirent *entry;
   (void)unused;
-  assert(mkdtemp(root) != NULL);
+  assert(mkdtemp(temporary) != NULL);
+  root = realpath(temporary, NULL);
+  assert(root != NULL);
   integration(root, root, 0);
   integration(root, root, 1);
   delayed_detach(root, 0, 0);
@@ -1008,6 +1011,7 @@ static void *run(void *unused) {
   }
   closedir(directory);
   assert(rmdir(root) == 0);
+  free(root);
   return NULL;
 }
 int main(void) {

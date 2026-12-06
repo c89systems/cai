@@ -47,7 +47,6 @@ function(cai_probe_lonejson_library_abi library_path abi_version out_var reason_
   cai_lonejson_expected_soname("${abi_version}" _cai_expected_soname)
 
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    set(_cai_otool "")
     if(DEFINED CPKT_OTOOL AND EXISTS "${CPKT_OTOOL}")
       set(_cai_otool "${CPKT_OTOOL}")
     elseif(DEFINED CMAKE_OTOOL AND EXISTS "${CMAKE_OTOOL}")
@@ -57,8 +56,7 @@ function(cai_probe_lonejson_library_abi library_path abi_version out_var reason_
     endif()
     if(NOT _cai_otool)
       set(_cai_reason
-          "unable to validate lonejson ABI because neither otool nor "
-          "llvm-otool is available")
+          "unable to validate lonejson ABI because neither otool nor llvm-otool is available")
       set(${out_var} FALSE PARENT_SCOPE)
       set(${reason_var} "${_cai_reason}" PARENT_SCOPE)
       return()
@@ -88,8 +86,6 @@ function(cai_probe_lonejson_library_abi library_path abi_version out_var reason_
       return()
     endif()
   else()
-    set(_cai_readelf "")
-    set(_cai_objdump "")
     if(DEFINED CMAKE_READELF AND EXISTS "${CMAKE_READELF}")
       set(_cai_readelf "${CMAKE_READELF}")
     else()

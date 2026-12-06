@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/cli_test_common.sh"
-"${CAI_TEST_PYTHON:-python3}" "$support/fixtures/siwc_peer.py" "$root" >"$root/peer.log" 2>&1 & peer_pid=$!
+"${CAI_TEST_PYTHON:-python3}" "$support/fixtures/siwc_peer.py" "$root" >"$root/stderr" 2>&1 & peer_pid=$!
 wait_for test -s "$root/issuer"
 "$cli" "$(cat "$root/issuer")" "$root" >"$root/stdout"
 contains "$root/stdout" 'SIWC OK'

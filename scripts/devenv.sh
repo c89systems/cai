@@ -11,6 +11,9 @@ if [[ ${#services[@]} == 0 ]]; then
   case "$action" in down|reset|ps|logs) services+=(inspector) ;; esac
 fi
 fail() { printf 'devenv: %s\n' "$*" >&2; exit 2; }
+file_owner() {
+  if [[ $(uname -s) == Darwin ]]; then stat -f %u "$1"; else stat -c %u "$1"; fi
+}
 case "$action" in check|render|up|down|reset|ps|logs|diagnostics|exists|endpoint|wait|pull|exec) ;; *) fail 'use check/render/up/down/reset/ps/logs/exists/endpoint/wait/pull/exec' ;; esac
 if [[ "$action" == exec ]]; then
   [[ $# -ge 2 ]] || fail 'exec requires SERVICE COMMAND [ARG...]'
@@ -144,7 +147,7 @@ for selected in "${services[@]}"; do
         mount=/state
       fi
       podman exec "$pod-$service" sh -c 'set -e; printf owner >"$1/.cai-owner-check"; printf owner >/tmp/.cai-owner-check' _ "$mount"
-      for directory in state tmp; do [[ $(stat -c %u "$state/$directory/$service/.cai-owner-check") == "$(id -u)" ]] || fail 'service state has the wrong host owner'; done
+      for directory in state tmp; do [[ $(file_owner "$state/$directory/$service/.cai-owner-check") == "$(id -u)" ]] || fail 'service state has the wrong host owner'; done
       printf '%s_BASE_URL=%s pod=%s image=%s\n' "$prefix" "$url" "$pod" "$image" ;;
     down|reset) down ;;
     exists) exists || exit 1 ;;

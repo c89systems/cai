@@ -1,6 +1,6 @@
 # Build, test and release
 
-Use CMake 3.21 or newer, Ninja, Make and Bash. The pinned dependency and
+Use CMake 3.21 or newer, Ninja, Make, Bash and tar. The pinned dependency and
 toolchain selectors are in CMake and the build scripts. CLI tests also use
 Python, jq and tmux. Lua verification uses Lua and LuaRocks.
 
@@ -19,9 +19,9 @@ instrumentation and release tasks. Run credentialed checks explicitly.
 
 The [macOS diagnostics workflow](../.github/workflows/macos.yml) builds libcai
 on Apple Silicon and runs the native unit tests and installed SDK checks.
-Run it manually from GitHub Actions. Pushes to `feature/cai-agent` also run
-it while the workflow is being introduced. The local release workflow
-produces Darwin release artifacts with osxcross.
+Pushes to `feature/cai-agent` run it while the workflow is being introduced.
+Manual dispatch becomes available once the workflow is on the default branch.
+The local release workflow produces Darwin release artifacts with osxcross.
 
 ## Static Linux CLI
 
