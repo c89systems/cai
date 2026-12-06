@@ -11,12 +11,16 @@
 #include <string.h>
 
 typedef struct fixture {
+#ifdef CAI_TEST_WRAP_NET_OPEN
   pthread_mutex_t lock;
   pthread_cond_t ready;
-  int listening, calls;
+  int listening;
+#endif
+  int calls;
   char output[4096];
   size_t length;
 } fixture;
+#ifdef CAI_TEST_WRAP_NET_OPEN
 static fixture *current;
 int __real_cai_net_open(const cai_net_config *, cai_net **, cai_error *);
 int __wrap_cai_net_open(const cai_net_config *, cai_net **, cai_error *);
@@ -32,6 +36,7 @@ int __wrap_cai_net_open(const cai_net_config *config, cai_net **out,
   }
   return rc;
 }
+#endif
 static int capture(void *context, const void *bytes, size_t count,
                    cai_error *error) {
   fixture *f = context;
@@ -50,6 +55,7 @@ static int host(void *context, const char *operation, const char *arguments,
   f->calls++;
   return cai_sink_write(sink, "{}", 2U, error);
 }
+#ifdef CAI_TEST_WRAP_NET_OPEN
 static void *sender(void *context) {
   fixture *f = context;
   cai_net_config config;
@@ -71,6 +77,7 @@ static void *sender(void *context) {
   cai_net_close(net, 0);
   return NULL;
 }
+#endif
 static int cancelled(void *context) {
   (void)context;
   return 1;
@@ -111,13 +118,17 @@ static void *run(void *unused) {
   cai_sink *sink = NULL;
   cai_error error;
   cai_stream_cancel_scope cancel;
+#ifdef CAI_TEST_WRAP_NET_OPEN
   pthread_t thread;
+#endif
   (void)unused;
   assert(f != NULL);
   jsonl();
+#ifdef CAI_TEST_WRAP_NET_OPEN
   assert(pthread_mutex_init(&f->lock, NULL) == 0);
   assert(pthread_cond_init(&f->ready, NULL) == 0);
   current = f;
+#endif
   cai_error_init(&error);
   memset(&callbacks, 0, sizeof(callbacks));
   callbacks.context = f;
@@ -133,6 +144,7 @@ static void *run(void *unused) {
              "{\"address\":\"239.193.89.229:49229\",\"duration_ms\":0}", sink,
              &error) == CAI_ERR_INVALID);
   cai_error_cleanup(&error);
+#ifdef CAI_TEST_WRAP_NET_OPEN
   assert(pthread_create(&thread, NULL, sender, f) == 0);
   assert(cai_tool_registry_run(
              registry, "event_stream_listen",
@@ -146,6 +158,7 @@ static void *run(void *unused) {
          strstr(f->output, "\"external_data\":true"));
   f->length = 0U;
   f->output[0] = '\0';
+#endif
   /* Omitted max_bytes uses its real default; explicit zero remains invalid. */
   assert(cai_tool_registry_run(registry, "event_stream_listen",
                                "{\"address\":\"239.193.89.229:49229\","
@@ -180,9 +193,11 @@ static void *run(void *unused) {
   cai_error_cleanup(&error);
   cai_tool_registry_destroy(registry);
   cai_sink_close(sink);
+#ifdef CAI_TEST_WRAP_NET_OPEN
   current = NULL;
   pthread_cond_destroy(&f->ready);
   pthread_mutex_destroy(&f->lock);
+#endif
   free(f);
   return NULL;
 }

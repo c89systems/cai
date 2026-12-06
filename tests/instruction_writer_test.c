@@ -8,8 +8,8 @@
 
 /* A runtime-free export must not obtain a client/agent or allocate a complete
  * rendered instruction value. Large input is already owned by the caller. */
-static int bounded;
 #ifdef CAI_INSTRUCTION_WRAP
+static int bounded;
 static int reject_all;
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
@@ -410,7 +410,9 @@ static void *run(void *context) {
   config.developer_instructions_extension = large;
   memset(&out, 0, sizeof(out));
   out.large = 1;
+#ifdef CAI_INSTRUCTION_WRAP
   bounded = 1;
+#endif
   assert(cai_agent_preset_write_instructions(&preset, &config, NULL, &sink,
                                              NULL, &error) == CAI_OK);
   assert(out.length == large_length + 6U && out.calls > 2048U);
@@ -477,8 +479,8 @@ static void *run(void *context) {
   assert(cai_agent_preset_write_instructions(&preset, &config, NULL, &sink,
                                              NULL, &error) == CAI_ERR_NOMEM);
   reject_all = 0;
-#endif
   bounded = 0;
+#endif
   free(large);
   cai_error_cleanup(&error);
   return NULL;

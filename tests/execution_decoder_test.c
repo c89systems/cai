@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
 void *__real_realloc(void *, size_t);
@@ -32,6 +34,7 @@ void *__wrap_realloc(void *p, size_t n) {
     return NULL;
   return __real_realloc(p, n);
 }
+#endif
 
 /* Deliberately not producer field order. Metadata is authoritative only at
  * finish, and output chunks do not require retaining their encoded JSON. */
@@ -189,8 +192,10 @@ static void no_json_capture(cai_execution_decoder *d, cai_execution_record *r) {
   offset += 2U;
   memcpy(input + offset, document + 1U, strlen(document) - 1U);
   length = offset + strlen(document) - 1U;
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   largest_allocation = 0U;
   watch_allocations = 1;
+#endif
   assert(cai_execution_decoder_reset(d, NULL) == CAI_OK);
   for (offset = 0U; offset < length;) {
     size_t n = length - offset;
@@ -201,20 +206,21 @@ static void no_json_capture(cai_execution_decoder *d, cai_execution_record *r) {
     cai_error_init(&error);
     rc = cai_execution_decoder_feed(d, input + offset, n, &error);
     if (rc != CAI_OK)
-      fprintf(stderr, "execution chunk at %lu: %s: %s (largest %lu)\n",
+      fprintf(stderr, "execution chunk at %lu: %s: %s\n",
               (unsigned long)offset, error.message != NULL ? error.message : "",
-              error.detail != NULL ? error.detail : "",
-              (unsigned long)largest_allocation);
+              error.detail != NULL ? error.detail : "");
     cai_error_cleanup(&error);
     assert(rc == CAI_OK);
     offset += n;
   }
   assert(cai_execution_decoder_finish(d, r, NULL) == CAI_OK);
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   watch_allocations = 0;
-  assert_record(r);
   /* Known metadata/data are small. Neither parser may gather the long skipped
    * JSON string or the whole encoded record behind its push interface. */
   assert(largest_allocation < 32768U);
+#endif
+  assert_record(r);
   free(input);
 }
 static void types(cai_execution_decoder *d, cai_execution_record *r) {
@@ -279,6 +285,7 @@ static void types(cai_execution_decoder *d, cai_execution_record *r) {
   }
   free(json);
 }
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
 static void allocation_failures(cai_execution_decoder *d,
                                 cai_execution_record *r) {
   size_t i;
@@ -299,6 +306,7 @@ static void allocation_failures(cai_execution_decoder *d,
   assert(cai_execution_decoder_finish(d, r, NULL) == CAI_OK);
   assert_record(r);
 }
+#endif
 static void *run(void *context) {
   cai_execution_decoder *d = NULL;
   cai_execution_record *record = calloc(1U, sizeof(*record));
@@ -310,7 +318,9 @@ static void *run(void *context) {
   invalid(d, record);
   no_json_capture(d, record);
   types(d, record);
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   allocation_failures(d, record);
+#endif
   assert(cai_execution_decoder_reset(d, NULL) == CAI_OK);
   assert(cai_execution_decoder_feed(d, document, 5U, NULL) == CAI_OK);
   cai_execution_decoder_close(d); /* Discard without a published record. */

@@ -35,6 +35,7 @@ jobs:
           printf 'SDKROOT=%s\n' "$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Build native Debug SDK and tests
+        id: build
         shell: bash
         run: |
           test "$(uname -s)" = Darwin
@@ -53,10 +54,12 @@ jobs:
       - name: Run libcai unit tests
         shell: bash
         run: |
-          bash scripts/test.sh debug -L '^unit$' -LE '^(live|valgrind|fuzz)$' \
+          ctest --test-dir build/debug --parallel 1 --no-tests=error --output-on-failure \
+            -L '^unit$' -LE '^(live|valgrind|fuzz)$' \
             --output-junit "$PWD/build/ci/unit.xml"
 
       - name: Verify installed SDK metadata and consumers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           bash scripts/test.sh debug -R '^cai_(install_metadata_test|pkgconfig_prefix_test)$' \

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
 void *__real_realloc(void *, size_t);
@@ -30,6 +31,7 @@ void *__wrap_calloc(size_t n, size_t size) {
 void *__wrap_realloc(void *p, size_t n) {
   return allocate(n) ? __real_realloc(p, n) : NULL;
 }
+#endif
 static const char work[] = "input:parent:2:3:4";
 typedef struct stream {
   cai_transcript_position at;
@@ -307,7 +309,8 @@ static void terminal_cases(void) {
     cai_transcript_selection_close(selection);
   }
 }
-/** A 16 MiB response crosses both adapters with no allocation over 64 KiB.
+/** A 16 MiB response crosses both adapters with a 64 KiB allocation cap
+ * when allocator wrapping is available.
  * Sink progress is asserted before the source offers its next chunk. */
 static void large_response(void) {
   stream s, p;
@@ -508,7 +511,9 @@ static void invalid_and_allocation(void) {
   cai_transcript_selection *selection = NULL;
   cai_transcript_projector *projector = NULL;
   cai_transcript_selection_result range;
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   cai_transcript_event e;
+#endif
   cai_sink *sink;
   output out;
   base(&s);
@@ -523,6 +528,7 @@ static void invalid_and_allocation(void) {
   assert(cai_transcript_projector_open(NULL, sink, &projector, NULL) ==
          CAI_ERR_INVALID);
   assert(!cai_transcript_projector_done(NULL));
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   fail_after = 1U;
   assert(cai_transcript_selection_open(&s.at, work, &selection, NULL) ==
              CAI_ERR_NOMEM &&
@@ -545,6 +551,7 @@ static void invalid_and_allocation(void) {
          CAI_ERR_NOMEM);
   cai_transcript_selection_close(selection);
   selection = NULL;
+#endif
   assert(cai_transcript_selection_open(&s.at, work, &selection, NULL) ==
          CAI_OK);
   s.event = cai_transcript_selection_event;
@@ -594,7 +601,9 @@ static void *worker(void *unused) {
   large_response();
   errors();
   invalid_and_allocation();
+#ifdef CAI_TEST_WRAP_ALLOCATIONS
   assert(largest <= 65536U);
+#endif
   return NULL;
 }
 int main(void) {
