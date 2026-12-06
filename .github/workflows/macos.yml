@@ -1,0 +1,75 @@
+name: macOS native diagnostics
+
+on:
+  push:
+    branches: [feature/cai-agent]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64:
+    name: Apple Silicon libcai
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Prepare native prerequisites
+        run: |
+          brew install bash jq pkgconf ripgrep
+          printf '%s\n' "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+          printf 'SDKROOT=%s\n' "$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+
+      - name: Build native Debug SDK and tests
+        shell: bash
+        run: |
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p build/ci
+          {
+            git rev-parse HEAD
+            sw_vers
+            xcodebuild -version
+            xcrun --sdk macosx clang --version
+            bash scripts/require-host-bash.sh
+          } | tee build/ci/host.log
+          make build-debug 2>&1 | tee build/ci/build.log
+
+      - name: Run libcai unit tests
+        shell: bash
+        run: |
+          bash scripts/test.sh debug -L '^unit$' -LE '^(live|valgrind|fuzz)$' \
+            --output-junit "$PWD/build/ci/unit.xml"
+
+      - name: Verify installed SDK metadata and consumers
+        shell: bash
+        run: |
+          bash scripts/test.sh debug -R '^cai_(install_metadata_test|pkgconfig_prefix_test)$' \
+            --output-junit "$PWD/build/ci/installed-sdk.xml"
+
+      - name: Preserve diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            build/ci/
+            build/debug/Testing/Temporary/*.log
+            build/debug/CMakeFiles/CMakeConfigureLog.yaml

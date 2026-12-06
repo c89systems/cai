@@ -17,6 +17,12 @@ make clangd-check
 Native builds share `build/debug`. Use `make help` for targeted tests,
 instrumentation and release tasks. Run credentialed checks explicitly.
 
+The [macOS diagnostics workflow](../.github/workflows/macos.yml) builds libcai
+on Apple Silicon and runs the native unit tests and installed SDK checks.
+Run it manually from GitHub Actions. Pushes to `feature/cai-agent` also run
+it while the workflow is being introduced. The local release workflow
+produces Darwin release artifacts with osxcross.
+
 ## Static Linux CLI
 
 ```sh
