@@ -786,8 +786,12 @@ static void streamed(cai_wire_peer *peer, cai_workspace_client *client,
     assert(cai_workspace_client_pump(client, 1U, NULL) == CAI_OK);
     assert(out->bytes > chunk * 32768U && out->bytes < (chunk + 1U) * 32768U);
     assert(out->complete == chunk);
-    assert(cai_wire_peer_flush(peer, 0U, NULL) == CAI_OK);
-    assert(cai_workspace_client_pump(client, 1U, NULL) == CAI_OK);
+    /* A record can exceed the kernel socket buffer. Keep draining both sides. */
+    for (part = 0U; part < 128U && out->complete == chunk; ++part) {
+      assert(cai_wire_peer_flush(peer, 0U, NULL) == CAI_OK);
+      assert(cai_workspace_client_pump(client, 1U, NULL) == CAI_OK);
+    }
+    assert(cai_wire_peer_pending(peer) == 0U);
     assert(out->complete == chunk + 1U);
     assert(out->bytes == (chunk + 1U) * 32768U);
   }

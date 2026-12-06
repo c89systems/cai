@@ -720,6 +720,8 @@ static void run_test_group(test_state *state, const char *name, test_fn fn) {
     timeout_seconds = 900U;
   else if (strcmp(name, "chat_transient_retries") == 0)
     timeout_seconds = 15U;
+  else if (strcmp(name, "chat_connection_failure") == 0)
+    timeout_seconds = 10U;
   else if (strcmp(name, "mcp_raw_input_cancellation") == 0)
     timeout_seconds = 12U;
   alarm(timeout_seconds);
@@ -47172,8 +47174,8 @@ static void test_chat_connection_failure(test_state *state) {
   cai_error error;
   int rc;
 
-  /* Keep the port bound without listening so connection refusal is
-   * deterministic. */
+  /* Keep the port bound without listening. The TCP stack may refuse the
+   * connection immediately or leave it to the client's connection deadline. */
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -47232,7 +47234,9 @@ static void test_chat_connection_failure(test_state *state) {
                                                     NULL, NULL, &error);
     cai_chat_test_set_retry_sleep_fn(NULL);
     expect_int(state, "chat_connection_failure", rc, CAI_ERR_TRANSPORT);
-    if (error.detail == NULL || strstr(error.detail, "connect") == NULL)
+    if (error.detail == NULL ||
+        (strstr(error.detail, "connect") == NULL &&
+         strstr(error.detail, "Connection timed out") == NULL))
       test_fail(state, "chat_connection_detail",
                 error.detail != NULL ? error.detail : "missing detail");
     expect_int(state, "chat_connection_no_http_status", error.http_status, 0L);
