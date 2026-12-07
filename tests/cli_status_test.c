@@ -591,14 +591,16 @@ int main(int argc, char **argv) {
           strstr(markdown, "Weekly limit") == NULL,
       "API provider status rows");
   metrics.session_usage.estimated_spend_eur = 0.50;
-  failures += check(cai_cli_status_markdown(markdown, sizeof(markdown), "cai",
-                                            "gpt-6-luna", "medium", "siwc",
-                                            &metrics, NULL, NULL) == 0 &&
-                        strstr(markdown, "| Provider | siwc |") != NULL &&
-                        strstr(markdown, "Cost estimate") == NULL &&
-                        strstr(markdown, "Weekly limit") == NULL &&
-                        strstr(markdown, "Credits left") == NULL,
-                    "SIWC status omits API cost and unavailable plan figures");
+  failures += check(
+      cai_cli_status_markdown(markdown, sizeof(markdown), "cai", "gpt-6-luna",
+                              "medium", "siwc", &metrics, NULL, NULL) == 0 &&
+          strstr(markdown, "| Provider | siwc |") != NULL &&
+          strstr(markdown,
+                 "| Cost estimate | $1.2500 USD (API equivalent) |") != NULL &&
+          strstr(markdown, "| Cost estimate | €0.5000 EUR |") != NULL &&
+          strstr(markdown, "Weekly limit") == NULL &&
+          strstr(markdown, "Credits left") == NULL,
+      "SIWC status shows API cost without unavailable plan figures");
   memset(&metrics, 0, sizeof(metrics));
   failures +=
       check(cai_cli_turn_status_message(turn_message, sizeof(turn_message), "",

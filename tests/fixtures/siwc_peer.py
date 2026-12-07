@@ -10,6 +10,7 @@ import time
 import urllib.parse
 
 root = pathlib.Path(sys.argv[1])
+model = sys.argv[2] if len(sys.argv) > 2 else "fixture-model"
 private_key = root / "test-rsa.pem"
 subprocess.run(
     ["openssl", "genpkey", "-algorithm", "RSA", "-out", private_key],
@@ -79,7 +80,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ]})
         elif self.path == "/v1/models":
             self.reply({"models": [
-                {"slug": "fixture-model", "display_name": "Fixture", "visibility": "list"},
+                {"slug": model, "display_name": "Fixture", "visibility": "list"},
                 {"slug": "hidden-model", "display_name": "Hidden", "visibility": "hide"},
             ]})
         else:
@@ -125,7 +126,11 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
             if bearer != "Bearer fixture-switch-key":
                 self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"SIWC OK"}\n\n')
-            self.wfile.write(b'data: {"type":"response.completed","response":{"id":"resp_siwc","status":"completed","output":[]}}\n\n')
+            event = dict(type="response.completed", response=dict(
+                id="resp_siwc", status="completed", output=[],
+                usage=dict(input_tokens=1000, output_tokens=1000, total_tokens=2000),
+            ))
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
         elif self.path == "/v1/chat/completions":
             with (root / "chat.jsonl").open("a") as out:
                 print(json.dumps({"body": json.loads(raw),

@@ -744,7 +744,8 @@ static int cai_client_static_model_matches(const cai_client *client,
     return openrouter_row;
   }
   return !openrouter_row &&
-         (strcmp(provider, "openai") == 0 || strcmp(provider, "chatgpt") == 0);
+         (strcmp(provider, "openai") == 0 || strcmp(provider, "chatgpt") == 0 ||
+          strcmp(provider, "siwc") == 0);
 }
 
 int cai_client_model_can_estimate_usd(const cai_client *client,
@@ -814,7 +815,7 @@ long long cai_client_model_context_window(const cai_client *client,
     }
     /* Signed-in ChatGPT limits belong to the account catalog. API model
      * maxima are not evidence of the effective account/session window. */
-    if (strcmp(policy->host, "chatgpt.com") == 0)
+    if (strcmp(policy->host, "chatgpt.com") == 0 || cai_client_uses_siwc(client))
       return 0LL;
   }
   return cai_client_static_model_matches(client, model)

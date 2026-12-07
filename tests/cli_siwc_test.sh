@@ -6,7 +6,7 @@ printf '#!/bin/sh\nexit 0\n' >"$root/bin/xdg-open"
 chmod 700 "$root/bin/xdg-open"
 cp "$root/bin/xdg-open" "$root/bin/open"
 export PATH="$root/bin:$PATH"
-"${CAI_TEST_PYTHON:-python3}" "$support/fixtures/siwc_peer.py" "$root" >"$root/peer.log" 2>&1 & peer_pid=$!
+"${CAI_TEST_PYTHON:-python3}" "$support/fixtures/siwc_peer.py" "$root" gpt-6-luna >"$root/peer.log" 2>&1 & peer_pid=$!
 wait_for test -s "$root/issuer"
 export CAI_TEST_SIWC_ISSUER=$(cat "$root/issuer")
 
@@ -58,7 +58,7 @@ login dynamic_agent_client '&client_id=oaiapp_fixture' -u coder
 run -ni 'first prompt'; ok
 contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 1 and .[0].authorization == "Bearer fixture-access"
-  and .[0].body.model == "fixture-model"' "$root/responses.jsonl" >/dev/null
+  and .[0].body.model == "gpt-6-luna"' "$root/responses.jsonl" >/dev/null
 
 cd "$root"
 run -C "$work" --login </dev/null; ok
@@ -108,14 +108,15 @@ jq -se 'length == 4 and all(.[2:][]; .authorization == "Bearer renewed-access")'
   "$root/responses.jsonl" >/dev/null
 
 terminal_start
-wait_for has "$term/message" 'fixture-model'
+wait_for has "$term/message" 'gpt-6-luna'
 absent "$term/message" 'cost '
 absent "$term/message" 'crd '
 send '/status\r'
 expect_table 1 Provider
 expect_table 2 siwc
 expect 'Use /tools for the full inventory.'
-absent "$term/feed" 'Cost estimate'
+expect_table 1 'Cost estimate'
+expect_table 2 'USD (API equivalent)'
 absent "$term/feed" 'Weekly limit'
 absent "$term/feed" 'Credits left'
 terminal_close

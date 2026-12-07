@@ -79,6 +79,7 @@ login() {
   local agent=$1 kind=$2 url authorize state nonce
   shift 2
   # With no --use or --provider, login follows the workspace's active session.
+  : >"$root/login-out"
   "$cli" "$@" --login --yes >"$root/login-out" 2>"$root/login-err" & login_pid=$!
   wait_for has "$root/login-out" 'Waiting for OAuth callback'
   contains "$root/login-out" "Signing in for agent '$agent' using Sign in with ChatGPT."
