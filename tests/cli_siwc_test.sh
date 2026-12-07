@@ -49,3 +49,16 @@ jq -se 'length == 2 and all(.[]; .client_id == "oaiapp_fixture"
   and .grant_type == "authorization_code")' "$root/grants.jsonl" >/dev/null
 jq -se 'length == 2 and (.[1].body.input | tostring | contains("first prompt")
   and contains("resume after signing in again"))' "$root/responses.jsonl" >/dev/null
+
+# Opening an existing workspace picks the session's named agent even after
+# the stored default switches to the Codex-compatible provider.
+"$cli" --build "$root/default"
+printf '[client]\nprovider = chatgpt\n' >"$root/default/config.ini"
+"$cli" --make "$root/default" --yes
+mv "$XDG_STATE_HOME/cai/siwc/coder.json" "$root/coder-login.json"
+base=("$cli" --no-terminal --no-mcp)
+run -ni 'resume without the named agent login'; bad
+contains "$root/stderr" "Agent 'coder' has no SIWC login. Run cai --use coder --login"
+run --use default -Nni 'start with the default agent'; bad
+contains "$root/stderr" 'selected agent has no native credentials'
+jq -se 'length == 2' "$root/responses.jsonl" >/dev/null

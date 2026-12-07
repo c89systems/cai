@@ -6,6 +6,9 @@ Use `cai --use NAME --login` for a named agent. The selected agent's
 Sign in with ChatGPT (`siwc`). CAI saves each agent's credentials locally
 and refreshes them as needed.
 
+When `cai` resumes a session, it uses that session's agent. Use
+`cai --use default -N` to start a new session with the stored default agent.
+
 To set the provider permanently, run `cai --edit-agent default` and set an
 active `provider` line under `[client]`. Use `--provider` to select a
 provider for one invocation. The bootstrap `config.ini` seeds the stored
