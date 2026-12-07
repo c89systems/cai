@@ -68,6 +68,6 @@ run --no-context --context-store missing -Nni 'No store needed'; ok
 # Inheritance means the actual client: temporary history also has temporary
 # context unless an explicit persistent context store is selected.
 plan "$(jq -n --argjson chat "$chat" --arg text "TEMPORARY_CONTEXT" '{chat:$chat,plan:[{tool:"context_create",arguments:(if $chat then {input:$text} else $text end)},"TEMP_STORED"]}')"
-run --sessions-store knowledge --context-store '' --temp -y -ni 'Temporary context'; ok
+run --sessions-store knowledge --context-store '' --temp --yes -ni 'Temporary context'; ok
 run --sessions-store knowledge --context-store '' --context-export "$root/after-temp"; ok
 json "$root/stdout" '.items == 1'

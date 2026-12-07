@@ -9,7 +9,11 @@ printf 'WORKSPACE_POLICY\n' >"$work/AGENTS.md"
 printf 'CHILD_POLICY\n' >"$work/sub/AGENTS.md"
 run -Nni hello; bad
 contains "$root/stderr" 'Workspace is not approved'
-contains "$root/stderr" '-y/--yes'
+contains "$root/stderr" 'Use --yes or -f/--force'
+run -y -Nni 'YOLO requires workspace approval'; bad
+contains "$root/stderr" 'Workspace is not approved'
+run -yNni 'YOLO requires workspace approval'; bad
+contains "$root/stderr" 'Workspace is not approved'
 [[ $(requests) == 0 ]]
 run --help; ok
 run --list; ok
@@ -24,7 +28,7 @@ exported=$(head -1 "$root/stdout")
 absent "$exported" workspace_approved
 run -ni no_saved_approval; bad
 plan '{"plan":["APPROVED"]}'
-run -yNni approve; ok
+run --yes -Nni approve; ok
 id=$(current_session_id)
 run --export "$id"; ok
 exported=$(head -1 "$root/stdout")
@@ -47,12 +51,12 @@ printf '[agent]\ninsecure=true\n' >"$root/insecure.ini"
 plan '{"plan":["INI BYPASS"]}'
 run --state-dir "$root/insecure-state" --config "$root/insecure.ini" -C "$work-sibling" -Nni ini_bypass; ok
 run --state-dir "$root/insecure-state" --config "$root/insecure.ini" --no-insecure -C "$work-sibling" -ni denied_override; bad
-# --yes and --force are interchangeable; -k dominates and never saves approval.
+# Confirmation flags are interchangeable; -k dominates and never saves approval.
 plan '{"plan":["FORCE BYPASS"]}'
 run --force -k -C "$work-sibling" -Nni no_save; ok
 run -C "$work-sibling" -ni still_no_save; bad
 plan '{"plan":["FORCE APPROVED"]}'
-run --force -C "$work-sibling" -Nni force_approved; ok
+run -f -C "$work-sibling" -Nni force_approved; ok
 plan '{"plan":["FORCE REUSED"]}'
 run -C "$work-sibling" -ni reused; ok
 mkdir "$root/untrusted-import"

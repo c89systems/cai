@@ -21,7 +21,7 @@ Approve the project directory on first use and start an interactive session.
 
 ```sh
 cai --login
-cai -y -C /path/to/project
+cai --yes -C /path/to/project
 ```
 
 Reusing Codex authentication, including its `auth.json`, in an independent
@@ -188,7 +188,7 @@ int main(int argc, char **argv) {
 ```sh
 cc -std=c89 app.c -o cai-host $(pkg-config --cflags --libs cai-app)
 ./cai-host --help
-./cai-host -y -C /path/to/project
+./cai-host --yes -C /path/to/project
 ```
 
 For a custom frontend, open the backend with `cai_app_server_open` and
@@ -255,7 +255,7 @@ os.exit(code)
 
 ```sh
 build/debug-lua/cai_lua_runner app.lua --help
-build/debug-lua/cai_lua_runner app.lua -y -C /path/to/project
+build/debug-lua/cai_lua_runner app.lua --yes -C /path/to/project
 ```
 
 ## Documentation and source

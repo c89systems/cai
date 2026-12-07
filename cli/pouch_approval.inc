@@ -87,7 +87,7 @@ int cai_cli_pouch_require_workspace_approval(cai_cli_pouch *pouch,
   if (rc == CAI_OK && root[0] == '\0')
     return cai_cli_error(
         error, CAI_ERR_INVALID,
-        "Workspace is not approved. Use -y/--yes (or --force) to approve "
+        "Workspace is not approved. Use --yes or -f/--force to approve "
         "this directory and its subdirectories, or -k/--insecure to bypass "
         "approval for this invocation without saving it.");
   return rc;

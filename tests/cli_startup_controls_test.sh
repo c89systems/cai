@@ -26,7 +26,7 @@ fi
 # The native and library frontend use exactly the same queue and controls.
 # Instruction submission must wait for every generated control's execution.
 terminal_start --service-tier flex --reasoning-summary concise -r low \
-  --yield-time-ms 17 --yolo --no-reasoning-tool --shell-context \
+  --yield-time-ms 17 -y --no-reasoning-tool --shell-context \
   --normal-reasoning-effort low --high-reasoning-effort xhigh \
   --autoqueue --board 'startup board' --todo-layout list \
   --prompt-history-limit 3 --conversation-retention-days 0 \

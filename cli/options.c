@@ -338,7 +338,7 @@ static int cli_read_options(int argc, char *const *argv,
       continue;
     }
     if (strcmp(flag, "--yes") == 0 || strcmp(flag, "--force") == 0 ||
-        strcmp(flag, "-y") == 0) {
+        strcmp(flag, "-f") == 0) {
       options->force = 1;
       continue;
     }
@@ -394,6 +394,8 @@ static int cli_read_options(int argc, char *const *argv,
       options->chrome_explicit = 1;
       continue;
     }
+    if (strcmp(flag, "-y") == 0)
+      flag = "--yolo";
     if (strncmp(flag, "--", 2U) == 0) {
       static const char *const names[] = {"web-search",
                                           "todo",
@@ -601,7 +603,10 @@ static int cli_read_options(int argc, char *const *argv,
         else if (flag[j] == 'k') {
           options->insecure = 1;
           options->owner_explicit[CAI_CLI_OWNER_insecure] = 1U;
-        } else if (flag[j] == 'y')
+        } else if (flag[j] == 'y') {
+          options->yolo = 1;
+          options->control_explicit |= CAI_CLI_CONTROL_YOLO;
+        } else if (flag[j] == 'f')
           options->force = 1;
         else if (flag[j] == 'x')
           options->headless = 1;

@@ -38,13 +38,14 @@ that build before upgrading.
 
 ## Workspace approval
 
-`cai -y -C DIR` approves the directory and its descendants. The approval is
-stored for later runs. `-k` bypasses the gate for one invocation. Approval and
-execution policy are independent controls.
+`cai --yes -C DIR` approves the directory and its descendants. `-f` and
+`--force` do the same. The approval is stored for later runs. `-k` bypasses the
+gate for one invocation. If you previously used `-y` to approve a workspace,
+update the invocation to use `--yes` or `-f`.
 
 ## Execution policy
 
-`--yolo` disables CAI's local tool confinement and command environment
+`-y` or `--yolo` disables CAI's local tool confinement and command environment
 filtering. Enabled file tools can use paths outside the workspace with the
 host account's permissions. Explicitly disabled tools stay unavailable.
 `--no-yolo` selects the default restricted mode. The stored setting is

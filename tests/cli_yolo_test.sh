@@ -124,7 +124,7 @@ if [[ $(uname -s) == Linux ]]; then
   wait_for has "$root/stderr" 'Install bwrap, provide an absolute CAI_BWRAP_PATH outside the workspace, or enable YOLO.'
   [[ $(requests) == "$before" ]]
   plan '{"plan":["YOLO WORKS WITHOUT BWRAP"]}'
-  run -Nni 'Run without a sandbox' --yolo; ok
+  run -yNni 'Run without a sandbox'; ok
   [[ $(stdout_text) == 'YOLO WORKS WITHOUT BWRAP' ]]
   unset CAI_BWRAP_PATH
 

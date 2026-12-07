@@ -140,7 +140,7 @@ exec 7>&$first_input
 terminal_close
 exec {first_input}>&-
 
-terminal_start -y
+terminal_start --yes
 terminal_close
 terminal_start
 terminal_close

@@ -117,6 +117,30 @@ static int background_options(void) {
   return 0;
 }
 
+static int yolo_and_force_options(void) {
+  static char program[] = "cai", yolo[] = "-y", force[] = "-f", group[] = "-fyN";
+  static char restricted[] = "--no-yolo";
+  char *short_yolo[] = {program, yolo};
+  char *short_force[] = {program, force};
+  char *grouped[] = {program, group, restricted};
+  char *override[] = {program, restricted, group};
+  cai_cli_options options;
+  if (cai_cli_parse_options(2, short_yolo, &options) != 1 || !options.yolo ||
+      options.force || options.insecure ||
+      !(options.control_explicit & CAI_CLI_CONTROL_YOLO) ||
+      cai_cli_parse_options(2, short_force, &options) != 1 || !options.force ||
+      options.yolo || options.insecure ||
+      (options.control_explicit & CAI_CLI_CONTROL_YOLO))
+    return 1;
+  if (cai_cli_parse_options(3, grouped, &options) != 1 || options.yolo ||
+      !options.force || !options.new_session ||
+      !(options.control_explicit & CAI_CLI_CONTROL_YOLO))
+    return 1;
+  return cai_cli_parse_options(3, override, &options) != 1 || !options.yolo ||
+         !options.force || !options.new_session ||
+         !(options.control_explicit & CAI_CLI_CONTROL_YOLO);
+}
+
 static int config_option_precedence(void) {
   cai_cli_options defaults, options;
   static char program[] = "cai", disable[] = "--no-config", list[] = "--list";
@@ -945,8 +969,8 @@ int main(void) {
   return headless_options() || terminate_options() ||
          global_session_options() || attachment_options() ||
          value_option_instructions() || config_option_precedence() ||
-         background_options() || replay_options() || resume_alias_options() ||
-         delete_options() || short_argument_options() ||
+         background_options() || yolo_and_force_options() || replay_options() ||
+         resume_alias_options() || delete_options() || short_argument_options() ||
          grouped_value_options() || help_columns() || shell_options() ||
          listing_options() || storage_options() || tool_options() ||
          capture_options() || messaging_options() || typing_profiles();
