@@ -6,7 +6,7 @@
 #include <cai/quota.h>
 #include <time.h>
 
-#define CAI_CLI_STATUS_FIELD_COUNT 10
+#define CAI_CLI_STATUS_FIELD_COUNT 11
 typedef struct cai_cli_status_fields {
   unsigned int ids[CAI_CLI_STATUS_FIELD_COUNT];
   size_t count;
@@ -50,14 +50,12 @@ void cai_cli_status_maybe_refresh_branch(cai_cli_status *status,
 int cai_cli_status_refresh_branch_at(cai_cli_status *status,
                                      const char *workspace,
                                      long long monotonic_ms, int force);
-void cai_cli_status_build(cai_cli_status *status, const char *model,
-                          const char *effort, const char *tier,
-                          double context_percent, int has_context,
-                          const cai_chatgpt_quota *quota,
-                          double estimated_spend_usd,
-                          double estimated_spend_eur, const char *provider,
-                          const char *agent,
-                          const cai_agent_goal_snapshot *goal, int yolo);
+void cai_cli_status_build(
+    cai_cli_status *status, const char *model, const char *effort,
+    const char *tier, double context_percent, int has_context,
+    const cai_chatgpt_quota *quota, double estimated_spend_usd,
+    double estimated_spend_eur, const char *provider, const char *agent,
+    const cai_agent_goal_snapshot *goal, int safety_buffering, int yolo);
 /** Write status rows, including captured instruction sources when supplied,
  * into one Markdown table; return 0 on success. */
 int cai_cli_status_markdown(char *out, size_t capacity,

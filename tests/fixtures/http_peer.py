@@ -94,6 +94,11 @@ class Peer(http.server.BaseHTTPRequestHandler):
                                   authorization=self.headers.get('Authorization'),
                                   request=json.loads(b''.join(fragments)))), file=output)
         config = json.loads((root / 'config.json').read_text())
+        if 'safety_buffering' in config:
+            self.websocket_event('codex.response.metadata', headers={
+                'x-codex-safety-buffering-enabled': config['safety_buffering']})
+        if config.get('before_output_gate') and not wait_gate(config['before_output_gate']):
+            return
         if 'gated_output' in config:
             if not gated_output(config['gated_output'], self.websocket_delta):
                 return
@@ -173,6 +178,8 @@ class Peer(http.server.BaseHTTPRequestHandler):
             self.send_header('x-request-id', item['error_request_id'])
         if isinstance(item, dict) and item.get('truncated'):
             self.send_header('Content-Length', '10000')
+        if isinstance(item, dict) and 'safety_buffering' in item:
+            self.send_header('X-Codex-Safety-Buffering-Enabled', item['safety_buffering'])
         self.end_headers()
         if isinstance(item, str):
             aliases = {'__complete_goal__': {'tool': 'update_goal', 'arguments': {'status': 'complete'}},
@@ -183,6 +190,8 @@ class Peer(http.server.BaseHTTPRequestHandler):
             item = aliases.get(item, {'text': item})
         if isinstance(item, list):
             item = {'deltas': item}
+        if item.get('before_output_gate') and not wait_gate(item['before_output_gate']):
+            return
         if item.get('malformed'):
             self.wfile.write(b'event: response.output_text.delta\ndata: {bad json}\n\n')
             return

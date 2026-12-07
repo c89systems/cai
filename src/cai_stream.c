@@ -47,6 +47,44 @@ int cai_stream_thread_cancel_requested(void) {
   return scope != NULL && scope->check != NULL && scope->check(scope->context);
 }
 
+void cai_stream_observe_safety_buffering(int value) {
+  cai_stream_cancel_scope *scope = cai_stream_get_thread_cancel_scope();
+  if (scope != NULL && scope->safety_buffering != NULL)
+    scope->safety_buffering(scope->context, value);
+}
+
+#define CAI_SAFETY_BUFFERING_HEADER "x-codex-safety-buffering-enabled"
+
+static void cai_stream_safety_buffering_value(const char *value, size_t len) {
+  if (len == 4U && strncasecmp(value, "true", len) == 0)
+    cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_ENABLED);
+  else if (len == 5U && strncasecmp(value, "false", len) == 0)
+    cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_DISABLED);
+}
+
+size_t cai_stream_response_header(char *ptr, size_t size, size_t nmemb,
+                                  void *request_id) {
+  static const char header[] = CAI_SAFETY_BUFFERING_HEADER ":";
+  size_t len = size * nmemb;
+  const char *start, *end;
+  if (size != 0U && len / size != nmemb)
+    return 0U;
+  if (len >= 5U && memcmp(ptr, "HTTP/", 5U) == 0) {
+    cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_UNREPORTED);
+  } else if (len >= sizeof(header) - 1U &&
+             strncasecmp(ptr, header, sizeof(header) - 1U) == 0) {
+    start = ptr + sizeof(header) - 1U;
+    end = ptr + len;
+    while (start < end && (*start == ' ' || *start == '\t'))
+      ++start;
+    while (end > start && (end[-1] == '\r' || end[-1] == '\n' ||
+                           end[-1] == ' ' || end[-1] == '\t'))
+      --end;
+    cai_stream_safety_buffering_value(start, (size_t)(end - start));
+  }
+  return cai_http_request_id_header_write(ptr, size, nmemb, request_id);
+}
+
 static int cai_stream_curl_cancel_progress(void *context, curl_off_t down_total,
                                            curl_off_t down_now,
                                            curl_off_t up_total,
@@ -90,10 +128,31 @@ static const char *const cai_stream_json_event_names[] = {
     "response.reasoning_summary_part.done",
     "response.reasoning_text.done",
     "response.compaction.compacting",
+    "codex.response.metadata",
     "response.function_call_arguments.delta",
     "response.function_call_arguments.done",
     "response.custom_tool_call_input.delta",
     "response.output_item.done"};
+
+typedef struct cai_stream_metadata_headers {
+  char safety_buffering[8];
+} cai_stream_metadata_headers;
+
+typedef struct cai_stream_metadata {
+  cai_stream_metadata_headers headers;
+} cai_stream_metadata;
+
+static const lonejson_field cai_stream_metadata_header_fields[] = {
+    LONEJSON_FIELD_STRING_FIXED(cai_stream_metadata_headers, safety_buffering,
+                                CAI_SAFETY_BUFFERING_HEADER,
+                                LONEJSON_OVERFLOW_FAIL)};
+LONEJSON_MAP_DEFINE(cai_stream_metadata_header_map, cai_stream_metadata_headers,
+                    cai_stream_metadata_header_fields);
+static const lonejson_field cai_stream_metadata_fields[] = {
+    LONEJSON_FIELD_OBJECT(cai_stream_metadata, headers, "headers",
+                          &cai_stream_metadata_header_map)};
+LONEJSON_MAP_DEFINE(cai_stream_metadata_map, cai_stream_metadata,
+                    cai_stream_metadata_fields);
 
 /** Bound diagnostics independently of the event's other fields. The map reader
  * consumes the existing event spool directly; no full JSON copy is made. */
@@ -558,6 +617,15 @@ static int cai_stream_parse_spooled(const lonejson_map *map, void *dst,
     return CAI_ERR_PROTOCOL;
   }
   return CAI_OK;
+}
+
+static void cai_stream_observe_metadata(const lonejson_spooled *value) {
+  cai_stream_metadata metadata = {0};
+  if (cai_stream_parse_spooled(&cai_stream_metadata_map, &metadata, value) ==
+      CAI_OK)
+    cai_stream_safety_buffering_value(
+        metadata.headers.safety_buffering,
+        strlen(metadata.headers.safety_buffering));
 }
 
 static int cai_stream_parse_output_item_event(
@@ -1891,6 +1959,12 @@ cai_sse_emit_event_with_scratch(cai_sse_state *state,
     return CAI_OK;
   }
 
+  if (strcmp(event_name, "codex.response.metadata") == 0) {
+    cai_stream_observe_metadata(&state->event_json_storage);
+    cai_free_mem(NULL, owned_event_name);
+    return CAI_OK;
+  }
+
   if (strcmp(event_name, "error") == 0 ||
       strcmp(event_name, "response.failed") == 0) {
     rc = cai_sse_provider_error(state, event_name);
@@ -3005,6 +3079,7 @@ static int cai_client_stream_response_websocket_with_id(
     memset(out_usage, 0, sizeof(*out_usage));
   }
 retry_request:
+  cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_UNREPORTED);
   curl = NULL;
   headers = NULL;
   upload = NULL;
@@ -3093,6 +3168,8 @@ retry_request:
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, cai_stream_response_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, NULL);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION,
@@ -3354,6 +3431,7 @@ static int cai_client_stream_response_params_with_id_with_scratch(
     return rc;
   }
 retry_request:
+  cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_UNREPORTED);
   url = NULL;
   headers = NULL;
   upload = NULL;
@@ -3476,8 +3554,7 @@ retry_request:
                      cai_response_request_upload_size(upload));
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, cai_sse_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &scratch->state);
-    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION,
-                     cai_http_request_id_header_write);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, cai_stream_response_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &request_id);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);

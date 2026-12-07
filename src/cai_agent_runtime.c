@@ -960,6 +960,16 @@ static int cai_runtime_cancel_requested(void *context) {
   return requested;
 }
 
+static void cai_runtime_safety_buffering(void *context, int value) {
+  cai_agent_runtime *runtime = (cai_agent_runtime *)context;
+  pthread_mutex_lock(&runtime->lock);
+  if (runtime->metrics_projection.safety_buffering != value) {
+    runtime->metrics_projection.safety_buffering = value;
+    cai_runtime_wakeup_notify_locked(runtime);
+  }
+  pthread_mutex_unlock(&runtime->lock);
+}
+
 /** Capabilities call the same policy-aware implementations as model tools.
  * Do not allow recursive plugin/management calls through this bridge. */
 static int cai_runtime_plugin_tool(void *context, const char *name,
@@ -6115,6 +6125,7 @@ static void *cai_runtime_worker(void *context) {
   rc = cai_sink_from_callbacks(&reasoning_callbacks, &reasoning_sink, &error);
   cancel_scope.check = cai_runtime_cancel_requested;
   cancel_scope.context = runtime;
+  cancel_scope.safety_buffering = cai_runtime_safety_buffering;
   if (rc == CAI_OK &&
       cai_stream_set_thread_cancel_scope(&cancel_scope) != CAI_OK) {
     rc = cai_set_error(&error, CAI_ERR_TRANSPORT,

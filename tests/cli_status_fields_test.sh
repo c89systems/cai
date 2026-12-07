@@ -55,6 +55,6 @@ if [[ "$scope" == host ]]; then
   run --no-config --list; ok
   run --no-config --status-fields model --list; ok
   run --dump-config "$root/smith-defaults.ini"; ok
-  contains "$root/smith-defaults.ini" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:yolo:goal"'
+  contains "$root/smith-defaults.ini" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:buf:yolo:goal"'
   contains "$root/smith-defaults.ini" "# config_dir = \"$root/config/smith\""
 fi

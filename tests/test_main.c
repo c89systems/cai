@@ -45781,7 +45781,7 @@ static void test_chat_transport_failure_modes(test_state *state) {
     cai_sink_callbacks callbacks;
     cai_stream_sinks sinks;
     stream_response_completed_state completed;
-    cai_stream_cancel_scope cancel;
+    cai_stream_cancel_scope cancel = {0};
     double cancel_deadline;
     write_state output;
     cai_error error;
@@ -46746,7 +46746,7 @@ static void test_chat_transient_retries(test_state *state) {
     cai_stream_sinks sinks;
     cai_sink *sink = NULL;
     cai_sink_callbacks callbacks;
-    cai_stream_cancel_scope cancel;
+    cai_stream_cancel_scope cancel = {0};
     write_state output;
     test_log_capture logs;
     pslog_logger *logger;
@@ -54985,7 +54985,7 @@ static void test_mcp_raw_input_cancellation(test_state *state) {
     cai_mcp_streamable_http_client_config config;
     cai_mcp_client *client = NULL;
     cai_tool_raw_input mapping;
-    cai_stream_cancel_scope cancel;
+    cai_stream_cancel_scope cancel = {0};
     cai_sink *sink = NULL;
     cai_sink_callbacks callbacks;
     lonejson_spooled input;

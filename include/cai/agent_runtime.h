@@ -1318,8 +1318,10 @@ typedef struct cai_agent_runtime_metrics {
   long long context_used_tokens;
   int has_context_usage;
   cai_usage_accounting session_usage;
-  /** Monotonic elapsed time for the active turn, if turn_active is nonzero. */
   int turn_active;
+  /** Latest inference request's backend signal (cai_safety_buffering). */
+  int safety_buffering;
+  /** Monotonic elapsed time for the active turn, if turn_active is nonzero. */
   unsigned long long turn_elapsed_ms;
   /** Most recently settled turn, including failed or cancelled turns. */
   int has_last_turn;

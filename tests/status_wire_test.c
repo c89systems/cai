@@ -149,6 +149,7 @@ static void populate(cai_app_view *v) {
   v->metrics.context_used_tokens = -1;
   v->metrics.has_context_usage = 1;
   v->metrics.turn_active = 1;
+  v->metrics.safety_buffering = CAI_SAFETY_BUFFERING_ENABLED;
   v->metrics.turn_elapsed_ms = ULLONG_MAX;
   v->metrics.has_last_turn = 1;
   v->metrics.last_turn_duration_ms = 4294967296ULL;
@@ -228,6 +229,7 @@ static void roundtrips(void) {
     else {
       assert(cai_cli_status_equal(&original, got));
       if (i == 0U) {
+        assert(got->metrics.safety_buffering == CAI_SAFETY_BUFFERING_ENABLED);
         assert(got->metrics.context_used_tokens == -1 &&
                got->metrics.last_turn_finished_unix_seconds == LLONG_MIN &&
                got->metrics.turn_elapsed_ms == ULLONG_MAX &&
@@ -262,6 +264,9 @@ static void clocks_and_changes(void) {
   b.goal.elapsed_seconds = 999LL;
   assert(cai_cli_status_equal(&a, &b));
   b.metrics.turn_active = 0;
+  assert(!cai_cli_status_equal(&a, &b));
+  b = a;
+  b.metrics.safety_buffering = CAI_SAFETY_BUFFERING_DISABLED;
   assert(!cai_cli_status_equal(&a, &b));
   b = a;
   b.pending.model = "different";

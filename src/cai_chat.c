@@ -2221,7 +2221,7 @@ static size_t cai_chat_curl_header(char *ptr, size_t size, size_t nmemb,
       state->retry_after_ms = LONG_MAX;
     }
   }
-  return cai_http_request_id_header_write(ptr, size, nmemb, state->request_id);
+  return cai_stream_response_header(ptr, size, nmemb, state->request_id);
 }
 
 static int cai_chat_cancel_progress(void *context, curl_off_t down_total,
@@ -2307,6 +2307,7 @@ static int cai_chat_stream_attempt(
   }
   memset(&state, 0, sizeof(state));
   memset(result, 0, sizeof(*result));
+  cai_stream_observe_safety_buffering(CAI_SAFETY_BUFFERING_UNREPORTED);
   state.started_at = cai_chat_now();
   state.first_token_ms = -1.0;
   state.retry_after_ms = -1L;

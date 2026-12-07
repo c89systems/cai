@@ -278,11 +278,12 @@ static const cli_field fields[] = {
      "Reviewer libmdf rotation relative to the effective parent, default 1."},
     S("ui", "status_fields", status_fields, 0U,
       "Colon-separated fields: model, agent, ctx, dir, branch, weekly, crd, "
-      "yolo, goal, provider. default expands " CAI_CLI_STATUS_DEFAULT_FIELDS
-      ". "
+      "buf, yolo, goal, provider. default "
+      "expands " CAI_CLI_STATUS_DEFAULT_FIELDS ". "
       "Aliases: context=ctx, directory/folder/workspace=dir, w=weekly, "
       "credits=crd. Duplicates keep their first position. Missing values and "
-      "YOLO when disabled are hidden. branch is hidden without a Git branch. "
+      "YOLO when disabled are hidden. buf appears when the backend reports "
+      "safety buffering. branch is hidden without a Git branch. "
       "weekly includes short quota windows "
       "or the API cost estimate."),
     {"ui", "todo_layout", offsetof(cai_cli_options, todo_layout),

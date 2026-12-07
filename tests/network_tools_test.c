@@ -117,7 +117,7 @@ static void *run(void *unused) {
   cai_sink_callbacks callbacks;
   cai_sink *sink = NULL;
   cai_error error;
-  cai_stream_cancel_scope cancel;
+  cai_stream_cancel_scope cancel = {0};
 #ifdef CAI_TEST_WRAP_NET_OPEN
   pthread_t thread;
 #endif

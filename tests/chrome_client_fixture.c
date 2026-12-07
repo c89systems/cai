@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
   cai_client *client = NULL;
   cai_agent *agent = NULL;
   cai_sink *sink = NULL;
-  cai_stream_cancel_scope cancellation;
+  cai_stream_cancel_scope cancellation = {0};
   cancel_state state;
   char *result = NULL;
   int rc;

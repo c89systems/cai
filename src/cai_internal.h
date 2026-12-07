@@ -747,10 +747,11 @@ int cai_client_stream_response_internal_with_id(
     cai_token_usage *out_usage, cai_error *error);
 /** Worker-local cancellation for a runtime-owned streaming request. */
 typedef int (*cai_stream_cancel_check_fn)(void *context);
-/** Borrowed worker-local cancellation hook installed for one request scope. */
+/** Borrowed worker-local hooks installed for inference requests. */
 typedef struct cai_stream_cancel_scope {
   cai_stream_cancel_check_fn check;
   void *context;
+  void (*safety_buffering)(void *context, int value);
 } cai_stream_cancel_scope;
 /** Install the calling worker's borrowed scope; restore it before scope exit.
  */
@@ -760,6 +761,9 @@ cai_stream_cancel_scope *cai_stream_get_thread_cancel_scope(void);
 /** Consult the current worker's cancellation hook without changing its owner.
  */
 int cai_stream_thread_cancel_requested(void);
+void cai_stream_observe_safety_buffering(int value);
+size_t cai_stream_response_header(char *ptr, size_t size, size_t nmemb,
+                                  void *request_id);
 /** Discard the client's retained Responses WebSocket connection and headers. */
 void cai_client_close_responses_websocket(cai_client_impl *impl);
 #ifdef CAI_TESTING

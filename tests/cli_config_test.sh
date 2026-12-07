@@ -13,7 +13,7 @@ contains "$root/stdout" '# allow_network = false'
 absent "$root/stdout" '# lazy ='
 contains "$root/stdout" '# conversation_retention_days = 30'
 absent "$root/stdout" history_dir
-contains "$root/stdout" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:yolo:goal"'
+contains "$root/stdout" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:buf:yolo:goal"'
 [[ $(grep -Fxc '# type_settings = "0:50:1:q"' "$root/stdout") == 2 ]]
 contains "$root/stdout" "# agents_md = \"$root/config/cai/AGENTS.md\""
 cp "$root/stdout" "$root/default.ini"
@@ -78,7 +78,7 @@ contains "$config" "# export_dir = \"$root/data/cai/exports\""
 contains "$config" '# tool_output = "compact"'
 contains "$config" '# todo_layout = "board"'
 contains "$config" '# replay_turns = 10'
-contains "$config" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:yolo:goal"'
+contains "$config" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:buf:yolo:goal"'
 contains "$config" '# subagent_steering = true'
 contains "$config" '[messaging]'
 contains "$config" '# default_board = "default"'

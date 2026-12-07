@@ -24,6 +24,7 @@ enum {
   FIELD_DIRECTORY,
   FIELD_WEEKLY,
   FIELD_CREDITS,
+  FIELD_BUFFERING,
   FIELD_YOLO,
   FIELD_GOAL,
   FIELD_BRANCH,
@@ -47,6 +48,7 @@ const char *cai_cli_status_fields_parse(const char *text,
                {"w", FIELD_WEEKLY},
                {"crd", FIELD_CREDITS},
                {"credits", FIELD_CREDITS},
+               {"buf", FIELD_BUFFERING},
                {"yolo", FIELD_YOLO},
                {"goal", FIELD_GOAL},
                {"branch", FIELD_BRANCH},
@@ -79,7 +81,7 @@ const char *cai_cli_status_fields_parse(const char *text,
           break;
       if (i == sizeof(names) / sizeof(names[0]))
         return "unknown or empty status field; use model, agent, ctx, dir, "
-               "branch, weekly, crd, yolo, goal, provider or default";
+               "branch, weekly, crd, buf, yolo, goal, provider or default";
       id = names[i].id;
       for (j = 0U; j < selected.count && selected.ids[j] != id; j++) {
       }
@@ -404,14 +406,12 @@ void cai_cli_status_maybe_refresh_branch(cai_cli_status *status,
   status_branch_refresh(status, workspace, 0);
 }
 
-void cai_cli_status_build(cai_cli_status *status, const char *model,
-                          const char *effort, const char *tier,
-                          double context_percent, int has_context,
-                          const cai_chatgpt_quota *quota,
-                          double estimated_spend_usd,
-                          double estimated_spend_eur, const char *provider,
-                          const char *agent,
-                          const cai_agent_goal_snapshot *goal, int yolo) {
+void cai_cli_status_build(
+    cai_cli_status *status, const char *model, const char *effort,
+    const char *tier, double context_percent, int has_context,
+    const cai_chatgpt_quota *quota, double estimated_spend_usd,
+    double estimated_spend_eur, const char *provider, const char *agent,
+    const cai_agent_goal_snapshot *goal, int safety_buffering, int yolo) {
   char safe_model[128];
   char safe_effort[32];
   char safe_tier[32];
@@ -509,6 +509,9 @@ void cai_cli_status_build(cai_cli_status *status, const char *model,
   values[FIELD_DIRECTORY] = status->directory;
   values[FIELD_WEEKLY] = status->usage;
   values[FIELD_CREDITS] = status->credits;
+  values[FIELD_BUFFERING] = safety_buffering == CAI_SAFETY_BUFFERING_ENABLED
+                                ? "buffering(safety)"
+                                : "";
   values[FIELD_YOLO] = yolo ? "YOLO" : "";
   values[FIELD_GOAL] = status->goal;
   values[FIELD_BRANCH] = status->branch;
@@ -659,6 +662,15 @@ int cai_cli_status_markdown(char *out, size_t capacity,
                         safe_effort) != 0) {
     return -1;
   }
+  if (cai_cli_table_row(
+          out, capacity, &used, "Safety buffering (backend)",
+          metrics == NULL ? "Not reported"
+          : metrics->safety_buffering == CAI_SAFETY_BUFFERING_ENABLED
+              ? "Enabled"
+          : metrics->safety_buffering == CAI_SAFETY_BUFFERING_DISABLED
+              ? "Disabled"
+              : "Not reported") != 0)
+    return -1;
   if (metrics != NULL && metrics->context_window_tokens > 0LL) {
     snprintf(value, sizeof(value), "%lld tokens",
              metrics->context_window_tokens);

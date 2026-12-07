@@ -76,6 +76,10 @@ layout decision is pending. A transport fallback must also stream. Providers
 that only offer completed responses do not meet this requirement. Splitting a
 completed response into chunks does not count as streaming.
 
+When the backend reports safety buffering, CAI shows `buffering(safety)` in
+the default statusline. `/status` reports whether the latest inference request
+explicitly enabled or disabled safety buffering, or left it unreported.
+
 ## Credential storage
 
 Managed SIWC and Codex-compatible ChatGPT sign-ins use private credential

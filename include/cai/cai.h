@@ -981,6 +981,13 @@ typedef struct cai_stream_affix {
   void *context;
 } cai_stream_affix;
 
+/** Backend safety-buffering signal for an inference request. */
+typedef enum cai_safety_buffering {
+  CAI_SAFETY_BUFFERING_UNREPORTED = 0,
+  CAI_SAFETY_BUFFERING_DISABLED = 1,
+  CAI_SAFETY_BUFFERING_ENABLED = 2
+} cai_safety_buffering;
+
 /** Stream routing table for reasoning summaries, text, and tool calls. */
 typedef struct cai_stream_sinks {
   /** Sink for reasoning summary deltas. */
