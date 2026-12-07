@@ -33,17 +33,23 @@ export LOG_LEVEL=info
 base+=(--runtime-dir "$root/run")
 run --list --web
 bad
-contains "$root/stderr" 'require the TUI or --headless'
-run -x --web-port 65536
+contains "$root/stderr" '--web requires the TUI or --headless'
+run -x --web 65536
 bad
 contains "$root/stderr" 'requires 0..65535'
+run -x -w invalid
+bad
+contains "$root/stderr" 'requires 0..65535'
+run -x --web-port 8000
+bad
+contains "$root/stderr" 'unknown option: --web-port'
 plan '{"plan":[{"pause":true,"pause_text":"BROWSER_IN_FLIGHT\n\n","text":"BROWSER_ANSWER"},"EDITED_QUEUE_ANSWER","MUST_NOT_REPEAT"]}'
 mkdir -p "$work/browser-files"
 touch "$work/browser-files/example.txt"
 ln -s "$root" "$work/outside"
 mkdir -p "$root/config/cai"
 printf '[ui]\ntype_settings = 0:9:0:q\n[server]\ntype_settings = 1:25:2:q\n' >"$root/config/cai/config.ini"
-"${base[@]}" -x --web -N --prompt-listener 0 --image-max-bytes 128 </dev/null >"$root/server.out" 2>"$root/server.log" &
+"${base[@]}" -xw -N --prompt-listener 0 --image-max-bytes 128 </dev/null >"$root/server.out" 2>"$root/server.log" &
 server_pid=$!
 wait_for has "$root/server.log" '"event":"web_ready"'
 url=$(jq -er 'select(.event == "web_ready") | .url' "$root/server.log")
@@ -275,7 +281,7 @@ web_closed "$url"
 
 # An occupied fixed port fails cleanly and releases its workspace endpoint.
 # Reopening the same workspace in the next check must work immediately.
-run -x --web-port "$(cat "$root/peer/port")"
+run -xw "$(cat "$root/peer/port")"
 bad
 jq -se 'any(.[]; .operation == "controller event" and (.msg | test("Address (already )?in use")))' "$root/stderr" >/dev/null
 

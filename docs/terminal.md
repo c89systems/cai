@@ -1,7 +1,7 @@
 # Using the CAI terminal and browser
 
 Run `cai` in an approved project directory. The terminal uses Softline editing
-and libmdf presentation. `cai --web` enables the browser frontend.
+and libmdf presentation. `cai -w` enables the browser frontend.
 `cai --headless --web` serves it from a headless owner. Both frontends attach to
 the workspace owner. [Workspace ownership](workspace-server.md)
 

@@ -56,7 +56,7 @@ static int value_option_instructions(void) {
     if (strcmp(option->long_flag, "--type-settings") == 0 ||
         strcmp(option->long_flag, "--remote-type-settings") == 0)
       value = CAI_CLI_TYPING_DEFAULT;
-    else if (option->type == CAI_APP_INTEGER)
+    else if (option->type == CAI_APP_INTEGER || option->short_flag == 'w')
       value = "7";
     else if (option->type == CAI_APP_OPTIONAL_STRING)
       value = "session-id";

@@ -115,6 +115,7 @@ static int cai_cli_short_value_option(const char *flag) {
   case 't':
   case 'R':
   case 'D':
+  case 'w':
   case 'c':
   case 's':
   case 'd':
@@ -302,27 +303,6 @@ static int cli_read_options(int argc, char *const *argv,
     }
     if (strcmp(flag, "--headless") == 0 || strcmp(flag, "-x") == 0) {
       options->headless = 1;
-      continue;
-    }
-    if (strcmp(flag, "--web") == 0) {
-      options->web = 1;
-      continue;
-    }
-    if (strcmp(flag, "--web-port") == 0) {
-      char *end;
-      long port;
-      if (++i >= argc || argv[i][0] < '0' || argv[i][0] > '9') {
-        cai_cli_option_error(options, "--web-port requires 0..65535");
-        return -1;
-      }
-      errno = 0;
-      port = strtol(argv[i], &end, 10);
-      if (errno || *end || port > 65535L) {
-        cai_cli_option_error(options, "--web-port requires 0..65535");
-        return -1;
-      }
-      options->web = 1;
-      options->web_port = (unsigned short)port;
       continue;
     }
     if (strcmp(flag, "--terminate-headless") == 0 || strcmp(flag, "-X") == 0) {
@@ -630,6 +610,23 @@ static int cli_read_options(int argc, char *const *argv,
       }
       if (flag != short_flag)
         continue;
+    }
+    if (strcmp(flag, "--web") == 0 || strcmp(flag, "-w") == 0) {
+      long port = 0L;
+      if (i + 1 < argc && argv[i + 1][0] != '-') {
+        char *end;
+        value = argv[++i];
+        errno = 0;
+        port = strtol(value, &end, 10);
+        if (value[0] < '0' || value[0] > '9' || errno || *end ||
+            port > 65535L) {
+          cai_cli_option_error(options, "%s requires 0..65535", flag);
+          return -1;
+        }
+      }
+      options->web = 1;
+      options->web_port = (unsigned short)port;
+      continue;
     }
     if (strcmp(flag, "-h") == 0 || strcmp(flag, "--help") == 0) {
       options->help = 1;
@@ -1273,8 +1270,7 @@ int cai_cli_validate_options(cai_cli_options *options) {
   if (options->web && !options->headless &&
       (options->temporary || options->non_interactive || options->review ||
        options->review_and_fix || cai_cli_options_utility(options))) {
-    cai_cli_option_error(options,
-                         "--web and --web-port require the TUI or --headless");
+    cai_cli_option_error(options, "--web requires the TUI or --headless");
     return -1;
   }
   if (options->export_out != NULL && options->export_id == NULL) {

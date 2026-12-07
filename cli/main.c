@@ -62,8 +62,7 @@ int main(int argc, char **argv) {
   if (rc > 0 && options.web && !options.headless &&
       !terminal) {
     error.code = CAI_ERR_INVALID;
-    error.message =
-        strdup("--web and --web-port require the TUI or --headless");
+    error.message = strdup("--web requires the TUI or --headless");
     rc = CAI_ERR_INVALID;
   } else if (rc > 0 && options.server != NULL && !batch && !terminal) {
     error.code = CAI_ERR_INVALID;
