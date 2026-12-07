@@ -1517,9 +1517,14 @@ static void editor_idle(sl_t *editor, void *context) {
     } else if (info.synchronized) {
       char byte = 'h';
       ssize_t n;
-      int rc = f->handoff_notice_error
-                   ? diagnostic_notice(f, CAI_CLI_ERROR, f->handoff_notice)
-                   : markdown(f, f->handoff_notice, strlen(f->handoff_notice));
+      int rc;
+      if (f->handoff_notice_error)
+        rc = diagnostic_notice(f, CAI_CLI_ERROR, f->handoff_notice);
+      else {
+        /* The reopened Softline stream already supplies a fresh row. */
+        f->ui->block_spacing_pending = 0;
+        rc = markdown(f, f->handoff_notice, strlen(f->handoff_notice));
+      }
       if (rc != 0 || cai_cli_presenter_finish_response(f->ui) != 0) {
         f->failed = f->quit = 1;
         (void)sl_suspend(editor);
