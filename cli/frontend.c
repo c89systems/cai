@@ -2052,7 +2052,6 @@ static int select_view(frontend *f, const char *session) {
   frontend_view *v;
   sl_config_t config;
   int fresh = 0;
-  int initial = f->current == NULL && f->group->active == NULL;
   int same_session = f->current != NULL && session != NULL &&
                      strcmp(f->current->session, session) == 0;
   if (f->image_editor != NULL && !same_session)
@@ -2097,7 +2096,9 @@ static int select_view(frontend *f, const char *session) {
   f->boot_fd = v->boot_fd;
   if (fresh) {
     f->ui->interactive = 1;
-    /* A new output surface supplies a line boundary before replay. */
+    /* A new output surface supplies a line boundary before replay.
+     * Banner bytes below replace this baseline, including an unfinished line.
+     * Requiring two newlines from zero added two blank rows before replay. */
     f->ui->feed_breaks = 1;
     f->ui->utc = f->options->utc;
     f->ui->no_color =
@@ -2192,8 +2193,6 @@ static int select_view(frontend *f, const char *session) {
   f->action_field = f->action_length = f->command_length = f->review_open = 0U;
   f->compacting = 0;
   park_view(f);
-  if (initial)
-    return 0;
   return sl_output_stream_begin(f->ui->sl) == SL_OK ? 0 : -1;
 }
 
@@ -2443,30 +2442,20 @@ static frontend *frontend_open(frontend_group *group,
   }
   cai_cli_status_init(&f->status, target->workspace, getenv("HOME"));
   (void)cai_cli_status_fields_parse(options->status_fields, &f->status.fields);
-  if (group->active == NULL) {
-    if (!options->no_banner) {
-      f->ui->startup_output = 1;
-      if (application->banner != NULL &&
-          cai_cli_presenter_sink(f->ui, application->banner,
-                                 strlen(application->banner)) != 0) {
-        cai_cli_error(error, CAI_ERR_TRANSPORT, "write frontend banner");
-        return NULL;
-      }
-      if (cai_cli_presenter_introduction(
-              f->ui, application->introduction_markdown,
-              application->introduction_margin_left,
-              application->introduction_margin_right) != 0) {
-        cai_cli_error(error, CAI_ERR_TRANSPORT, "write frontend introduction");
-        return NULL;
-      }
-      f->ui->startup_output = 0;
-    }
-    if (sl_output_stream_begin(f->ui->sl) != SL_OK) {
-      cai_cli_error(error, CAI_ERR_TRANSPORT, "open frontend output stream");
-      return NULL;
-    }
-    f->ui->feed_breaks = 1;
-    f->ui->feed_ansi = 0;
+  if (group->active == NULL && !options->no_banner &&
+      application->banner != NULL &&
+      cai_cli_presenter_sink(f->ui, application->banner,
+                             strlen(application->banner)) != 0) {
+    cai_cli_error(error, CAI_ERR_TRANSPORT, "write frontend banner");
+    return NULL;
+  }
+  if (group->active == NULL && !options->no_banner &&
+      cai_cli_presenter_introduction(f->ui, application->introduction_markdown,
+                                     application->introduction_margin_left,
+                                     application->introduction_margin_right) !=
+          0) {
+    cai_cli_error(error, CAI_ERR_TRANSPORT, "write frontend introduction");
+    return NULL;
   }
   f->failed = boot == NULL && connect_target(f) != CAI_OK;
   return f;
