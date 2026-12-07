@@ -197,7 +197,7 @@ plan "$(jq -nc --arg split "$split" '{
          tool:"write_stdin",arguments:{session_id:"terminal-3",chars:"",yield_time_ms:4000}},
         "Split command done.","**Second session ready.**"]}')"
 send_browser 'Run the command across two results'
-wait_for satisfied 'return document.getElementById("activity").textContent === "Checking the continued command" &&
+wait_for satisfied 'return document.getElementById("activity").textContent === "default · Checking the continued command" &&
   [...document.querySelectorAll("#messages .feed-text")].some(e => e.textContent === "split first\n");'
 touch "$work/release-split"
 wait_for satisfied 'return document.getElementById("messages").textContent.includes("Visible reasoning belongs here")'
@@ -224,7 +224,7 @@ wait_for satisfied "$split_rendered"
 post "session/$session/refresh" '{}' >/dev/null
 wait_for satisfied "$split_rendered"
 wait_for satisfied 'return document.getElementById("connection").textContent === "Connected" &&
-  document.getElementById("activity").textContent === "Ready" && !document.getElementById("prompt").disabled'
+  document.getElementById("activity").textContent === "default · Ready" && !document.getElementById("prompt").disabled'
 
 # A fresh headless process must fill Commands from the same saved session.
 kill -TERM "$server_pid"

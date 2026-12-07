@@ -6,7 +6,7 @@
 #include <cai/quota.h>
 #include <time.h>
 
-#define CAI_CLI_STATUS_FIELD_COUNT 9
+#define CAI_CLI_STATUS_FIELD_COUNT 10
 typedef struct cai_cli_status_fields {
   unsigned int ids[CAI_CLI_STATUS_FIELD_COUNT];
   size_t count;
@@ -21,6 +21,7 @@ typedef struct cai_cli_status {
   char directory[160];
   char branch[160];
   char model_effort[192];
+  char agent[65];
   char context[32];
   char usage[64];
   char credits[64];
@@ -55,6 +56,7 @@ void cai_cli_status_build(cai_cli_status *status, const char *model,
                           const cai_chatgpt_quota *quota,
                           double estimated_spend_usd,
                           double estimated_spend_eur, const char *provider,
+                          const char *agent,
                           const cai_agent_goal_snapshot *goal, int yolo);
 /** Write status rows, including captured instruction sources when supplied,
  * into one Markdown table; return 0 on success. */

@@ -1,4 +1,5 @@
 #include "app_internal.h"
+#include "options.h"
 #include "typing.h"
 #include <stdio.h>
 #include <string.h>
@@ -186,7 +187,7 @@ static const cai_app_option options[] = {
     {"--review-theme-offset", '\0', CAI_APP_INTEGER, "N",
      "Review theme rotation from parent (default 1; signed)", 0, 0},
     {"--status-fields", '\0', CAI_APP_STRING, "FIELDS",
-     "Status order (model:ctx:dir:branch:weekly:crd:yolo:goal); default "
+     "Status order (" CAI_CLI_STATUS_DEFAULT_FIELDS "); default "
      "expands it",
      0, 0},
     {"--prompt-history-limit", '\0', CAI_APP_INTEGER, "COUNT",

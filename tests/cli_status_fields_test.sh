@@ -19,7 +19,7 @@ if [[ "$scope" == host ]]; then
 fi
 terminal_start -N "${selection_args[@]}" --no-yolo
 # The message file is the terminal's current sticky rows, not redraw history.
-wait_for has "$term/message" 'custom : gpt-5.6-luna medium : ctx --'
+wait_for has "$term/message" 'custom : gpt-5.6-luna medium : default : ctx --'
 contains "$term/message" 'ctx -- : ~/work : cost ?$'
 absent "$term/message" ' :  : '
 absent "$term/message" YOLO
@@ -55,6 +55,6 @@ if [[ "$scope" == host ]]; then
   run --no-config --list; ok
   run --no-config --status-fields model --list; ok
   run --dump-config "$root/smith-defaults.ini"; ok
-  contains "$root/smith-defaults.ini" '# status_fields = "model:ctx:dir:branch:weekly:crd:yolo:goal"'
+  contains "$root/smith-defaults.ini" '# status_fields = "model:agent:ctx:dir:branch:weekly:crd:yolo:goal"'
   contains "$root/smith-defaults.ini" "# config_dir = \"$root/config/smith\""
 fi

@@ -1170,6 +1170,8 @@ static int cli_publish_status(cli_state *state, cai_agent_runtime *runtime,
   }
   view.available = 1;
   view.provider = state->options.provider;
+  if (state->pouch.active_agent_name[0] != '\0')
+    view.agent_name = state->pouch.active_agent_name;
   view.last_response_id = ids.response_id;
   view.provider_conversation_id = ids.conversation_id;
   view.quota = state->quota;

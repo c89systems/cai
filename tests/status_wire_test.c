@@ -133,6 +133,7 @@ static void populate(cai_app_view *v) {
   v->exit_code = 23;
   v->runtime_state = CAI_AGENT_DISPATCHING_TOOL;
   v->session_id = "session";
+  v->agent_name = "testing";
   v->provider = "custom";
   v->last_response_id = "response\033[31m**literal**";
   v->provider_conversation_id = "";
@@ -233,6 +234,7 @@ static void roundtrips(void) {
                got->goal.elapsed_seconds == 255LL &&
                got->metrics.session_usage.estimated_spend_usd == DBL_MAX &&
                got->quota.credit_balance == 58816.38 &&
+               strcmp(got->agent_name, "testing") == 0 &&
                strcmp(got->last_response_id, original.last_response_id) == 0 &&
                got->pending.reasoning_effort == NULL &&
                got->provider_conversation_id[0] == '\0');
@@ -263,6 +265,9 @@ static void clocks_and_changes(void) {
   assert(!cai_cli_status_equal(&a, &b));
   b = a;
   b.pending.model = "different";
+  assert(!cai_cli_status_equal(&a, &b));
+  b = a;
+  b.agent_name = "other";
   assert(!cai_cli_status_equal(&a, &b));
   cai_app_view_elapsed(&a, 3500U, &turn, &goal);
   assert(turn == 2520U && goal == 257LL);

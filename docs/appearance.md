@@ -15,7 +15,8 @@ the `Security notice` heading. Raw error details are presented as code.
 ## Prompt, status and timestamps
 
 Submitted terminal prompts use `>` on every row. Slash commands use `$`.
-The status line summarizes active model, workspace and available usage.
+The terminal status line shows the agent name next to the model. The Web UI
+shows it in the activity line.
 `/status` shows the fuller view and `/log` identifies the session log.
 Themes, status fields and timestamp settings are listed in `cai --help` and
 the configuration template.

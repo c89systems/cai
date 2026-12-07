@@ -958,6 +958,7 @@ static int send_queue(web_peer *peer) {
 static int send_status(web_peer *peer, const cai_app_view *view,
                        cai_error *error) {
   const char *title = NULL;
+  char summary[600];
   int busy =
       view != NULL && view->available &&
       (view->metrics.turn_active || view->runtime_state == CAI_AGENT_SAMPLING ||
@@ -968,11 +969,15 @@ static int send_status(web_peer *peer, const cai_app_view *view,
       (cai_cli_reasoning_title(peer->status_reasoning, &title) != 0 ||
        title[0] == '\0' || !cai_cli_completion_printable(title)))
     title = NULL;
-  if (emit_values(peer, "status", "text",
-                  title != NULL ? title
-                  : busy        ? "Working"
-                                : "Ready",
-                  "busy", busy ? "1" : "0") != SL_OK)
+  if (title == NULL)
+    title = busy ? "Working" : "Ready";
+  if (view != NULL && view->available && view->agent_name != NULL &&
+      view->agent_name[0] != '\0') {
+    snprintf(summary, sizeof(summary), "%.64s · %s", view->agent_name, title);
+    title = summary;
+  }
+  if (emit_values(peer, "status", "text", title, "busy", busy ? "1" : "0") !=
+      SL_OK)
     return output_failure(error);
   return CAI_OK;
 }

@@ -130,7 +130,8 @@ Native clients read discovery hints and verify the owner's socket identity;
 terminal selection by name remains part of the pending attach cutover.
 .TP
 .BI \-\-status-fields " FIELDS"
-Colon-separated status fields, default model:ctx:dir:branch:weekly:crd:yolo:goal.
+Colon-separated status fields, default model:agent:ctx:dir:branch:weekly:crd:yolo:goal.
+The agent field shows the stored agent selected for the active session.
 The Git branch follows the directory and is omitted when unavailable, including
 outside Git repositories or with detached HEAD. Native metadata discovery
 supports ancestor repositories and linked worktrees without launching Git.

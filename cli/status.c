@@ -27,7 +27,8 @@ enum {
   FIELD_YOLO,
   FIELD_GOAL,
   FIELD_BRANCH,
-  FIELD_PROVIDER
+  FIELD_PROVIDER,
+  FIELD_AGENT
 };
 
 const char *cai_cli_status_fields_parse(const char *text,
@@ -49,7 +50,8 @@ const char *cai_cli_status_fields_parse(const char *text,
                {"yolo", FIELD_YOLO},
                {"goal", FIELD_GOAL},
                {"branch", FIELD_BRANCH},
-               {"provider", FIELD_PROVIDER}};
+               {"provider", FIELD_PROVIDER},
+               {"agent", FIELD_AGENT}};
   cai_cli_status_fields selected, defaults;
   const char *end;
   size_t length, i, j;
@@ -76,8 +78,8 @@ const char *cai_cli_status_fields_parse(const char *text,
             strncmp(text, names[i].name, length) == 0)
           break;
       if (i == sizeof(names) / sizeof(names[0]))
-        return "unknown or empty status field; use model, ctx, dir, weekly, "
-               "crd, yolo, goal, branch, provider or default";
+        return "unknown or empty status field; use model, agent, ctx, dir, "
+               "branch, weekly, crd, yolo, goal, provider or default";
       id = names[i].id;
       for (j = 0U; j < selected.count && selected.ids[j] != id; j++) {
       }
@@ -408,6 +410,7 @@ void cai_cli_status_build(cai_cli_status *status, const char *model,
                           const cai_chatgpt_quota *quota,
                           double estimated_spend_usd,
                           double estimated_spend_eur, const char *provider,
+                          const char *agent,
                           const cai_agent_goal_snapshot *goal, int yolo) {
   char safe_model[128];
   char safe_effort[32];
@@ -500,6 +503,7 @@ void cai_cli_status_build(cai_cli_status *status, const char *model,
              duration);
   }
   cai_cli_status_copy(status->provider, sizeof(status->provider), provider);
+  cai_cli_status_copy(status->agent, sizeof(status->agent), agent);
   values[FIELD_MODEL] = status->model_effort;
   values[FIELD_CONTEXT] = status->context;
   values[FIELD_DIRECTORY] = status->directory;
@@ -509,6 +513,7 @@ void cai_cli_status_build(cai_cli_status *status, const char *model,
   values[FIELD_GOAL] = status->goal;
   values[FIELD_BRANCH] = status->branch;
   values[FIELD_PROVIDER] = status->provider;
+  values[FIELD_AGENT] = status->agent;
   for (i = 0U; i < status->fields.count; i++) {
     const char *value = values[status->fields.ids[i]];
     if (value[0] != '\0')

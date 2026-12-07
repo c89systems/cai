@@ -9,7 +9,7 @@
 struct cai_environment;
 
 #define CAI_CLI_STATUS_DEFAULT_FIELDS                                          \
-  "model:ctx:dir:branch:weekly:crd:yolo:goal"
+  "model:agent:ctx:dir:branch:weekly:crd:yolo:goal"
 
 /** Explicit invocation controls that may change an already-running owner.
  * Inherited defaults must not overwrite that owner's live settings. */

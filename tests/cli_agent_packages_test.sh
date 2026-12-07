@@ -177,11 +177,14 @@ absent "$root/all-agents/engineer_name/config.ini" agent-package-private-key
 # Attaching with --use activates through the owner, preserving the live
 # session and terminal transcript cursor instead of silently ignoring it.
 terminal_start --use engineer_name -R "$id"
+wait_for has "$term/message" ' : engineer_name : '
 send '/status\r'; expect 'engineer_name'
 before=$(requests)
 run --use other -ni 'observer must not change the active agent'; bad
 [[ $(requests) == "$before" ]]
 send '/use other\r'; expect 'other is active'
+wait_for has "$term/message" ' : other : '
+absent "$term/message" ' : engineer_name : '
 plan '{"plan":["LIVE_OTHER_AGENT"]}'
 prompt 'continue in the existing owner' LIVE_OTHER_AGENT
 [[ $(requests) == $((before+1)) ]]
@@ -190,11 +193,15 @@ contains "$root/request" OTHER_PACKAGE_INSTRUCTIONS
 absent "$root/request" ENGINEER_PACKAGE_INSTRUCTIONS
 send '/status\r'; expect_table 1 Agent; expect 'other'
 send '/use engineer_name\r'; expect 'engineer_name is active'
+wait_for has "$term/message" ' : engineer_name : '
 plan '{"plan":["LIVE_ENGINEER_AGAIN"]}'
 prompt 'continue after changing back' LIVE_ENGINEER_AGAIN
 tail -1 "$root/peer/requests.jsonl" >"$root/request"
 contains "$root/request" ENGINEER_PACKAGE_INSTRUCTIONS
 contains "$root/request" LIVE_OTHER_AGENT
+terminal_close
+terminal_start
+wait_for has "$term/message" ' : engineer_name : '
 terminal_close
 
 # Publication validates manifests and rejects special files without blocking.

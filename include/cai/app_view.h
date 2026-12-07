@@ -44,6 +44,8 @@ typedef struct cai_app_view {
   cai_chatgpt_quota quota;
   int yolo, foreground;
   long long yield_time_ms;
+  /** Stored agent selected by the owner for this session, when available. */
+  const char *agent_name;
 } cai_app_view;
 /** Advance active durations from the last accepted observation using the
  * frontend's monotonic clock. Stale/unavailable views never advance. Saturates

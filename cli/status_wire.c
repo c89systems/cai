@@ -69,9 +69,10 @@ static const field fields[] = {
     FIELD(quota.credits_unlimited, 'b'),
     FIELD(yolo, 'b'),
     FIELD(foreground, 'b'),
-    FIELD(yield_time_ms, 'l')};
+    FIELD(yield_time_ms, 'l'),
+    FIELD(agent_name, 's')};
 #undef FIELD
-static const size_t groups[] = {5U, 5U, 5U, 5U, 8U, 8U, 9U, 8U, 3U};
+static const size_t groups[] = {5U, 5U, 5U, 5U, 8U, 8U, 9U, 8U, 4U};
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 struct cai_cli_status_decoder {
   cai_app_view candidate;

@@ -121,7 +121,7 @@ wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "shell-f
 browser_sees 'all(.[]; .type != "complete" or .request != "shell-file")'
 printf '%s\n' 'action=complete&request=outside&text=%40outside%2F&cursor=9&start=0&end=9&resolve=%40outside%2F&all=0' >&8
 wait_for browser_sees 'any(.[]; .type == "complete_end" and .request == "outside" and .status == "error")'
-wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
+wait_for browser_sees 'any(.[]; .type == "status" and .text == "default · Ready")'
 printf '%s\n' 'action=send&text=%2Fwebui&request=status&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "delta" and .role == "assistant" and ((.data | @base64d) | startswith("Web UI is running at ")))'
 printf '%s\n' 'action=send&text=%2Fmodel+gpt-6.1-sol&request=model&request_seq=2' >&8
@@ -256,7 +256,7 @@ wait_for commands_seen
 terminal_close
 # The browser remains usable after the last TUI leaves a persistent owner.
 curl -fsS "$url" >/dev/null
-wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "default · Ready"'
 printf '%s\n' 'action=send&text=%2Ftype+Browser+alone&request=type-alone&request_seq=1' >&8
 wait_for browser_sees 'any(.[]; .type == "simulate_text" and .text == "Browser alone")'
 plan '{"plan":["PERSISTENT BROWSER ANSWER"]}'
@@ -359,7 +359,7 @@ send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)
 browser_start
-wait_for browser_sees 'any(.[]; .type == "status" and .text == "Ready")'
+wait_for browser_sees 'any(.[]; .type == "status" and .text == "default · Ready")'
 wait_for browser_sees '[.[] | select(.type == "capabilities")][-1].terminal == "/terminal"'
 review=$(jq -c . "$support/fixtures/review.json")
 plan "$(jq -nc --arg review "$review" '{plan:[$review]}')"
@@ -372,8 +372,8 @@ before=$(requests)
 printf 'Shared input fixture\n' >"$work/shared-input.txt"
 plan '{"plan":[{"reasoning":["**Checking the shared input**"],"pause":true,"pause_text":"SHARED TURN IN FLIGHT\n\n","tool":"read_file","arguments":{"path":"shared-input.txt"}},"SHARED STEER ANSWER","SHARED BROWSER ANSWER","SHARED TERMINAL ANSWER"]}'
 send 'start the shared turn\r'; expect 'SHARED TURN IN FLIGHT'
-wait_for browser_sees 'any(.[]; .type == "status" and .busy == "1" and .text == "Checking the shared input")'
-browser_sees 'all(.[]; .type != "status" or (.text | startswith("Observing") | not))'
+wait_for browser_sees 'any(.[]; .type == "status" and .busy == "1" and .text == "default · Checking the shared input")'
+browser_sees 'all(.[]; .type != "status" or (.text | contains("Observing workspace.") | not))'
 browser_sees 'all(.[]; .type != "delta" or (.data | @base64d | contains("Checking the shared input") | not))'
 send 'Private terminal draft'; expect_prompt 'Private terminal draft'
 printf '%s\n' 'action=send&text=Queued+browser+prompt&request=shared-q&request_seq=1' >&8
@@ -408,7 +408,11 @@ send 'Cancel this turn from the browser\r'; expect 'BROWSER CAN CANCEL'
 printf '%s\n' 'action=cancel' >&8
 expect 'WARN: Turn stopped.'
 wait_for browser_sees '[.[] | select(.type == "begin" and .tone == "warning" and .label == "WARN: Turn stopped.")] | length == 1'
-wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "Ready"'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "default · Ready"'
+run --build "$root/browser_agent" --use default; ok
+run --make "$root/browser_agent"; ok
+send '/use browser_agent\r'; expect 'browser_agent is active'
+wait_for browser_sees '[.[] | select(.type == "status")][-1].text == "browser_agent · Ready"'
 plan '{"plan":[{"pause":true,"pause_text":"LAST TUI TURN IN FLIGHT\n\n","text":"LAST TUI FINAL"}]}'
 send 'Finish this turn after I leave\r'
 wait_for has "$term/feed" 'LAST TUI TURN IN FLIGHT'

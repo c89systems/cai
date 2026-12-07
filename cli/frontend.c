@@ -594,8 +594,8 @@ static int status(frontend *f) {
             ? &view->quota
             : NULL,
         metrics.session_usage.estimated_spend_usd,
-        metrics.session_usage.estimated_spend_eur, view->provider, &goal,
-        view->yolo);
+        metrics.session_usage.estimated_spend_eur, view->provider,
+        view->agent_name, &goal, view->yolo);
     if (cai_cli_status_apply(f->ui->sl, &f->status) != 0)
       return -1;
   }
