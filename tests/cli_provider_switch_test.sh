@@ -118,6 +118,20 @@ jq -se 'length == 2 and all(.[]; .grant_type == "authorization_code")' \
   "$root/grants.jsonl" >/dev/null
 terminal_close
 
+reopen_without_approval() {
+  local provider=$1
+  shift
+  terminal_start "$@"
+  send '/p\r'
+  expect "Provider $provider is active."
+  terminal_close
+  absent "$term/text" 'Alt+A review'
+  absent "$term/text" 'Alt+A to review provider change'
+}
+
+base[0]=$standalone
+reopen_without_approval siwc
+base[0]=$cli
 run -R "$id" -ni 'Resume with selected provider'; ok
 contains "$root/stdout" 'SIWC OK'
 [[ $(current_session_id) == "$id" ]]
@@ -161,12 +175,13 @@ run -p siwc -ni 'Requires approval'; bad
 contains "$root/stderr" 'Provider change requires terminal approval or --yes'
 
 open_startup_approval() {
+  local unreplayed=${2:-Cold workspace prompt}
   wait_for has "$term/text" 'Alt+A to review provider change before replay.'
-  absent "$term/feed" 'Cold workspace prompt'
+  absent "$term/feed" "$unreplayed"
   send '\033a'
   expect "$1"
   expect 'Continuation IDs'
-  absent "$term/feed" 'Cold workspace prompt'
+  absent "$term/feed" "$unreplayed"
 }
 
 decline_startup() {
@@ -215,6 +230,10 @@ jq -se '
             or contains("msg_switch_fixture")
             or contains("fc_switch_fixture") or contains("rs_switch_fixture") | not))' \
   "$root/responses.jsonl" >/dev/null
+base[0]=$standalone
+reopen_without_approval siwc
+reopen_without_approval siwc -p siwc
+base[0]=$cli
 run -R "$cold_id" -ni 'Resume cold conversion'; ok
 contains "$root/stdout" 'SIWC OK'
 [[ $(current_session_id) == "$cold_id" ]]
@@ -247,3 +266,23 @@ jq -se 'last.authorization == "Bearer fixture-switch-key"
   and (last.body.input | tostring | contains("Approved noninteractive conversion"))
   and (last.body | has("previous_response_id") or has("conversation") | not)' \
   "$root/responses.jsonl" >/dev/null
+reopen_without_approval custom
+
+# Reopen with the standalone entry point after a ChatGPT to SIWC conversion.
+mkdir "$root/chatgpt-work"
+cd "$root/chatgpt-work"
+"$standalone" --build "$root/chatgpt-agent"
+printf '[client]\nprovider = chatgpt\n' >"$root/chatgpt-agent/config.ini"
+printf '%s\n' '{"auth_mode":"chatgpt","tokens":{"access_token":"eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.fixture","refresh_token":"codex-refresh-fixture","account_id":"codex-account"}}' >"$root/chatgpt-auth.json"
+"$standalone" --make "$root/chatgpt-agent" --from-auth-json "$root/chatgpt-auth.json"
+run --use chatgpt-agent -Nni 'ChatGPT before changing providers'; ok
+login chatgpt-agent replaced -p siwc
+terminal_launch -p siwc
+open_startup_approval 'Switch from chatgpt to siwc?' 'ChatGPT before changing providers'
+send 'lx'
+wait_for has "$term/text" 'Send /help for usage.'
+prompt 'First prompt under SIWC' 'SIWC OK'
+terminal_close
+reopen_without_approval siwc
+contains "$term/feed" 'ChatGPT before changing providers'
+contains "$term/feed" 'First prompt under SIWC'

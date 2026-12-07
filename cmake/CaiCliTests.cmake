@@ -904,9 +904,17 @@
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
     add_test(NAME cai_cli_siwc COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_siwc_test.sh" "$<TARGET_FILE:cai_cli_mock_fixture>")
+    # Keep the standalone attach and owner startup paths in the SIWC test.
+    get_target_property(_cai_cli_sources cai_cli SOURCES)
+    add_executable(cai_cli_provider_switch_fixture ${_cai_cli_sources} tests/cli_siwc_fixture.c)
+    target_link_libraries(cai_cli_provider_switch_fixture PRIVATE cai_app_static cai_cli_web)
+    cai_configure_cli_target(cai_cli_provider_switch_fixture)
+    target_link_options(cai_cli_provider_switch_fixture PRIVATE
+      "-Wl,--wrap=cai_siwc_login_start" "-Wl,--wrap=cai_siwc_auth_open"
+      "-Wl,--wrap=cai_client_open" "-Wl,--wrap=cai_client_open_deferred_auth")
     add_test(NAME cai_cli_provider_switch COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_provider_switch_test.sh"
-      "$<TARGET_FILE:cai_cli_mock_fixture>" "$<TARGET_FILE:cai_cli>")
+      "$<TARGET_FILE:cai_cli_mock_fixture>" "$<TARGET_FILE:cai_cli_provider_switch_fixture>")
     add_test(NAME cai_cli_inference_transport COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_inference_transport_test.sh"
       "$<TARGET_FILE:cai_cli>")

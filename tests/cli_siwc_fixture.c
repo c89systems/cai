@@ -48,7 +48,8 @@ static int open_client(const cai_client_config *config, cai_client **out,
   const char *berget = getenv("CAI_TEST_BERGET_BASE_URL");
   char base[128];
   if (issuer != NULL && selected.metadata_provider != NULL &&
-      strcmp(selected.metadata_provider, "siwc") == 0) {
+      (strcmp(selected.metadata_provider, "siwc") == 0 ||
+       strcmp(selected.metadata_provider, "chatgpt") == 0)) {
     snprintf(base, sizeof(base), "%s/v1", issuer);
     selected.base_url = base;
   }
