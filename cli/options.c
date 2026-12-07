@@ -696,10 +696,6 @@ static int cli_read_options(int argc, char *const *argv,
       options->export_login = 1;
       continue;
     }
-    if (strcmp(flag, "--import-login") == 0) {
-      options->import_login = 1;
-      continue;
-    }
     if (strcmp(flag, "-l") == 0 || strcmp(flag, "--list") == 0) {
       options->list = 1;
       continue;
@@ -888,6 +884,8 @@ static int cli_read_options(int argc, char *const *argv,
       field = &options->queue_prefix;
     else if (strcmp(flag, "--import") == 0)
       field = &options->import_file;
+    else if (strcmp(flag, "--import-login") == 0)
+      field = &options->import_login;
     else if (strcmp(flag, "--lockd") == 0)
       field = &options->lockd;
     else if (strcmp(flag, "--agents-store") == 0)
@@ -1006,7 +1004,10 @@ static int cli_read_options(int argc, char *const *argv,
     if (++i >= argc || (argv[i][0] == '\0' && field != &options->export_out &&
                         field != &options->context_store &&
                         field != &options->context_namespace)) {
-      cai_cli_option_error(options, "%s requires a value\n", flag);
+      if (field == &options->import_login)
+        cai_cli_option_error(options, "--import-login requires PEMFILE or -");
+      else
+        cai_cli_option_error(options, "%s requires a value\n", flag);
       return -1;
     }
     value = argv[i];
@@ -1325,10 +1326,11 @@ int cai_cli_validate_options(cai_cli_options *options) {
   }
   if ((options->list + options->list_all + options->resume_list +
        options->delete_list + (options->delete_id != NULL) + options->login +
-       options->export_login + options->import_login + options->chrome_setup +
-       options->chrome_remove + (options->export_id != NULL) +
-       (options->import_file != NULL) + (options->install_skill != NULL) +
-       (options->message != NULL) + (options->context_export != NULL)) > 1) {
+       options->export_login + (options->import_login != NULL) +
+       options->chrome_setup + options->chrome_remove +
+       (options->export_id != NULL) + (options->import_file != NULL) +
+       (options->install_skill != NULL) + (options->message != NULL) +
+       (options->context_export != NULL)) > 1) {
     cai_cli_option_error(options, "%s",
                          "select only one of --list, --list-all, --resume "
                          "without ID, --delete, --login, --export-login, "

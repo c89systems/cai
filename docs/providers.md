@@ -83,30 +83,26 @@ To change an existing Codex-backed session to SIWC, open it and use
 
 ## Transfer a managed login
 
-SIWC signs in through a browser callback. A Pouch transfer can bring that
-login to a host where the callback is impractical. Both commands use the
-configured agents store. In the default setup, that is the same Pouch used
-for sessions and the rest of CAI state. Select a different agents store
-through `[storage] agents_store`, `--agents-store NAME`, or
-`CAI_AGENTS_STORE`.
+Export writes a ChatGPT or SIWC login bundle as PEM to stdout. This lets
+you move a login between machines or agents. The PEM is base64 encoded
+and contains live credentials, so handle it like a password.
 
 ```sh
-cai --use engineer --export-login
-cai --use receiver --import-login
+umask 077
+cai --use engineer --export-login > login.pem
+cai --use receiver --import-login login.pem
 ```
 
-The selected agent's provider or an explicit `--provider` chooses the login
-type. Export saves a snapshot in Pouch, with one snapshot per provider in
-that store. Import reads the snapshot into the selected receiving agent.
-Use `--yes` to replace an existing snapshot or receiving login.
-For `chatgpt`, a configured `[paths] auth_json` or explicit
-`--auth-json FILE` can supply the export. CAI reads the selected file and
-saves its snapshot in the configured Pouch.
+For a paste or pipe, run `cai --use receiver --import-login -`. CAI
+finishes reading at the PEM's closing line. The PEM label selects the
+provider. The workspace's selected agent or the default receives the login
+when `--use` is omitted. CAI saves it in the configured agents store.
+Use `--yes` or `--force` to replace an existing login for that provider.
 
-On another host, configure CAI to use a protected copy of the store and its
-key. That copy contains everything stored in that Pouch. The receiving agent
-must already exist in the selected store. You control which copies use and
-refresh the login. [Named stores](configuration.md#paths-and-named-stores)
+On export, `--provider` can select a different login for the agent.
+For ChatGPT, a configured `[paths] auth_json` or `--auth-json FILE`
+can supply the login. The source login remains usable.
+[Named stores](configuration.md#paths-and-named-stores)
 
 ## MCP configuration credentials
 

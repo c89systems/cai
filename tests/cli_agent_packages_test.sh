@@ -312,10 +312,16 @@ run -R "$chatgpt_session" -ni 'different account'; bad
 contains "$root/stderr" 'agent backend/account differs'
 [[ $(requests) == "$before" ]]
 
+umask 077
 run --use chatgpt-agent --export-login; ok
+contains "$root/stderr" "Exported chatgpt login for agent 'chatgpt-agent'"
+[[ $(head -1 "$root/stdout") == '-----BEGIN CAI CHATGPT LOGIN-----' ]]
+[[ $(tail -1 "$root/stdout") == '-----END CAI CHATGPT LOGIN-----' ]]
+cp "$root/stdout" "$root/chatgpt.pem"
 run --build "$root/chatgpt-receiver" --use chatgpt-agent; ok
 run --make "$root/chatgpt-receiver"; ok
-run --use chatgpt-receiver --import-login; ok
+run --use chatgpt-receiver --provider openai --import-login "$root/chatgpt.pem"; ok
+contains "$root/stdout" "Imported chatgpt login for agent 'chatgpt-receiver'"
 plan '{"plan":["CHATGPT_IMPORTED_LOGIN"]}'
 run --use chatgpt-receiver -Nni 'use the transferred login'; ok
 contains "$root/stdout" CHATGPT_IMPORTED_LOGIN
@@ -331,9 +337,10 @@ cat >>"$root/chatgpt-agent/config.ini" <<INI
 auth_json = "$root/chatgpt-auth.json"
 INI
 run --make "$root/chatgpt-agent" --yes; ok
-run --use chatgpt-agent --export-login --yes; ok
-contains "$root/stdout" "Exported chatgpt login for agent 'chatgpt-agent'"
-run --use chatgpt-receiver --import-login --yes; ok
+run --use chatgpt-agent --export-login; ok
+contains "$root/stderr" "Exported chatgpt login for agent 'chatgpt-agent'"
+cp "$root/stdout" "$root/chatgpt-external.pem"
+run --use chatgpt-receiver --import-login - --yes <"$root/chatgpt-external.pem"; ok
 plan '{"plan":["EXTERNAL_CHATGPT_EXPORTED"]}'
 run --use chatgpt-receiver -Nni 'use the exported external login'; ok
 contains "$root/stdout" EXTERNAL_CHATGPT_EXPORTED
@@ -341,5 +348,6 @@ jq -se --slurpfile auth "$root/chatgpt-auth.json" \
   'last.Authorization == ("Bearer " + $auth[0].tokens.access_token)' \
   "$root/peer/headers.jsonl" >/dev/null
 cmp "$root/unchanged-auth.json" "$root/chatgpt-auth.json"
-run --use chatgpt-agent --export-login --auth-json "$root/missing.json" --yes; bad
+run --use chatgpt-agent --export-login --auth-json "$root/missing.json"; bad
+[[ ! -s "$root/stdout" ]]
 contains "$root/stderr" "agent 'chatgpt-agent'"

@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -465,10 +466,17 @@ int cai_cli_agent_auth_init(cai_cli_agent_auth *auth, cai_cli_pouch *pouch,
   return rc;
 }
 
+/* The PEM label identifies the credential slot. The payload is the usual
+ * provider login document and stays in memory during the handoff. */
+#define LOGIN_PAYLOAD_MAX (1024U * 1024U)
+#define LOGIN_PEM_MAX (2U * LOGIN_PAYLOAD_MAX)
+#define CHATGPT_LOGIN_LABEL "CAI CHATGPT LOGIN"
+#define SIWC_LOGIN_LABEL "CAI SIWC LOGIN"
+
 static int login_snapshot_load(void *context, const char *key, cai_source **out,
                                cai_error *error) {
   (void)key;
-  return cai_cli_pouch_agent_private(context, out, error);
+  return cai_source_file(context, 0, out, error);
 }
 
 static int login_snapshot_replace(void *context, const char *key,
@@ -476,37 +484,43 @@ static int login_snapshot_replace(void *context, const char *key,
   (void)context;
   (void)key;
   (void)source;
-  return invalid(error, "login transfer snapshot is read-only");
+  return invalid(error, "login payload is read-only");
 }
 
-static int login_validate_snapshot(const cai_blob_store *storage, int siwc,
-                                   cai_error *error) {
+static int login_validate_payload(unsigned char *bytes, size_t count, int siwc,
+                                  FILE **out, cai_error *error) {
+  cai_blob_store storage = {login_snapshot_load, login_snapshot_replace, NULL};
   cai_chatgpt_auth_config config;
   cai_chatgpt_auth *auth = NULL;
+  FILE *file;
   int rc;
+  *out = NULL;
+  if (count == 0U || memchr(bytes, '\0', count) != NULL)
+    return invalid(error, "invalid login payload");
+  file = fmemopen(bytes, count, "rb");
+  if (file == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "open login payload in memory");
+  storage.context = file;
   cai_chatgpt_auth_config_init(&config);
-  config.storage = storage;
+  config.storage = &storage;
   config.logger_disabled = 1;
   rc = siwc ? cai_siwc_auth_open(&config, &auth, error)
             : cai_chatgpt_auth_open(&config, &auth, error);
   cai_chatgpt_auth_close(auth);
+  if (rc == CAI_OK && fseek(file, 0L, SEEK_SET) != 0)
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "rewind login payload");
+  if (rc == CAI_OK)
+    *out = file;
+  else
+    fclose(file);
   return rc;
 }
 
-static int login_file_load(void *context, const char *key, cai_source **out,
-                           cai_error *error) {
-  (void)key;
-  return cai_source_file(context, 0, out, error);
-}
-
-static int login_export_file(cai_cli_agent_auth *auth, const char *path,
-                             int replace, cai_error *error) {
-  cai_blob_store storage = {login_file_load, login_snapshot_replace, NULL};
-  cai_source *source = NULL;
+static int login_external_source(const char *path, FILE **out,
+                                 cai_error *error) {
   struct stat info;
   FILE *file;
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-  int rc;
   if (fd < 0)
     return invalid(error, "cannot open the selected Codex auth.json");
   if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
@@ -515,82 +529,165 @@ static int login_export_file(cai_cli_agent_auth *auth, const char *path,
     return invalid(error,
                    "the selected Codex auth.json must be a regular file");
   }
-  storage.context = file;
-  rc = login_validate_snapshot(&storage, 0, error);
-  if (rc == CAI_OK && fseek(file, 0L, SEEK_SET) != 0)
-    rc = invalid(error, "cannot rewind the selected Codex auth.json");
-  if (rc == CAI_OK)
-    rc = cai_source_file(file, 0, &source, error);
-  if (rc == CAI_OK)
-    rc = cai_cli_pouch_login_export(auth->pouch, 0, replace, source, error);
-  cai_source_close(source);
-  fclose(file);
-  return rc;
+  *out = file;
+  return CAI_OK;
 }
 
-static int login_export(cai_cli_agent_auth *auth, const char *key, int siwc,
-                        int replace, cai_error *error) {
+int cai_cli_agent_auth_export(cai_cli_agent_auth *auth, int siwc,
+                              const char *auth_json, FILE *out,
+                              cai_error *error) {
+  const char *key = siwc ? "siwc" : "auth.json";
+  const char *label = siwc ? SIWC_LOGIN_LABEL : CHATGPT_LOGIN_LABEL;
   lc_lease *lease = NULL;
   cai_source *source = NULL;
-  int rc =
-      cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &lease, error);
-  if (rc == CAI_OK)
-    rc = authentication_load(auth, key, &source, error);
-  rc = cai_cli_pouch_unlock(lease, rc, error);
-  /* The source owns a committed snapshot in memory. Release the agent lock
-   * before taking the export lock, which import acquires first. */
-  if (rc == CAI_OK && source == NULL) {
-    char message[192];
-    snprintf(message, sizeof(message), "Agent '%s' has no managed %s login.",
-             auth->name, siwc ? "siwc" : "chatgpt");
-    rc = invalid(error, message);
+  FILE *external = NULL, *validated = NULL;
+  unsigned char *bytes = NULL;
+  size_t used = 0U, count;
+  int rc;
+  if (!siwc && auth_json != NULL) {
+    rc = login_external_source(auth_json, &external, error);
+    if (rc == CAI_OK)
+      rc = cai_source_file(external, 0, &source, error);
+  } else {
+    rc = cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &lease, error);
+    if (rc == CAI_OK)
+      rc = authentication_load(auth, key, &source, error);
+    rc = cai_cli_pouch_unlock(lease, rc, error);
   }
+  if (rc == CAI_OK && source == NULL)
+    rc =
+        invalid(error, "selected agent has no managed login for this provider");
+  if (rc == CAI_OK) {
+    bytes = OPENSSL_malloc(LOGIN_PAYLOAD_MAX + 1U);
+    if (bytes == NULL)
+      rc = cai_cli_error(error, CAI_ERR_NOMEM, "allocate login export");
+  }
+  while (rc == CAI_OK && used <= LOGIN_PAYLOAD_MAX) {
+    count = cai_source_read(source, bytes + used, LOGIN_PAYLOAD_MAX + 1U - used,
+                            error);
+    rc = error->code;
+    if (count == 0U)
+      break;
+    used += count;
+  }
+  if (rc == CAI_OK && used > LOGIN_PAYLOAD_MAX)
+    rc = cai_cli_error(error, CAI_ERR_LIMIT, "login payload is too large");
   if (rc == CAI_OK)
-    rc = cai_cli_pouch_login_export(auth->pouch, siwc, replace, source, error);
+    rc = login_validate_payload(bytes, used, siwc, &validated, error);
+  if (rc == CAI_OK &&
+      (PEM_write(out, label, "", bytes, (long)used) <= 0 || fflush(out) != 0))
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "write login PEM to stdout");
   cai_source_close(source);
+  if (external != NULL)
+    fclose(external);
+  if (validated != NULL)
+    fclose(validated);
+  OPENSSL_clear_free(bytes, LOGIN_PAYLOAD_MAX + 1U);
   return rc;
 }
 
-static int login_import(cai_cli_agent_auth *auth, const char *key, int siwc,
-                        int replace, cai_error *error) {
-  lc_lease *transfer_lease = NULL, *agent_lease = NULL;
-  cai_source *source = NULL, *existing = NULL;
-  cai_blob_store storage = {login_snapshot_load, login_snapshot_replace, NULL};
-  int rc = cai_cli_pouch_login_import_open(auth->pouch, siwc, &transfer_lease,
-                                           error);
-  if (rc == CAI_OK) {
-    /* Hold the export lease across validation and import of the same record.
-     * Opening an auth handle parses only. No token request is needed. */
-    storage.context = transfer_lease;
-    rc = login_validate_snapshot(&storage, siwc, error);
+static int login_read_pem(FILE *input, unsigned char **bytes, long *count,
+                          const char **provider, cai_error *error) {
+  BIO *pem = BIO_new(BIO_s_secmem());
+  char line[128], *label = NULL, *header = NULL;
+  const char *end = NULL, *expected_label = NULL;
+  size_t used = 0U, length;
+  int rc = CAI_OK, complete = 0;
+  if (pem == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate login PEM reader");
+  while (fgets(line, sizeof(line), input) != NULL) {
+    length = strlen(line);
+    if (length != 0U && line[length - 1U] == '\n')
+      --length;
+    else if (!feof(input)) {
+      rc = invalid(error, "invalid or oversized login PEM line");
+      break;
+    }
+    if (length != 0U && line[length - 1U] == '\r')
+      --length;
+    line[length] = '\0';
+    if (used == 0U) {
+      if (strcmp(line, "-----BEGIN " SIWC_LOGIN_LABEL "-----") == 0) {
+        *provider = "siwc";
+        expected_label = SIWC_LOGIN_LABEL;
+        end = "-----END " SIWC_LOGIN_LABEL "-----";
+      } else if (strcmp(line, "-----BEGIN " CHATGPT_LOGIN_LABEL "-----") == 0) {
+        *provider = "chatgpt";
+        expected_label = CHATGPT_LOGIN_LABEL;
+        end = "-----END " CHATGPT_LOGIN_LABEL "-----";
+      } else {
+        rc = invalid(error, "expected a CAI ChatGPT or SIWC login PEM");
+        break;
+      }
+    }
+    if (length + 1U > LOGIN_PEM_MAX - used) {
+      rc = cai_cli_error(error, CAI_ERR_LIMIT, "login PEM is too large");
+      break;
+    }
+    used += length + 1U;
+    if (BIO_write(pem, line, (int)length) != (int)length ||
+        BIO_write(pem, "\n", 1) != 1) {
+      rc = cai_cli_error(error, CAI_ERR_NOMEM, "buffer login PEM");
+      break;
+    }
+    if (strcmp(line, end) == 0) {
+      complete = 1;
+      break;
+    }
   }
-  if (rc == CAI_OK)
-    rc = login_snapshot_load(transfer_lease, key, &source, error);
-  if (rc == CAI_OK)
-    rc = cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &agent_lease,
-                                        error);
-  if (rc == CAI_OK && !replace)
-    rc = authentication_load(auth, key, &existing, error);
-  if (rc == CAI_OK && existing != NULL)
-    rc = invalid(error, "selected agent already has a login for this provider; "
-                        "use --yes to replace it");
-  cai_source_close(existing);
-  if (rc == CAI_OK)
-    rc = authentication_replace(auth, key, source, error);
-  cai_source_close(source);
-  rc = cai_cli_pouch_unlock(agent_lease, rc, error);
-  return cai_cli_pouch_unlock(transfer_lease, rc, error);
+  if (rc == CAI_OK && ferror(input))
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "read login PEM");
+  if (rc == CAI_OK && !complete)
+    rc = invalid(error, "incomplete login PEM");
+  if (rc == CAI_OK &&
+      (!PEM_read_bio_ex(pem, &label, &header, bytes, count,
+                        PEM_FLAG_SECURE | PEM_FLAG_ONLY_B64) ||
+       strcmp(label, expected_label) != 0 || header[0] != '\0' ||
+       *count <= 0L || *count > (long)LOGIN_PAYLOAD_MAX))
+    rc = invalid(error, "invalid or oversized login PEM payload");
+  OPENSSL_secure_free(label);
+  OPENSSL_secure_free(header);
+  OPENSSL_cleanse(line, sizeof(line));
+  BIO_free(pem);
+  return rc;
 }
 
-int cai_cli_agent_auth_transfer(cai_cli_agent_auth *auth, int siwc,
-                                int exporting, int replace,
-                                const char *auth_json, cai_error *error) {
-  const char *key = siwc ? "siwc" : "auth.json";
-  if (!exporting)
-    return login_import(auth, key, siwc, replace, error);
-  if (!siwc && auth_json != NULL)
-    return login_export_file(auth, auth_json, replace, error);
-  return login_export(auth, key, siwc, replace, error);
+int cai_cli_agent_auth_import(cai_cli_agent_auth *auth, FILE *input,
+                              int replace, const char **provider,
+                              cai_error *error) {
+  unsigned char *bytes = NULL;
+  long count = 0L;
+  lc_lease *lease = NULL;
+  cai_source *source = NULL, *existing = NULL;
+  FILE *validated = NULL;
+  const char *key;
+  int siwc, rc;
+  *provider = NULL;
+  rc = login_read_pem(input, &bytes, &count, provider, error);
+  if (rc == CAI_OK) {
+    siwc = strcmp(*provider, "siwc") == 0;
+    key = siwc ? "siwc" : "auth.json";
+    rc = login_validate_payload(bytes, (size_t)count, siwc, &validated, error);
+    if (rc == CAI_OK)
+      rc = cai_source_file(validated, 0, &source, error);
+    if (rc == CAI_OK)
+      rc = cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &lease,
+                                          error);
+    if (rc == CAI_OK && !replace)
+      rc = authentication_load(auth, key, &existing, error);
+    if (rc == CAI_OK && existing != NULL)
+      rc = invalid(error,
+                   "selected agent already has a login for this provider; "
+                   "use --yes to replace it");
+    if (rc == CAI_OK)
+      rc = authentication_replace(auth, key, source, error);
+  }
+  cai_source_close(existing);
+  cai_source_close(source);
+  if (validated != NULL)
+    fclose(validated);
+  OPENSSL_secure_clear_free(bytes, count > 0L ? (size_t)count : 0U);
+  return cai_cli_pouch_unlock(lease, rc, error);
 }
 
 static int append_file(agent_record *record, const char *path, const char *hash,

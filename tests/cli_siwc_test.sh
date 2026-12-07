@@ -130,19 +130,23 @@ session=$(current_session_id)
 [[ -s "$work/export.md" && -s "$work/export.jsonl" ]]
 
 run --use coder --import-login; bad
-contains "$root/stderr" 'store has no login export for the selected provider'
+contains "$root/stderr" '--import-login requires PEMFILE or -'
 run --use coder --export-login incoming; bad
 run --use coder --import-login incoming; bad
+umask 077
+LOG_LEVEL=trace LOG_OUTPUT=stdout run --use coder --export-login; ok
+contains "$root/stderr" "Exported siwc login for agent 'coder'"
+[[ $(head -1 "$root/stdout") == '-----BEGIN CAI SIWC LOGIN-----' ]]
+[[ $(tail -1 "$root/stdout") == '-----END CAI SIWC LOGIN-----' ]]
+cp "$root/stdout" "$root/siwc.pem"
 run --use coder --export-login; ok
-contains "$root/stdout" "Exported siwc login for agent 'coder' to Pouch store 'default'"
-run --use coder --export-login; bad
-contains "$root/stderr" 'store already contains a login export'
-run --use coder --export-login --yes; ok
-run --use coder --export-login --import-login; bad
+cmp "$root/siwc.pem" "$root/stdout"
+run --use coder --export-login --import-login "$root/siwc.pem"; bad
 run --use coder --export-login --include-credentials; bad
+run --import-login "$root/siwc.pem" --yes; ok
+contains "$root/stdout" "Imported siwc login for agent 'coder' into Pouch store 'default'"
 
 mkdir -m 700 "$root/incoming"
-cp -p "$XDG_STATE_HOME/cai/pouch" "$XDG_STATE_HOME/cai/pouch.key" "$root/incoming/"
 mkdir -p "$XDG_CONFIG_HOME/cai"
 cat >>"$XDG_CONFIG_HOME/cai/config.ini" <<INI
 
@@ -154,22 +158,60 @@ endpoint = "pouch://$root/incoming/pouch"
 key_file = "$root/incoming/pouch.key"
 INI
 "$cli" --build "$root/receiver"
-printf '[client]\nprovider = siwc\n' >"$root/receiver/config.ini"
+printf '[client]\nprovider = openai\n' >"$root/receiver/config.ini"
 "$cli" --make "$root/receiver"
-run --use receiver --provider chatgpt --import-login; bad
-contains "$root/stderr" 'store has no login export for the selected provider'
-run --use receiver --import-login; ok
-contains "$root/stdout" "Imported siwc login for agent 'receiver' from Pouch store 'incoming'"
-run --use receiver --import-login; bad
+printf '%s\n' '{"auth_mode":"chatgpt","tokens":{"access_token":"codex-fixture","refresh_token":"codex-refresh-fixture","account_id":"codex-account"}}' >"$root/other-auth.json"
+"$cli" --make "$root/receiver" --from-auth-json "$root/other-auth.json" --yes
+run --use receiver --provider chatgpt --export-login; ok
+cp "$root/stdout" "$root/other.pem"
+sed '$d' "$root/siwc.pem" >"$root/incomplete.pem"
+run --use receiver --import-login "$root/incomplete.pem"; bad
+contains "$root/stderr" 'incomplete login PEM'
+sed 's/CAI SIWC LOGIN/CAI CHATGPT LOGIN/g' "$root/siwc.pem" >"$root/mismatched.pem"
+run --use receiver --import-login "$root/mismatched.pem"; bad
+contains "$root/stderr" 'auth JSON does not contain ChatGPT tokens'
+printf '%s\n' '-----BEGIN CAI SIWC LOGIN-----' '???' \
+  '-----END CAI SIWC LOGIN-----' >"$root/corrupt.pem"
+run --use receiver --import-login "$root/corrupt.pem"; bad
+contains "$root/stderr" 'invalid or oversized login PEM payload'
+awk 'BEGIN {
+  print "-----BEGIN CAI SIWC LOGIN-----"
+  for (i = 0; i < 33000; i++) printf "%064d\n", 0
+  print "-----END CAI SIWC LOGIN-----"
+}' >"$root/oversized.pem"
+run --use receiver --import-login "$root/oversized.pem"; bad
+contains "$root/stderr" 'login PEM is too large'
+sed 's/$/\r/' "$root/siwc.pem" >"$root/crlf.pem"
+run --use receiver --import-login "$root/crlf.pem"; ok
+contains "$root/stdout" "Imported siwc login for agent 'receiver' into Pouch store 'incoming'"
+run --use receiver --import-login - <"$root/siwc.pem"; bad
 contains "$root/stderr" 'selected agent already has a login'
-run --use receiver --export-login --yes; ok
-contains "$root/stdout" "Exported siwc login for agent 'receiver' to Pouch store 'incoming'"
+run --use receiver --import-login "$root/corrupt.pem" --force; bad
+run --use receiver --provider siwc --export-login; ok
+cmp "$root/siwc.pem" "$root/stdout"
+run --use receiver --provider chatgpt --export-login; ok
+cmp "$root/other.pem" "$root/stdout"
+
+# A paste in a terminal settles when its closing line arrives, with stdin
+# still open. A fresh workspace selects the default agent.
+mkdir "$root/fresh-work"
+terminal_launch -C "$root/fresh-work" --import-login -
+cat "$root/siwc.pem" >&7
+wait_for has "$term/text" "Imported siwc login for agent 'default'"
+wait_for test -s "$term/status"
+wait "$terminal_pid"
+terminal_pid=
+[[ $(cat "$term/status") == 0 ]]
+exec 7>&-
+exec {terminal_event_fd}>&-
+terminal_events=
+unset CAI_TEST_TERMINAL_EVENT_FD
 
 sed -i.bak 's/^agents_store = "incoming"$/agents_store = "default"/' "$XDG_CONFIG_HOME/cai/config.ini"
-run --use receiver --import-login --yes; bad
-CAI_AGENTS_STORE=incoming run --use receiver --import-login --yes; ok
-CAI_AGENTS_STORE=default run --agents-store incoming --use receiver --import-login --yes; ok
-run --agents-store incoming --use receiver -Nni 'use imported login'; ok
+run --use receiver --import-login "$root/siwc.pem" --yes; bad
+CAI_AGENTS_STORE=incoming run --use receiver --import-login - --yes <"$root/siwc.pem"; ok
+CAI_AGENTS_STORE=default run --agents-store incoming --use receiver --import-login "$root/siwc.pem" --yes; ok
+run --agents-store incoming --use receiver --provider siwc -Nni 'use imported login'; ok
 contains "$root/stdout" 'SIWC OK'
 run --use coder -Nni 'source login remains usable'; ok
 contains "$root/stdout" 'SIWC OK'

@@ -49,8 +49,7 @@ typedef struct utility_run {
   const char *operation;
 } utility_run;
 
-/** Native messaging reserves stdout for frames, including on configuration
- * failure. Mask only this logger's output override, never the host's env. */
+/** Native messaging and login exports reserve stdout for their payload. */
 static int utility_log(utility_run *u, const cai_app_config *application,
                        int raw) {
   cai_environment *environment =
@@ -62,16 +61,16 @@ static int utility_log(utility_run *u, const cai_app_config *application,
                         ? PSLOG_MODE_CONSOLE
                         : PSLOG_MODE_JSON;
   int rc = CAI_OK;
-  if (raw) {
+  if (raw || u->options.export_login) {
     change.name = "LOG_OUTPUT";
     change.value = NULL;
     rc = cai_environment_derive(environment, &change, 1U, &masked, &u->error);
     environment = masked;
   }
   if (rc == CAI_OK)
-    rc = cai_cli_log_new_mode_at(&u->log, PSLOG_LEVEL_WARN, mode, 0,
-                                 application->logger, environment, u->workspace,
-                                 &u->error);
+    rc = cai_cli_log_new_mode_at(
+        &u->log, u->options.export_login ? PSLOG_LEVEL_INFO : PSLOG_LEVEL_WARN,
+        mode, 0, application->logger, environment, u->workspace, &u->error);
   cai_environment_close(masked);
   return rc;
 }
@@ -296,25 +295,47 @@ static int terminate_servers(utility_run *u) {
 }
 static int transfer_login(utility_run *u, const char *agent, int siwc) {
   int exporting = u->options.export_login;
+  const char *provider = exporting ? u->options.provider : NULL;
+  FILE *input = stdin;
   int rc;
 
   snprintf(u->login_operation, sizeof(u->login_operation),
-           "%s %s login for agent '%s'", exporting ? "export" : "import",
-           u->options.provider, agent);
+           "%s %slogin for agent '%s'", exporting ? "export" : "import",
+           exporting ? (siwc ? "siwc " : "chatgpt ") : "", agent);
   u->operation = u->login_operation;
   if (exporting && siwc && u->options.auth_json_explicit)
     return cai_cli_error(&u->error, CAI_ERR_INVALID,
                          "--auth-json requires --provider chatgpt for export");
   rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
-  if (rc == CAI_OK && !cai_app_bridge_cleanup_stop(u->bridge))
-    rc = cai_cli_agent_auth_transfer(&u->agent_auth, siwc, exporting,
-                                     u->options.force, u->options.auth_json,
-                                     &u->error);
-  if (rc == CAI_OK && !cai_app_bridge_stopping(u->bridge))
-    printf("%s %s login for agent '%s' %s Pouch store '%s'.\n",
-           exporting ? "Exported" : "Imported", u->options.provider,
-           u->agent_auth.name, exporting ? "to" : "from",
-           u->options.agents_store);
+  if (rc != CAI_OK || cai_app_bridge_cleanup_stop(u->bridge))
+    return rc;
+  if (exporting) {
+    rc = cai_cli_agent_auth_export(&u->agent_auth, siwc, u->options.auth_json,
+                                   stdout, &u->error);
+    if (rc == CAI_OK) {
+      char message[160];
+      snprintf(message, sizeof(message), "Exported %s login for agent '%s'.",
+               provider, u->agent_auth.name);
+      u->log->logger->info(u->log->logger, message, NULL, 0U);
+    }
+    return rc;
+  }
+  if (strcmp(u->options.import_login, "-") != 0) {
+    rc = cai_cli_workspace_path(u->paths[0], sizeof(u->paths[0]), u->workspace,
+                                u->options.import_login, &u->error);
+    if (rc != CAI_OK)
+      return rc;
+    input = fopen(u->paths[0], "rb");
+    if (input == NULL)
+      return cai_cli_error(&u->error, CAI_ERR_TRANSPORT, strerror(errno));
+  }
+  rc = cai_cli_agent_auth_import(&u->agent_auth, input, u->options.force,
+                                 &provider, &u->error);
+  if (input != stdin)
+    fclose(input);
+  if (rc == CAI_OK)
+    printf("Imported %s login for agent '%s' into Pouch store '%s'.\n",
+           provider, u->agent_auth.name, u->options.agents_store);
   return rc;
 }
 
@@ -343,12 +364,12 @@ static int dispatch(utility_run *u) {
         u->configuration->get(u->configuration, "chrome", "socket_directory"),
         u->log->logger, &u->error);
   }
-  if (cai_cli_options_login_utility(&u->options) && !siwc &&
+  if ((u->options.login || u->options.export_login) && !siwc &&
       strcmp(u->options.provider, "chatgpt") != 0)
     return cai_cli_error(&u->error, CAI_ERR_INVALID,
                          u->options.login
                              ? "--login requires the siwc or chatgpt provider"
-                             : "login transfer requires the siwc or chatgpt "
+                             : "--export-login requires the siwc or chatgpt "
                                "provider");
   store =
       cai_cli_options_login_utility(&u->options) ? u->options.agents_store

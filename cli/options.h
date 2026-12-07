@@ -168,7 +168,8 @@ typedef struct cai_cli_options {
   int argc;
   size_t instruction_count;
   int login;
-  int export_login, import_login;
+  int export_login;
+  const char *import_login;
   /** Current-directory and whole-store listings are exclusive utility modes. */
   int list;
   int list_all;

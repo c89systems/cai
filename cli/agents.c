@@ -630,6 +630,7 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
   cai_config_field *fields = NULL;
   cai_config_context context = {0};
   cai_environment *logging_environment = NULL;
+  cai_environment *export_environment = NULL;
   cai_cli_options selected;
   cai_source *source = NULL;
   size_t i, count = cai_config_field_count(bootstrap);
@@ -678,10 +679,17 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
     rc = cai_config_open_schema(fields, count, &context, &owned->base, error);
   if (rc == CAI_OK)
     rc = cai_config_environment(bootstrap, &logging_environment, error);
+  if (rc == CAI_OK && options->export_login) {
+    cai_environment_change change = {"LOG_OUTPUT", NULL};
+    rc = cai_environment_derive(logging_environment, &change, 1U,
+                                &export_environment, error);
+  }
   if (rc == CAI_OK)
     rc = cai_cli_log_new_at(&owned->log, PSLOG_LEVEL_TRACE, 1,
                             application != NULL ? application->logger : NULL,
-                            logging_environment, options->directory, error);
+                            export_environment != NULL ? export_environment
+                                                       : logging_environment,
+                            options->directory, error);
   if (rc == CAI_OK)
     rc = cai_cli_store_options(bootstrap, options, options->agents_store,
                                &selected, error);
@@ -729,6 +737,7 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
   if (rc == CAI_OK)
     rc = cai_config_set(owned->base, "agent", "name", owned->name, error);
 done:
+  cai_environment_close(export_environment);
   cai_environment_close(logging_environment);
   cai_environment_close(context.environment);
   free(fields);
