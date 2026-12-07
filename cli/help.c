@@ -44,30 +44,9 @@ static const cai_app_option agent_options[] = {
     {"--chart-instructions", '\0', CAI_APP_FLAG, NULL,
      "Include the on-request libmdf chart guide (default on)", 0, 1},
     {"--subagent-steering", '\0', CAI_APP_FLAG, NULL,
-     "Steer foreground child; off queues parent (default on)", 0, 1},
-    {"--review", '\0', CAI_APP_FLAG, "[uncommitted]",
-     "Review Git default branch, or uncommitted changes; exit", 0, 0},
-    {"--review-and-fix", '\0', CAI_APP_FLAG, "[uncommitted]",
-     "Loop review/fix until clean against Git default branch or uncommitted", 0,
-     0},
-    {"--base", '\0', CAI_APP_STRING, "REF", "Review changes against REF", 0, 0},
-    {"--out", 'o', CAI_APP_STRING, "FILE", "Write review findings to FILE", 0,
-     0},
-    {"--output-type", 'T', CAI_APP_STRING, "TYPE",
-     "Review findings: markdown|json", 0, 0},
-    {"--review-subagent", '\0', CAI_APP_FLAG, NULL,
-     "Built-in reviewer (default on)", 0, 1},
-    {"--review-model", '\0', CAI_APP_STRING, "ID", "Model for review children",
-     0, 0},
-    {"--review-reasoning-effort", '\0', CAI_APP_STRING, "LEVEL",
-     "Reasoning effort for review children", 0, 0},
-    {"--review-reasoning-summary", '\0', CAI_APP_STRING, "MODE",
-     "Reasoning summaries for review children", 0, 0},
-    {"--review-and-fix-tool", '\0', CAI_APP_FLAG, NULL,
-     "Model review/fix loop tool (default off; requires explicit loop request)",
-     0, 1}};
+     "Steer foreground child; off queues parent (default on)", 0, 1}};
 
-static const cai_app_option workspace_options[] = {
+static const cai_app_option session_options[] = {
     {"--directory", 'C', CAI_APP_STRING, "DIR", "Change to DIR before starting",
      0, 0},
     {"--new", 'N', CAI_APP_FLAG, NULL, "Start a new session", 0, 0},
@@ -101,30 +80,9 @@ static const cai_app_option workspace_options[] = {
      0, 0},
     {"--force", 'f', CAI_APP_FLAG, NULL, "Alias for --yes", 0, 0},
     {"--insecure", 'k', CAI_APP_FLAG, NULL,
-     "Bypass workspace approval for this run without saving approval", 0, 1},
-    {"--server", 's', CAI_APP_STRING, "SELECTOR",
-     "Attach to an existing workspace by name, path or stable ID", 0, 0},
-    {"--headless", 'x', CAI_APP_FLAG, NULL,
-     "Run a persistent workspace server in the foreground (executable mode)", 0,
-     0},
-    {"--terminate-headless", 'X', CAI_APP_FLAG, NULL,
-     "Stop this directory's workspace server through its socket", 0, 0},
-    {"--workspace-name", '\0', CAI_APP_STRING, "NAME",
-     "Assign a unique discovery name when starting a workspace server", 0, 0},
-    {"--persist", '\0', CAI_APP_FLAG, NULL,
-     "Keep a workspace server after its last client leaves (headless default)",
-     0, 1},
-    {"--web", '\0', CAI_APP_FLAG, NULL,
-     "Start a Web UI on a new workspace server or require one when attaching",
-     0, 0},
-    {"--web-port", '\0', CAI_APP_INTEGER, "PORT",
-     "Set or require the loopback Web UI port (0 accepts any port)", 0, 0},
-    {"--disable-tui-shell", '\0', CAI_APP_FLAG, NULL,
-     "Disable terminal frontend shells on the workspace owner", 0, 0},
-    {"--browser-shell", '\0', CAI_APP_FLAG, NULL,
-     "Allow browser shells on the workspace owner (default off)", 0, 1}};
+     "Bypass workspace approval for this run without saving approval", 0, 1}};
 
-static const cai_app_option provider_options[] = {
+static const cai_app_option model_options[] = {
     {"--provider", 'p', CAI_APP_STRING, "NAME",
      "siwc|chatgpt|openai|openrouter|berget|custom", 0, 0},
     {"--model", 'm', CAI_APP_STRING, "ID",
@@ -148,7 +106,9 @@ static const cai_app_option provider_options[] = {
     {"--high-reasoning-effort", '\0', CAI_APP_STRING, "LEVEL",
      "High tool mapping (default high)", 0, 0},
     {"--capacity-retry", '\0', CAI_APP_FLAG, NULL,
-     "Retry model capacity errors up to 10 times (default on)", 0, 1},
+     "Retry model capacity errors up to 10 times (default on)", 0, 1}};
+
+static const cai_app_option login_options[] = {
     {"--login", '\0', CAI_APP_FLAG, NULL,
      "Sign in for the selected agent; --yes replaces a reusable login", 0, 0},
     {"--export-login", '\0', CAI_APP_FLAG, NULL,
@@ -159,6 +119,29 @@ static const cai_app_option provider_options[] = {
      "Explicit Codex auth file for inference, apps, or login export", 0, 0},
     {"--from-auth-json", '\0', CAI_APP_STRING, "FILE",
      "Import ChatGPT login state when publishing an agent", 0, 0}};
+
+static const cai_app_option review_options[] = {
+    {"--review", '\0', CAI_APP_FLAG, "[uncommitted]",
+     "Review Git default branch, or uncommitted changes; exit", 0, 0},
+    {"--review-and-fix", '\0', CAI_APP_FLAG, "[uncommitted]",
+     "Loop review/fix until clean against Git default branch or uncommitted", 0,
+     0},
+    {"--base", '\0', CAI_APP_STRING, "REF", "Review changes against REF", 0, 0},
+    {"--out", 'o', CAI_APP_STRING, "FILE", "Write review findings to FILE", 0,
+     0},
+    {"--output-type", 'T', CAI_APP_STRING, "TYPE",
+     "Review findings: markdown|json", 0, 0},
+    {"--review-subagent", '\0', CAI_APP_FLAG, NULL,
+     "Built-in reviewer (default on)", 0, 1},
+    {"--review-model", '\0', CAI_APP_STRING, "ID", "Model for review children",
+     0, 0},
+    {"--review-reasoning-effort", '\0', CAI_APP_STRING, "LEVEL",
+     "Reasoning effort for review children", 0, 0},
+    {"--review-reasoning-summary", '\0', CAI_APP_STRING, "MODE",
+     "Reasoning summaries for review children", 0, 0},
+    {"--review-and-fix-tool", '\0', CAI_APP_FLAG, NULL,
+     "Model review/fix loop tool (default off; requires explicit loop request)",
+     0, 1}};
 
 static const cai_app_option tool_options[] = {
     {"--mcp", '\0', CAI_APP_FLAG, NULL,
@@ -205,7 +188,9 @@ static const cai_app_option tool_options[] = {
     {"--todo-layout", '\0', CAI_APP_STRING, "board|list",
      "Kanban display layout (default board)", 0, 0},
     {"--board", '\0', CAI_APP_STRING, "NAME",
-     "Kanban board (default: default; requires --todo)", 0, 0},
+     "Kanban board (default: default; requires --todo)", 0, 0}};
+
+static const cai_app_option terminal_options[] = {
     {"--terminal", '\0', CAI_APP_FLAG, NULL, "Terminal tools (default on)", 0,
      1},
     {"--yolo", 'y', CAI_APP_FLAG, NULL,
@@ -223,7 +208,9 @@ static const cai_app_option tool_options[] = {
     {"--shell-context-max-lines", '\0', CAI_APP_INTEGER, "N",
      "Retain last N lines (default 5000)", 0, 0},
     {"--shell-context-max-bytes", '\0', CAI_APP_INTEGER, "N",
-     "Bound retained text (default 4194304)", 0, 0},
+     "Bound retained text (default 4194304)", 0, 0}};
+
+static const cai_app_option chrome_options[] = {
     {"--chrome", '\0', CAI_APP_FLAG, NULL,
      "Chrome extension tools (default on)", 0, 1},
     {"--chrome-socket", '\0', CAI_APP_STRING, "PATH",
@@ -235,7 +222,30 @@ static const cai_app_option tool_options[] = {
     {"--chrome-manifest", '\0', CAI_APP_STRING, "FILE",
      "Alternate native-host registration path", 0, 0}};
 
-static const cai_app_option network_options[] = {
+static const cai_app_option server_options[] = {
+    {"--server", 's', CAI_APP_STRING, "SELECTOR",
+     "Attach to an existing workspace by name, path or stable ID", 0, 0},
+    {"--headless", 'x', CAI_APP_FLAG, NULL,
+     "Run a persistent workspace server in the foreground (executable mode)", 0,
+     0},
+    {"--terminate-headless", 'X', CAI_APP_FLAG, NULL,
+     "Stop this directory's workspace server through its socket", 0, 0},
+    {"--workspace-name", '\0', CAI_APP_STRING, "NAME",
+     "Assign a unique discovery name when starting a workspace server", 0, 0},
+    {"--persist", '\0', CAI_APP_FLAG, NULL,
+     "Keep a workspace server after its last client leaves (headless default)",
+     0, 1},
+    {"--web", '\0', CAI_APP_FLAG, NULL,
+     "Start a Web UI on a new workspace server or require one when attaching",
+     0, 0},
+    {"--web-port", '\0', CAI_APP_INTEGER, "PORT",
+     "Set or require the loopback Web UI port (0 accepts any port)", 0, 0},
+    {"--disable-tui-shell", '\0', CAI_APP_FLAG, NULL,
+     "Disable terminal frontend shells on the workspace owner", 0, 0},
+    {"--browser-shell", '\0', CAI_APP_FLAG, NULL,
+     "Allow browser shells on the workspace owner (default off)", 0, 1}};
+
+static const cai_app_option message_options[] = {
     {"--messaging", '\0', CAI_APP_FLAG, NULL,
      "Shared Pouch session messaging (default off)", 0, 1},
     {"--queue", 'q', CAI_APP_STRING, "NAME", "Destination for --message", 0, 0},
@@ -249,7 +259,9 @@ static const cai_app_option network_options[] = {
      "Delivery ACK deadline (default 300000)", 0, 0},
     {"--message-delay-seconds", '\0', CAI_APP_INTEGER, "SECONDS",
      "Outgoing message delay; positive schedules without ACK (default 0)", 0,
-     0},
+     0}};
+
+static const cai_app_option network_options[] = {
     {"--prompt-listener", '\0', CAI_APP_STRING, "ADDRESS",
      "Receive TCP prompts in the TUI, or in the browser with --headless", 0, 0},
     {"--prompt-advertise", '\0', CAI_APP_STRING, "ADDRESS",
@@ -279,6 +291,42 @@ static const cai_app_option network_options[] = {
     {"--disable-event-stream-listener", '\0', CAI_APP_FLAG, NULL,
      "Disable the on-demand multicast receive tool (default enabled)", 0, 1}};
 
+static const cai_app_option display_options[] = {
+    {"--banner", '\0', CAI_APP_FLAG, NULL,
+     "Show the application's interactive banner and introduction (default on)",
+     0, 1},
+    {"--utc", '\0', CAI_APP_FLAG, NULL,
+     "Show DTG timestamps in UTC instead of local time", 0, 1},
+    {"--theme", 't', CAI_APP_STRING, "NAME|SOFTLINE:LIBMDF",
+     "Prompt/Markdown themes (default default:default)", 0, 0},
+    {"--list-themes", '\0', CAI_APP_FLAG, NULL,
+     "List softline themes, pairings and libmdf themes", 0, 0},
+    {"--theme-offset", '\0', CAI_APP_INTEGER, "N",
+     "Parent libmdf theme rotation (default 0; signed)", 0, 0},
+    {"--subagent-theme-offset", '\0', CAI_APP_INTEGER, "N",
+     "Child theme rotation from parent (default 0; signed)", 0, 0},
+    {"--review-theme-offset", '\0', CAI_APP_INTEGER, "N",
+     "Review theme rotation from parent (default 1; signed)", 0, 0},
+    {"--status-fields", '\0', CAI_APP_STRING, "FIELDS",
+     "Status order (" CAI_CLI_STATUS_DEFAULT_FIELDS "); default "
+     "expands it",
+     0, 0},
+    {"--tool-output", '\0', CAI_APP_STRING, "MODE",
+     "Tool previews: compact|full (interactive default compact)", 0, 0},
+    {"--type-settings", '\0', CAI_APP_STRING, "PROFILE",
+     "Set the TUI typing profile (default " CAI_CLI_TYPING_DEFAULT ")", 0, 0},
+    {"--remote-type-settings", '\0', CAI_APP_STRING, "PROFILE",
+     "Set the owner's browser typing profile (default " CAI_CLI_TYPING_DEFAULT
+     ")",
+     0, 0},
+    {"--prompt-history-limit", '\0', CAI_APP_INTEGER, "COUNT",
+     "Prompt recall/storage cap (default 200; 0 disables recall/recording)", 0,
+     0},
+    {"--image-max-bytes", '\0', CAI_APP_INTEGER, "BYTES",
+     "Set the owner clipboard image size limit (0 selects 10 MiB)", 0, 0},
+    {"--prefer-native-pager", '\0', CAI_APP_FLAG, NULL,
+     "Use libmdf for log paging instead of trying less first", 0, 1}};
+
 static const cai_app_option config_options[] = {
     {"--config", 'c', CAI_APP_STRING, "FILE",
      "Select bootstrap/initial agent INI", 0, 0},
@@ -303,7 +351,9 @@ static const cai_app_option config_options[] = {
      "Override clipboard-dir (otherwise derived from application defaults)", 0,
      0},
     {"--log-dir", '\0', CAI_APP_STRING, "VALUE",
-     "Override log-dir (otherwise derived from application defaults)", 0, 0},
+     "Override log-dir (otherwise derived from application defaults)", 0, 0}};
+
+static const cai_app_option store_options[] = {
     {"--lockd", '\0', CAI_APP_STRING, "ENDPOINT",
      "Storage endpoint (default state_dir/pouch)", 0, 0},
     {"--lockd-client-pem", '\0', CAI_APP_STRING, "FILE",
@@ -348,41 +398,7 @@ static const cai_app_option general_options[] = {
     {"--verbose", 'v', CAI_APP_COUNTER, NULL,
      "Print runtime events (repeat for sequences)", 1, 0},
     {"--help", 'h', CAI_APP_FLAG, NULL, "Show this help", 0, 0},
-    {"--version", '\0', CAI_APP_FLAG, NULL, "Show version", 0, 0},
-    {"--banner", '\0', CAI_APP_FLAG, NULL,
-     "Show the application's interactive banner and introduction (default on)",
-     0, 1},
-    {"--utc", '\0', CAI_APP_FLAG, NULL,
-     "Show DTG timestamps in UTC instead of local time", 0, 1},
-    {"--theme", 't', CAI_APP_STRING, "NAME|SOFTLINE:LIBMDF",
-     "Prompt/Markdown themes (default default:default)", 0, 0},
-    {"--list-themes", '\0', CAI_APP_FLAG, NULL,
-     "List softline themes, pairings and libmdf themes", 0, 0},
-    {"--theme-offset", '\0', CAI_APP_INTEGER, "N",
-     "Parent libmdf theme rotation (default 0; signed)", 0, 0},
-    {"--subagent-theme-offset", '\0', CAI_APP_INTEGER, "N",
-     "Child theme rotation from parent (default 0; signed)", 0, 0},
-    {"--review-theme-offset", '\0', CAI_APP_INTEGER, "N",
-     "Review theme rotation from parent (default 1; signed)", 0, 0},
-    {"--status-fields", '\0', CAI_APP_STRING, "FIELDS",
-     "Status order (" CAI_CLI_STATUS_DEFAULT_FIELDS "); default "
-     "expands it",
-     0, 0},
-    {"--tool-output", '\0', CAI_APP_STRING, "MODE",
-     "Tool previews: compact|full (interactive default compact)", 0, 0},
-    {"--type-settings", '\0', CAI_APP_STRING, "PROFILE",
-     "Set the TUI typing profile (default " CAI_CLI_TYPING_DEFAULT ")", 0, 0},
-    {"--remote-type-settings", '\0', CAI_APP_STRING, "PROFILE",
-     "Set the owner's browser typing profile (default " CAI_CLI_TYPING_DEFAULT
-     ")",
-     0, 0},
-    {"--prompt-history-limit", '\0', CAI_APP_INTEGER, "COUNT",
-     "Prompt recall/storage cap (default 200; 0 disables recall/recording)", 0,
-     0},
-    {"--image-max-bytes", '\0', CAI_APP_INTEGER, "BYTES",
-     "Set the owner clipboard image size limit (0 selects 10 MiB)", 0, 0},
-    {"--prefer-native-pager", '\0', CAI_APP_FLAG, NULL,
-     "Use libmdf for log paging instead of trying less first", 0, 1}};
+    {"--version", '\0', CAI_APP_FLAG, NULL, "Show version", 0, 0}};
 
 static const struct help_section {
   const char *title;
@@ -391,13 +407,21 @@ static const struct help_section {
 } sections[] = {
 #define SECTION(title, options)                                                \
   {title, options, sizeof(options) / sizeof(options[0])}
-    SECTION("Agent and review", agent_options),
-    SECTION("Workspace and sessions", workspace_options),
-    SECTION("Providers and login", provider_options),
-    SECTION("Tools and sandbox", tool_options),
-    SECTION("Messaging and networking", network_options),
-    SECTION("Configuration and storage", config_options),
-    SECTION("General and display", general_options),
+    SECTION("Agent", agent_options),
+    SECTION("Workspace and sessions", session_options),
+    SECTION("Providers and models", model_options),
+    SECTION("Login and credentials", login_options),
+    SECTION("Reviews", review_options),
+    SECTION("Tools", tool_options),
+    SECTION("Terminal and sandbox", terminal_options),
+    SECTION("Chrome", chrome_options),
+    SECTION("Workspace server and Web UI", server_options),
+    SECTION("Messaging", message_options),
+    SECTION("Network and discovery", network_options),
+    SECTION("Display", display_options),
+    SECTION("Configuration and paths", config_options),
+    SECTION("Storage", store_options),
+    SECTION("General", general_options),
 #undef SECTION
 };
 

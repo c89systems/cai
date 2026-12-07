@@ -582,11 +582,21 @@ static int help_file_write(void *context, const void *bytes, size_t count,
                                                     : CAI_ERR_TRANSPORT;
 }
 static int help_columns(void) {
-  static const char *const headings[] = {
-      "Agent and review\n",         "Workspace and sessions\n",
-      "Providers and login\n",      "Tools and sandbox\n",
-      "Messaging and networking\n", "Configuration and storage\n",
-      "General and display\n"};
+  static const char *const headings[] = {"Agent\n",
+                                         "Workspace and sessions\n",
+                                         "Providers and models\n",
+                                         "Login and credentials\n",
+                                         "Reviews\n",
+                                         "Tools\n",
+                                         "Terminal and sandbox\n",
+                                         "Chrome\n",
+                                         "Workspace server and Web UI\n",
+                                         "Messaging\n",
+                                         "Network and discovery\n",
+                                         "Display\n",
+                                         "Configuration and paths\n",
+                                         "Storage\n",
+                                         "General\n"};
   FILE *stream = tmpfile();
   char line[512];
   size_t section, first_row, rows = 0U;
