@@ -13,6 +13,21 @@ import traceback
 
 root = Path(sys.argv[1])
 
+def wait_gate(name):
+    gate = root / name
+    deadline = time.monotonic() + 15
+    while not gate.exists() and time.monotonic() < deadline:
+        time.sleep(.01)
+    return gate.exists()
+
+def gated_output(phases, write):
+    for phase in phases:
+        for character in phase['text']:
+            write(character)
+        if 'gate' in phase and not wait_gate(phase['gate']):
+            return False
+    return True
+
 class Peer(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.0'
 
@@ -78,13 +93,25 @@ class Peer(http.server.BaseHTTPRequestHandler):
             print(json.dumps(dict(path=self.path,
                                   authorization=self.headers.get('Authorization'),
                                   request=json.loads(b''.join(fragments)))), file=output)
-        for event in (
-            dict(type='response.output_text.delta', delta='WS fixture reply'),
-            dict(type='response.completed', response=dict(id='resp_ws_fixture',
-                status='completed', output=[]))
-        ):
-            payload = json.dumps(event).encode()
-            self.wfile.write(bytes([0x81, len(payload)]) + payload)
+        config = json.loads((root / 'config.json').read_text())
+        if 'gated_output' in config:
+            if not gated_output(config['gated_output'], self.websocket_delta):
+                return
+        else:
+            self.websocket_delta('WS fixture reply')
+        self.websocket_event('response.completed', response=dict(id='resp_ws_fixture',
+                             status='completed', output=[]))
+
+    def websocket_delta(self, text):
+        self.websocket_event('response.output_text.delta', delta=text)
+
+    def websocket_event(self, kind, **values):
+        payload = json.dumps(dict(type=kind, **values)).encode()
+        if len(payload) < 126:
+            header = bytes([0x81, len(payload)])
+        else:
+            header = bytes([0x81, 126]) + struct.pack('!H', len(payload))
+        self.wfile.write(header + payload)
         self.wfile.flush()
 
     def do_POST(self):
@@ -164,15 +191,12 @@ class Peer(http.server.BaseHTTPRequestHandler):
             self.wfile.write(('data: ' + json.dumps({'id': 'chat-fixture', 'object': 'chat.completion.chunk',
                 'choices': [{'index': 0, 'delta': value, 'finish_reason': finish}]}) + '\n\n').encode())
             self.wfile.flush()
-        def wait_gate(name):
-            gate = root / name
-            deadline = time.monotonic() + 15
-            while not gate.exists() and time.monotonic() < deadline:
-                time.sleep(.01)
-            return gate.exists()
         def reasoning(summary):
             if chat: delta({'reasoning_content': summary})
             else: self.event('response.reasoning_summary_text.delta', delta=summary)
+        def output_text(text):
+            if chat: delta({'role': 'assistant', 'content': text})
+            else: self.event('response.output_text.delta', delta=text)
         if item.get('preamble'):
             if chat: delta({'role': 'assistant', 'content': item['preamble']})
             else: self.event('response.output_text.delta', delta=item['preamble'])
@@ -224,9 +248,10 @@ class Peer(http.server.BaseHTTPRequestHandler):
         if not chat:
             for index, output in enumerate(item.get('output_items', [])):
                 self.event('response.output_item.done', output_index=index, item=output)
+        if not gated_output(item.get('gated_output', []), output_text):
+            return
         for text in item.get('deltas', [item['text']] if 'text' in item else []):
-            if chat: delta({'role': 'assistant', 'content': text})
-            else: self.event('response.output_text.delta', delta=text)
+            output_text(text)
         if item.get('truncated'):
             return
         if item.get('error'):

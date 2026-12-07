@@ -48964,6 +48964,8 @@ static void test_stream_compaction_progress_callback(test_state *state) {
   http_mock_client_close(state, "stream_compaction_progress", &mock);
 }
 
+#include "provider_streaming_test.inc"
+
 static void test_stream_responses_websocket(test_state *state) {
   websocket_mock_server server;
   cai_client_config config;
@@ -56212,6 +56214,7 @@ static const test_entry test_entries[] = {
     {"chat_request_settings", test_chat_request_settings},
     {"chat_buffered_response", test_chat_buffered_response},
     {"stream_response_text", test_stream_response_text},
+    {"provider_streaming", test_provider_streaming},
     {"stream_compaction_progress_callback",
      test_stream_compaction_progress_callback},
     {"stream_upload_setup_failure", test_stream_upload_setup_failure},

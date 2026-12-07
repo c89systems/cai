@@ -716,6 +716,7 @@ if(CAI_BUILD_TESTS)
     agent_tool_output_max_bytes
     conversations
     stream_response_text
+    provider_streaming
     provider_model_metadata
     reasoning_model_boundary
     provider_catalog_empty_choices
@@ -818,6 +819,7 @@ if(CAI_BUILD_TESTS)
     set_tests_properties(cai_tests.exec_tool PROPERTIES DISABLED TRUE)
   endif()
   set_tests_properties(cai_tests.mcp_raw_input_cancellation PROPERTIES TIMEOUT 12)
+  set_tests_properties(cai_tests.provider_streaming PROPERTIES TIMEOUT 15)
   # This test intentionally exercises two queued network-backed turns. Its
   # internal HTTP and pump bounds exceed the default short unit-test timeout.
   set_tests_properties(cai_tests.agent_runtime_queued_turns PROPERTIES

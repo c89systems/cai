@@ -60,6 +60,17 @@ workspace approval for that invocation. The `[agent] insecure` setting
 controls workspace approval only. For a private CA, set
 `[client] ca_bundle_path` or `ca_path` to keep verification enabled.
 
+## Streaming requirement
+
+Every provider used by CAI must support incremental model output. Use streaming
+requests for Responses and Chat Completions, including tool continuations.
+Deliver each available delta through the runtime while the response is still
+in progress. The terminal must show a complete plain-text word as soon as its
+separator arrives. Markdown rendering may retain input while a formatting or
+layout decision is pending. A transport fallback must also stream. Providers
+that only offer completed responses do not meet this requirement. Splitting a
+completed response into chunks does not count as streaming.
+
 ## Credential storage
 
 Managed SIWC and Codex-compatible ChatGPT sign-ins use private credential

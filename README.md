@@ -5,6 +5,9 @@ application built on the same runtime. It supports streamed inference, tool
 calls and durable sessions. An embedder can use the core SDK alone, run a
 workspace backend, attach a custom frontend, or embed the terminal application.
 
+All CAI inference providers must deliver output as deltas while a response is
+in progress. [Streaming requirement](docs/providers.md#streaming-requirement)
+
 ## Build and run
 
 From a checkout on a supported Linux development host:

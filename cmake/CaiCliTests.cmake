@@ -396,6 +396,13 @@
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_journal_test.sh"
       "$<TARGET_FILE:cai_cli_mock_fixture>" ${_cai_journal_lua_args})
     set_tests_properties(cai_cli_journal PROPERTIES TIMEOUT 20)
+    foreach(_stream_protocol responses chat_completions websocket)
+      add_test(NAME cai_cli_provider_streaming_${_stream_protocol} COMMAND bash
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_provider_streaming_test.sh"
+        "$<TARGET_FILE:cai_cli>" "${_stream_protocol}")
+      set_tests_properties(cai_cli_provider_streaming_${_stream_protocol}
+        PROPERTIES TIMEOUT 20)
+    endforeach()
     foreach(_final_protocol responses chat_completions)
       add_test(NAME cai_cli_responsiveness_${_final_protocol} COMMAND bash
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_responsiveness_test.sh"
