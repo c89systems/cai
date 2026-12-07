@@ -20,16 +20,11 @@ int cai_cli_sessions_print(cai_sink *destination,
 /* One literal history row, clipped by display cells including its number. */
 void cai_cli_history_row(char *out, size_t capacity,
                          const cai_agent_history_entry *entry, int width);
-int cai_cli_session_select_delete(cai_cli_pouch *pouch, const char *workspace,
-                                  const char *choice,
-                                  char out[CAI_AGENT_SESSION_ID_MAX],
-                                  cai_error *error);
 int cai_cli_sessions_deletable(cai_cli_pouch *pouch, cai_cli_session *sessions,
                                size_t *count, cai_error *error);
 int cai_cli_session_delete(cai_cli_pouch *pouch, cai_cli_pouch *messaging,
-                           const cai_cli_options *options,
-                           const char *workspace, const char *choice,
-                           char id[CAI_AGENT_SESSION_ID_MAX], cai_error *error);
+                           const cai_cli_options *options, const char *id,
+                           cai_error *error);
 /* NULL basename selects paired ID files under export_directory. A named
  * .md/.jsonl selects one projection; any other name gets both suffixes.
  * Relative names use the explicit selected workspace, never the host cwd. */

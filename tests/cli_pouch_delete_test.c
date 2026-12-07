@@ -169,7 +169,6 @@ static void separate_messaging_store(cai_cli_pouch *sessions, const char *root,
   lc_lease *lease = NULL;
   lc_error local;
   char state[PATH_MAX], logs[PATH_MAX], exports[PATH_MAX];
-  char id[CAI_AGENT_SESSION_ID_MAX];
   assert(snprintf(state, sizeof(state), "%s/messages", root) <
          (int)sizeof(state));
   assert(snprintf(logs, sizeof(logs), "%s/logs", root) < (int)sizeof(logs));
@@ -186,15 +185,15 @@ static void separate_messaging_store(cai_cli_pouch *sessions, const char *root,
   assert(lc_acquire(messages.sessions, &request, &lease, &local) == LC_OK);
   memset(&doc, 0, sizeof(doc));
   strcpy(doc.kind, "pending");
-  strcpy(doc.pending_for, "split");
+  strcpy(doc.pending_for, "2");
   assert(lc_lease_save(lease, &pending_map, &doc, NULL, &local) == LC_OK);
   assert(lc_lease_release(lease, NULL, &local) == LC_OK);
-  save(sessions, "/workspace", "split", error);
+  save(sessions, "/workspace", "2", error);
   cai_cli_options_init(&options);
   options.log_dir = logs;
   options.export_dir = exports;
-  assert(cai_cli_session_delete(sessions, &messages, &options, "/workspace",
-                                "split", id, error) == CAI_OK);
+  assert(cai_cli_session_delete(sessions, &messages, &options, "2", error) ==
+         CAI_OK);
   memset(&result, 0, sizeof(result));
   memset(&doc, 0, sizeof(doc));
   assert(lc_load_in_namespace(messages.sessions, messages.messages_namespace,

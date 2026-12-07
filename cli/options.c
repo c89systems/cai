@@ -1152,12 +1152,6 @@ int cai_cli_validate_options(cai_cli_options *options) {
                          "or --terminate-headless");
     return -1;
   }
-  if (options->all && options->delete_id != NULL &&
-      strspn(options->delete_id, "0123456789") == strlen(options->delete_id)) {
-    cai_cli_option_error(options, "global deletion requires a session ID; "
-                                  "omit --all to select a local row number");
-    return -1;
-  }
   if (options->all && options->list) {
     options->list_all = 1;
     options->list = 0;

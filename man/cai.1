@@ -417,10 +417,13 @@ An exact numeric ID takes precedence over interpreting it as a row number.
 Cannot be combined with
 .BR \-\-new .
 .TP
-.BR \-D , " " \-\-delete " [ID|NUMBER]"
-List numbered sessions eligible for deletion in the current directory,
-or delete the selected ID/number from that deletion list. Exact numeric IDs take
-precedence over row numbers. Open sessions are omitted and cannot be
+.BR \-D , " " \-\-delete " [ID]"
+List IDs eligible for deletion in the current directory, or delete an exact
+session ID from the selected store. Use
+.BR \-L
+to find IDs across directories, or
+.BR \-D " " \-\-all
+to list only eligible IDs across directories. Open sessions are omitted and cannot be
 deleted until closed. Removes session and child/review collections,
 metadata, session logs, per-session prompt history, managed exports and
 delivered inbox messages, including when messaging uses a separate store.

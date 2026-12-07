@@ -222,12 +222,12 @@ static int terminate_options(void) {
 static int global_session_options(void) {
   cai_cli_options options;
   static char program[] = "cai", resume[] = "-R", delete_flag[] = "-D";
-  static char all[] = "--all", id[] = "saved-id", number[] = "1";
+  static char all[] = "--all", id[] = "saved-id", numeric_id[] = "1";
   char *resume_args[] = {program, resume, all};
   char *reverse[] = {program, all, resume};
   char *delete_args[] = {program, delete_flag, all};
   char *delete_id[] = {program, delete_flag, id, all};
-  char *delete_number[] = {program, delete_flag, number, all};
+  char *delete_numeric_id[] = {program, delete_flag, numeric_id, all};
   char *combined[] = {program, resume, delete_flag, all};
   if (cai_cli_parse_options(3, resume_args, &options) != 1 || !options.all ||
       !options.resume_list || options.list_all ||
@@ -237,7 +237,8 @@ static int global_session_options(void) {
       !options.delete_list || options.list_all ||
       cai_cli_parse_options(4, delete_id, &options) != 1 ||
       options.delete_id != id ||
-      cai_cli_parse_options(4, delete_number, &options) != -1 ||
+      cai_cli_parse_options(4, delete_numeric_id, &options) != 1 ||
+      options.delete_id != numeric_id ||
       cai_cli_parse_options(4, combined, &options) != -1)
     return 1;
   return 0;

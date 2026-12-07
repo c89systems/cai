@@ -33,23 +33,25 @@ run -R; ok; contains "$root/stdout" "$first"
 rmdir "$root/cache/cai/$first.log"
 mv "$root/first-log" "$root/cache/cai/$first.log"
 run --delete; ok
-contains "$root/stdout" "1  $first"
+[[ $(awk 'NR == 1 {print $1}' "$root/stdout") == "$first" ]]
 absent "$root/stdout" "$second"
-run -D 1; ok; contains "$root/stdout" "Deleted session $first."
+run -D 1; bad; contains "$root/stderr" 'was not found'
+[[ -s "$exports/$first.jsonl" && -s "$root/cache/cai/$first.log" ]]
+run -D "$first"; ok; contains "$root/stdout" "Deleted session $first."
 [[ ! -e "$exports" && ! -e "$root/cache/cai/$first.log" ]]
 [[ $(cat "$root/sentinel") == sentinel && $(cat "$work/keep-me") == workspace ]]
 [[ $(session_id) == "$second" ]]
 run --delete "$first"; bad; contains "$root/stderr" 'was not found'
 terminal_close
 
-# Invalid choices and local row numbers never select another workspace.
+# Invalid and unknown IDs leave the remaining session untouched.
 for choice in 0 999999999999999999999999999999999 ../sentinel missing-id; do
   run -D "$choice"; bad
 done
 run --delete ''; bad
 mkdir "$root/elsewhere"
 run -C "$root/elsewhere" -D 1; bad
-contains "$root/stderr" 'No session with that number'
+contains "$root/stderr" 'was not found'
 [[ $(session_id) == "$second" ]]
 
 # Deleting the newest repairs auto-resume to the remaining commit.
@@ -75,7 +77,8 @@ exec 7>&-
 exec {terminal_event_fd}>&-
 terminal_events=
 unset CAI_TEST_TERMINAL_EVENT_FD
-run -D; ok; contains "$root/stdout" "1  $second"
+run -D; ok
+[[ $(awk 'NR == 1 {print $1}' "$root/stdout") == "$second" ]]
 run --delete "$second"; ok
 run -R; ok; contains "$root/stdout" 'No sessions.'
 [[ $(requests) == 1 ]]

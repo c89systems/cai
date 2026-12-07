@@ -394,7 +394,8 @@ static int dispatch(utility_run *u) {
       rc = cai_sink_stdout(&destination, &u->error);
     if (rc == CAI_OK)
       rc = cai_cli_sessions_print(destination, u->sessions, u->session_count,
-                                  !(u->options.list_all || u->options.all),
+                                  !(u->options.list_all || u->options.all ||
+                                    u->options.delete_list),
                                   mdf_terminal_width(STDOUT_FILENO, 80),
                                   u->options.utc, &u->error);
     if (rc == CAI_OK && (u->options.list || u->options.list_all))
@@ -417,10 +418,10 @@ static int dispatch(utility_run *u) {
     }
     if (rc == CAI_OK)
       rc = cai_cli_session_delete(&u->pouch, messaging, &u->options,
-                                  u->workspace, u->options.delete_id, id,
-                                  &u->error);
-    if (rc == CAI_OK && (fprintf(stdout, "Deleted session %s.\n", id) < 0 ||
-                         fflush(stdout) != 0))
+                                  u->options.delete_id, &u->error);
+    if (rc == CAI_OK &&
+        (fprintf(stdout, "Deleted session %s.\n", u->options.delete_id) < 0 ||
+         fflush(stdout) != 0))
       rc = cai_cli_error(&u->error, CAI_ERR_TRANSPORT,
                          "write session deletion result");
   } else if (u->options.export_id != NULL) {

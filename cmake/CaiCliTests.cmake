@@ -805,7 +805,7 @@
     add_executable(cai_cli_resume_selection_test tests/cli_resume_selection_test.c)
     target_link_libraries(cai_cli_resume_selection_test PRIVATE cai_cli_support)
     target_link_options(cai_cli_resume_selection_test PRIVATE
-      "-Wl,--wrap=cai_cli_pouch_list" "-Wl,--wrap=cai_cli_pouch_deletable")
+      "-Wl,--wrap=cai_cli_pouch_list")
     cai_configure_cli_target(cai_cli_resume_selection_test)
     target_compile_options(cai_cli_resume_selection_test PRIVATE -UNDEBUG)
     add_test(NAME cai_cli_resume_selection COMMAND cai_cli_resume_selection_test)

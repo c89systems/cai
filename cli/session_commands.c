@@ -15,10 +15,10 @@
 #include <unistd.h>
 #include <wchar.h>
 
-static int session_select(cai_cli_pouch *pouch, const char *workspace,
-                          const char *choice,
-                          char out[CAI_AGENT_SESSION_ID_MAX], int deleting,
-                          cai_error *error) {
+int cai_cli_session_select(cai_cli_pouch *pouch, const char *workspace,
+                           const char *choice,
+                           char out[CAI_AGENT_SESSION_ID_MAX],
+                           cai_error *error) {
   cai_cli_session *sessions = NULL;
   unsigned long long number;
   size_t count = 0U, i;
@@ -43,17 +43,12 @@ static int session_select(cai_cli_pouch *pouch, const char *workspace,
       return CAI_OK;
     }
   }
-  if (deleting) {
-    rc = cai_cli_sessions_deletable(pouch, sessions, &count, error);
-    if (rc != CAI_OK)
-      goto done;
-  }
   errno = 0;
   number = strtoull(choice, &end, 10);
   if (errno != 0 || *end != '\0' || number == 0U || number > count)
     rc = cai_cli_error(error, CAI_ERR_INVALID,
                        "No session with that number in this directory. "
-                       "List sessions with --resume or --delete.");
+                       "List sessions with --resume.");
   else
     strcpy(out, sessions[(size_t)number - 1U].id);
 done:
@@ -61,18 +56,6 @@ done:
   return rc;
 }
 
-int cai_cli_session_select(cai_cli_pouch *pouch, const char *workspace,
-                           const char *choice,
-                           char out[CAI_AGENT_SESSION_ID_MAX],
-                           cai_error *error) {
-  return session_select(pouch, workspace, choice, out, 0, error);
-}
-int cai_cli_session_select_delete(cai_cli_pouch *pouch, const char *workspace,
-                                  const char *choice,
-                                  char out[CAI_AGENT_SESSION_ID_MAX],
-                                  cai_error *error) {
-  return session_select(pouch, workspace, choice, out, 1, error);
-}
 int cai_cli_sessions_deletable(cai_cli_pouch *pouch, cai_cli_session *sessions,
                                size_t *count, cai_error *error) {
   size_t i, kept = 0U;
@@ -719,16 +702,15 @@ static int cleanup_session_files(void *context, const char *id,
   return rc;
 }
 int cai_cli_session_delete(cai_cli_pouch *pouch, cai_cli_pouch *messaging,
-                           const cai_cli_options *options,
-                           const char *workspace, const char *choice,
-                           char id[CAI_AGENT_SESSION_ID_MAX],
+                           const cai_cli_options *options, const char *id,
                            cai_error *error) {
   session_cleanup cleanup;
-  int rc = cai_cli_session_select_delete(pouch, workspace, choice, id, error);
+  if (!session_file_id(id))
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "Deletion requires a full session ID. "
+                         "List sessions with --delete or --list-all.");
   cleanup.pouch = pouch;
   cleanup.messaging = messaging;
   cleanup.options = options;
-  return rc == CAI_OK ? cai_cli_pouch_delete(pouch, id, cleanup_session_files,
-                                             &cleanup, error)
-                      : rc;
+  return cai_cli_pouch_delete(pouch, id, cleanup_session_files, &cleanup, error);
 }

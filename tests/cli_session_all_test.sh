@@ -51,7 +51,9 @@ contains "$root/stdout" "Deleted session $first."
 [[ ! -e "$exports" && ! -e "$root/cache/cai/$first.log" ]]
 run -R; ok; contains "$root/stdout" "1  $second"; absent "$root/stdout" "$first"
 run -C "$root/empty" -D 1; bad
+contains "$root/stderr" 'was not found'
 run -D 1 --all; bad
+contains "$root/stderr" 'was not found'
 run -R; ok; contains "$root/stdout" "$second"
 terminal_close
 # Closed global deletion listings match resume listings. The modifier never
