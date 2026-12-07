@@ -973,7 +973,8 @@ static int send_status(web_peer *peer, const cai_app_view *view,
     title = busy ? "Working" : "Ready";
   if (view != NULL && view->available && view->agent_name != NULL &&
       view->agent_name[0] != '\0') {
-    snprintf(summary, sizeof(summary), "%.64s · %s", view->agent_name, title);
+    snprintf(summary, sizeof(summary), "%s (agent: %.64s)", title,
+             view->agent_name);
     title = summary;
   }
   if (emit_values(peer, "status", "text", title, "busy", busy ? "1" : "0") !=
