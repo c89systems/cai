@@ -117,7 +117,7 @@ if(CAI_INSTALL)
   install(FILES "${CAI_PUBLIC_INCLUDE_DIR}/cai/app_server.h"
     "${CAI_PUBLIC_INCLUDE_DIR}/cai/app_types.h" "${CAI_PUBLIC_INCLUDE_DIR}/cai/app_view.h"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cai" COMPONENT cai-app-server)
-  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/application-server.md"
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/embedding.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app_server" COMPONENT cai-app-server)
 endif()

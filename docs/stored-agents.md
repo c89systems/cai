@@ -39,9 +39,10 @@ view. Use `--include-credentials` to see and edit the full lines in
 `config.ini`. Commenting out a visible assignment keeps that exact line and
 disables the assignment. Deleting the line removes it from the configuration.
 CAI opens the file with mode `0600` and removes the private edit directory
-after completion or cancellation. Native ChatGPT OAuth tokens stay in the
-login and refresh flow.
-[Providers](providers.md)
+after completion or cancellation. The view exposes provider API keys, MCP
+bearer keys, and MCP machine-to-machine client IDs and secrets. SIWC and
+Codex-compatible login tokens are opaque Pouch records, separate from the
+agent configuration and its patch. [Credential storage](providers.md#credential-storage)
 
 ## Instructions and historical export
 

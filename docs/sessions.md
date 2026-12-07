@@ -1,26 +1,25 @@
 # Sessions, history and exports
 
-A session records an interaction and can be reopened by its ID. Running `cai`
-normally resumes the latest session for the workspace. Use `cai -N` for a
-fresh session, `cai -R` to list resumable sessions, and `cai --resume ID` to
-select one explicitly. The terminal also offers `/new` and `/resume`.
+Running `cai` normally resumes the latest saved session for the workspace.
+Use `cai -N` for a fresh session, `cai -R` to list resumable sessions, and
+`cai --resume ID` to select a saved one. In an attached workspace, use `/new`
+or `/resume`. [Workspace ownership](workspace-server.md)
 
-## Replay and prompt recall
+## History
 
-Replay displays saved activity. Prompt recall gives the editor access to
-earlier user input and saved drafts. The model receives the session's
-continuation context, which is a separate projection. [Session journals](journal.md)
+The application journal retains input, state and execution events in Pouch.
+Replay shows observed work. Prompt recall serves the editor. Continuation
+supplies model context. Each uses a different view of the saved session.
 
-## Retention, trim and compaction
-
-Retention controls how long inactive sessions remain. Use the listing and
-deletion options from `cai --help` to manage saved sessions. `/trim` removes
-selected recent history, and `/compact` reduces model context within the
-session. Use `/help` for the current forms.
+Retention controls how long inactive sessions remain. `/trim` removes recent
+history. `/revert_last` cancels active work and restores the last user prompt as
+an editable draft when the session can be trimmed. `/compact` reduces model
+context. Use `/help` for command arguments.
 
 ## Export and import
 
-`cai --export ID` writes session artifacts for handoff and inspection.
-Markdown is the readable view. JSONL retains native records and can be
-imported with `cai --import FILE`. The export uses the session's saved
-instructions and execution history. [Native export](workspace-export.md)
+`cai --export ID` reads the saved journal and writes Markdown and resumable
+JSONL. `cai --import FILE` imports JSONL into a new session. The same projection
+serves `/export` from an attached workspace. Exports reflect the recorded agent
+activation and instructions. They carry session history and omit stored
+login credentials. [Credential storage](providers.md#credential-storage)

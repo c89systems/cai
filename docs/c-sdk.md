@@ -31,4 +31,4 @@ login and stored agents are provided by the application facade.
 
 ## Related guides
 
-[MCP SDK](mcp-sdk.md) · [Plugins](plugins.md) · [Session journals](journal.md)
+[MCP SDK](mcp-sdk.md) · [Plugins](plugins.md) · [Sessions and history](sessions.md)

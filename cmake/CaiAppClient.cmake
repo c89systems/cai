@@ -72,7 +72,7 @@ if(CAI_INSTALL)
     "${CAI_PUBLIC_INCLUDE_DIR}/cai/app_network.h"
     "${CAI_PUBLIC_INCLUDE_DIR}/cai/app_view.h"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cai" COMPONENT cai-app-client)
-  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/application-client.md"
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/embedding.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app_client" COMPONENT cai-app-client)
 endif()

@@ -39,7 +39,8 @@ foreach(required_doc
         "share/doc/libcai/docs/embedding.md"
         "share/doc/libcai/docs/agent-messaging.md"
         "share/doc/libcai/docs/kanban.md"
-        "share/doc/libcai/docs/journal.md"
+        "share/doc/libcai/docs/sessions.md"
+        "share/doc/libcai/docs/providers.md"
         "share/doc/libcai/examples/app.c"
         "share/doc/libcai/examples/app.lua")
   if(NOT EXISTS "${package_root}/${required_doc}")

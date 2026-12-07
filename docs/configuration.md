@@ -21,27 +21,19 @@ Named stores can route sessions, agents, messaging and context separately.
 Application storage defaults to an encrypted Pouch file at `state_dir/pouch`.
 The encryption key lives beside it. CAI uses liblockdc guards on the store
 file to coordinate session use, deletion, and writers. Use the upgraded CAI
-in every process sharing the store.
-[Session journals](journal.md)
+in every process sharing the store. Managed login requires the agents store
+to use local encrypted Pouch. [Credential storage](providers.md#credential-storage)
 
-On first open, liblockdc 0.33.0 upgrades encrypted stores from the reissued
-0.32.0 so their application metadata is encrypted too. It also migrates
-eligible multifile stores. Stop all clients before upgrading, back up the
-store and its key, and leave space for a second copy alongside the original.
-Keep the same endpoint and key. Set `disable_migration=true` on the Pouch
-endpoint to defer migration.
-[Encrypted container upgrade](https://github.com/c89systems/liblockdc/blob/v0.33.0/docs/pouch-storage.md#upgrade-a-v0320-encrypted-container)
-· [Multifile upgrade](https://github.com/c89systems/liblockdc/blob/v0.33.0/docs/pouch-storage.md#upgrade-a-multifile-root)
-
-If a store was created by the withdrawn first 0.32.0 build, export it using
-that build before upgrading.
+liblockdc handles upgrades from supported Pouch layouts on open. Stop clients
+and back up the store with its original key before upgrading. Keep the same
+endpoint and key and allow room for a second copy beside the store.
+`disable_migration=true` defers migration. [Pouch upgrade and recovery](https://github.com/c89systems/liblockdc/blob/v0.34.0/docs/pouch-storage.md#upgrade-a-v0320-encrypted-container)
 
 ## Workspace approval
 
 `cai --yes -C DIR` approves the directory and its descendants. `-f` and
 `--force` do the same. The approval is stored for later runs. `-k` bypasses the
-gate for one invocation. If you previously used `-y` to approve a workspace,
-update the invocation to use `--yes` or `-f`.
+gate for one invocation.
 
 ## Execution policy
 

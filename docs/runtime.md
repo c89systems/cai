@@ -23,5 +23,4 @@ settings occurs at a safe work boundary. [Terminal](terminal.md)
 Embedder-provided storage can retain history and runtime state. Compaction
 reduces the context sent for future turns. Execution records describe observed
 work for history, UI and export. See the public `agent_runtime.h`,
-`execution.h` and `handover.h` headers. [Sessions](sessions.md) ·
-[Session journals](journal.md)
+`execution.h` and `handover.h` headers. [Sessions and history](sessions.md)

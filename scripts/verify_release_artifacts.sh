@@ -1138,7 +1138,7 @@ verify_application_sdk() {
       include/cai/app_server.h include/cai/app_types.h \
       lib/libcai_app_server.a lib/libcai_app_server.so \
       lib/pkgconfig/cai-app-server.pc lib/cmake/cai_app_server/cai_app_server-config.cmake \
-      share/cai_app_server/dependencies.json share/doc/libcai_app_server/application-server.md; do
+      share/cai_app_server/dependencies.json share/doc/libcai_app_server/embedding.md; do
     require_file "$root_dir/$path"
   done
 }

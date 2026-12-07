@@ -3,7 +3,7 @@
 The agent runtime combines enabled file tools, managed terminal commands,
 MCP, provider-hosted capabilities and optional native or loadable tools.
 Use `/tools` to inspect the active inventory. Capabilities depend on the
-agent definition and provider. [MCP](mcp.md) · [Plugins](plugins.md) · [Patch tool](patch-tool.md)
+agent definition and provider. [MCP](mcp.md) · [Plugins](plugins.md) · [Patch tool](#apply-patch)
 
 ## Tool policy
 
@@ -38,3 +38,9 @@ running while later calls execute.
 C hosts can register tools through the core SDK. The public tool headers
 define input/output ownership, cancellation and limits. `cai/display.h`
 provides tool presentation for a host that wants it.
+
+## Apply patch
+
+The patch tool locates edits by context and respects the active file access
+policy. Provide enough surrounding text to identify the destination. If a
+patch fails, read the current file before revising it.

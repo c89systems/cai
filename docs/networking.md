@@ -13,4 +13,4 @@ printf 'Summarize the failing tests
 
 Workspace events describe activity and can be consumed independently of the
 terminal. The generated configuration lists addresses and network settings.
-Use a listener scope appropriate to who may submit prompts. [Networking ownership](network-prompt-events.md)
+Use a listener scope appropriate to who may submit prompts. [Workspace ownership](workspace-server.md)

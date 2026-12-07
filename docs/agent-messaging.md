@@ -2,7 +2,7 @@
 
 Messaging lets agents submit text to named queues. The receiving workspace
 owns acceptance, approval and delivery. A delivered message enters the same
-input lifecycle as other accepted work. [Input queues](remote-input-queue.md)
+input lifecycle as other accepted work. [Input queues](workspace-server.md#input-and-command-lifecycle)
 
 Incoming messages normally wait for operator approval and can be edited
 before acceptance. Autoqueue is an explicit option. Use `/queue` to inspect

@@ -24,7 +24,7 @@ group (DTG). Use `--utc` for UTC timestamps.
 Enter submits ordinary input. Alt-Enter can steer active work at a response
 boundary. The terminal shows queued input and supports editing it with Alt-E.
 Escape stops active work and pauses an active goal. Alt-Q saves an unsent
-draft before detaching when prompt recall is available. [Queue ownership](remote-input-queue.md)
+draft before detaching when prompt recall is available. [Queue ownership](workspace-server.md#input-and-command-lifecycle)
 
 `/revert_last` stops an active turn and removes the newest editable prompt
 and its turn from session history. The original prompt returns to the editor
@@ -45,5 +45,4 @@ shell. `/shell_context` controls sharing for pipe commands.
 answer to stdout. A workspace can also be controlled by an existing owner
 through a batch attachment. `/quit` detaches and lets accepted work drain
 where appropriate. `/quit now` requests immediate exit. A persistent owner
-can survive its attachments. [Batch](workspace-batch.md) ·
-[Terminal attachment](terminal-attachment.md)
+can survive its attachments. [Workspace ownership](workspace-server.md)

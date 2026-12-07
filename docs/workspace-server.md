@@ -1,40 +1,35 @@
 # Workspace ownership and attachments
 
-A workspace owner runs the active session and holds authority over its runtime,
-accepted input and stores. Frontends attach through the workspace Unix socket.
-A saved session has a durable ID. An active session binding also has a
-connection-visible epoch, so stale requests cannot silently act on a new session.
-[Application server](application-server.md) · [Application client](application-client.md)
+A workspace owner runs one active session and coordinates its state, input and
+tools. Terminal, browser and SDK frontends attach to that owner. The terminal
+and batch executable discover or launch an owner. An explicit headless owner
+can keep running after clients detach. The owner restores the selected session
+before it accepts work. [Embedding](embedding.md)
 
-## Lifecycle and control
+## Input and command lifecycle
 
-The executable can discover an owner or start one when needed. Owners restore
-the selected session before announcing readiness. A persistent owner can run
-without attachments. Terminal control and shared input permissions are
-negotiated by the owner. Drafts remain in their respective frontends.
-[Process handoff](workspace-process.md) · [Terminal attachment](terminal-attachment.md)
+Drafts belong to each frontend. Admitted prompts and commands have stable IDs
+in the owner's queue. The owner controls approval, cancellation, retry and
+execution order. Ordinary turns begin at a whole-turn boundary. Steering can
+join an active turn at an input boundary. A producer submitting work can report
+that its delivery has settled before the item becomes eligible.
 
-## Browser frontend
+The typed socket protocol carries separate observations for receipts, status,
+catalogs, transcript, prompt recall and shell interaction. A session switch
+changes the binding epoch so an earlier request cannot act on the newly
+selected session. Commands settle with their own identities. The batch adapter
+uses those identities to wait for its own submitted work and write its result.
+[Terminal commands](terminal.md) · [Session history](sessions.md)
 
-`cai --web` enables the loopback Web UI. `cai --headless --web` runs it
-without a local terminal. `/webui` shows the URL or listener status.
-The browser shares the workspace session, queue and transcript.
-`/browser_shell on` enables browser PTYs for the owner.
-`/browser_shell off` closes them and disables access.
-[Terminal and browser](terminal.md)
+## Terminal and browser
 
-## Protocol surfaces
+The terminal can hand control to an interactive shell or pager. Private shell
+output stays with the attachment. For shared shell work, live observers can
+follow output and later attachments can recover the recorded tail.
+[Shell commands and handoff](terminal.md#shell-commands-and-handoff)
 
-The core C transport provides framed CBOR and nonblocking socket I/O.
-Use the typed client for application messages. The public headers define
-call and callback contracts. The guides below describe the role of each
-channel.
-
-- [Startup requirements](workspace-wire-claims.md) check owner compatibility.
-- [Queue](workspace-wire-queue.md) and [producer settlement](workspace-producer-delivery.md) carry input and receipts.
-- [Status](workspace-wire-status.md) and [catalogs](workspace-wire-catalog.md) provide presentation metadata.
-- [Transcript](workspace-wire-transcript.md) and [prompt recall](workspace-wire-history.md) provide distinct history views.
-- [PTY transport](workspace-wire-shell.md) and [live shell output](workspace-live-output.md) carry shell interaction and output.
-
-[Workspace commands](workspace-commands.md) · [Batch attachments](workspace-batch.md) ·
-[Networking](networking.md)
+`cai --web` enables the loopback Web UI. `cai --headless --web` runs it without
+a local terminal. `/webui` reports its address or status. Web clients share the
+owner's session, queue and transcript. `/browser_shell` reports interactive browser
+shell status. Use `/browser_shell on` and `/browser_shell off` to change it.
+[Network prompts and events](networking.md)

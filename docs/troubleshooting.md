@@ -8,6 +8,6 @@
 - If an attachment cannot control input, check its role and the active
   workspace owner. [Workspace architecture](workspace-server.md)
 - If work is queued, inspect the unfinished turn, pending approval or
-  foreground command. [Input queues](remote-input-queue.md)
+  foreground command. [Input queues](workspace-server.md#input-and-command-lifecycle)
 - Use a session export when sharing a reproducible history or comparing
   what was sent with what was presented. [Session export](sessions.md#export-and-import)

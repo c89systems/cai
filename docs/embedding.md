@@ -1,42 +1,34 @@
-# Embedding the CAI application
+# Embedding the application
 
-Use `libcai_app` to run the application in a host process. Use the standalone
-server SDK when the host owns a backend and provides its own interface. Use
-the client SDK when an owner already exists. [Server](application-server.md) ·
-[Client](application-client.md)
+Use `libcai` directly to control inference and agent state in your own process.
+Use the application libraries when you want CAI's workspace, stored agents,
+authentication and session lifecycle. [C SDK](c-sdk.md) · [Runnable C and Lua examples](../README.md)
 
-## Synchronous application receiver
+| Library | Header | pkg-config module | Responsibility |
+| --- | --- | --- | --- |
+| `libcai_app` | `cai/app.h` | `cai-app` | Interactive terminal, batch and maintenance entry points |
+| `libcai_app_server` | `cai/app_server.h` | `cai-app-server` | Workspace owner, runtime, queues and storage |
+| `libcai_app_client` | `cai/app_client.h` | `cai-app-client` | Typed connection to an existing owner |
 
-Include `cai/app.h` and initialize a `cai_app_config` before opening the
-receiver. Pass arguments without the program name. Interactive runs use the
-host's terminal and compose a workspace owner with a socket frontend. Batch
-runs and [maintenance utilities](application-utilities.md) also use the
-application receiver. Give an interactive run exclusive use of its terminal.
+## Application facade
 
-The host can set application identity, paths, configuration overrides, a
-logger, and optional startup text. The receiver captures the directory and
-environment for its own use. Settings and arguments are per instance.
-[Configuration](configuration.md)
+Initialize `cai_app_config` and pass arguments without the executable name.
+The host can supply paths, overrides, a logger, startup text and native tools.
+Interactive invocations need exclusive use of the terminal. Batch invocation
+submits input through the ordinary workspace queue. Help, login, publication,
+listing and offline export use the maintenance path without starting inference.
+[Configuration](configuration.md) · [Storing credentials](providers.md#credential-storage)
 
-## Observing and controlling a run
+## Owner and custom frontend
 
-Embedding hosts can observe status and submit controls through the app or
-owner API. Callbacks run in the context specified by the public interface.
-Use asynchronous start, STOP and join for a controller that must coexist
-with another event loop. The public headers define ownership, threading and
-callback rules.
+Open and start the server with per-instance settings. Wait until it is ready,
+then attach the client and drive `prepare` and `pump` from your event loop.
+The client receives typed receipts and events. Your host owns draft editing
+and display. Use STOP and join to settle the owner lifecycle. The public
+headers define ownership, callback lifetimes and threading.
+[Workspace ownership](workspace-server.md)
 
-For native tools, register the host's tools through the configuration callback.
-For loadable tools, use the [plugin interface](plugins.md). See [Lua](lua.md)
-for the corresponding binding, and [examples](https://github.com/c89systems/cai/blob/trunk/examples/README.md) for host programs.
-
-## Shared services
-
-[Messaging](agent-messaging.md) exchanges input between sessions.
-[Kanban](kanban.md) can be embedded separately from the terminal.
-[Context](context.md) provides shared documents and attachments.
-
-## Darwin port assessment
-
-Darwin SDK compilation and runtime verification are separate. See the
-[development guide](development.md) for target and release workflows.
+Standalone builds can select `CAI_BUILD_APP_SERVER` or `CAI_BUILD_APP_CLIENT`
+and disable `CAI_BUILD_APP` and `CAI_BUILD_CLI`. Install the corresponding SDK
+component with the core library. The Lua facades expose the same owner,
+client and application roles. [Lua SDK](lua.md) · [Supported builds](development.md)

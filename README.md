@@ -24,6 +24,12 @@ cai --login
 cai --yes -C /path/to/project
 ```
 
+Managed SIWC and Codex-compatible logins stay in encrypted Pouch. Starting a
+session reads tokens into memory and refresh writes back to the same store.
+Restricted managed commands on Linux require system Bubblewrap.
+[Credential storage](docs/providers.md#credential-storage) ·
+[Execution policy](docs/configuration.md#execution-policy)
+
 Reusing Codex authentication, including its `auth.json`, in an independent
 client falls outside OpenAI's official support. Continued availability is
 uncertain, and users who choose CAI's `chatgpt` provider assume that risk.
@@ -195,7 +201,7 @@ For a custom frontend, open the backend with `cai_app_server_open` and
 `cai_app_server_start`, wait for readiness, then connect with
 `cai_app_client_open`. Drive `cai_app_client_prepare` and
 `cai_app_client_pump` from your event loop. The corresponding pkg-config
-modules are `cai-app-server` and `cai-app-client`. [Owner](docs/application-server.md) · [Client](docs/application-client.md)
+modules are `cai-app-server` and `cai-app-client`. [Embedding guide](docs/embedding.md#owner-and-custom-frontend)
 
 ## Use the SDK from Lua
 
