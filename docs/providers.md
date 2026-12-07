@@ -47,6 +47,10 @@ the streaming Responses API. OpenAI's SIWC preview limits hosted features,
 including image generation and Responses tool search.
 [SIWC preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 
+SIWC uses your ChatGPT plan or credits. Its statusline and `/status` omit API
+price estimates. OpenAI directs SIWC users to ChatGPT settings for plan usage
+and app limits. [ChatGPT Usage](https://chatgpt.com/settings/usage)
+
 | Provider | Authentication |
 | --- | --- |
 | SIWC (`siwc`) | Sign in with ChatGPT for eligible plans |

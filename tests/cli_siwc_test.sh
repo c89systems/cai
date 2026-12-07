@@ -107,6 +107,19 @@ jq -se 'length == 4 and .[3].grant_type == "refresh_token"
 jq -se 'length == 4 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
   "$root/responses.jsonl" >/dev/null
 
+terminal_start
+wait_for has "$term/message" 'fixture-model'
+absent "$term/message" 'cost '
+absent "$term/message" 'crd '
+send '/status\r'
+expect_table 1 Provider
+expect_table 2 siwc
+expect 'Use /tools for the full inventory.'
+absent "$term/feed" 'Cost estimate'
+absent "$term/feed" 'Weekly limit'
+absent "$term/feed" 'Credits left'
+terminal_close
+
 cat >"$root/bin/inspect-edit" <<'SH'
 #!/bin/sh
 set -eu

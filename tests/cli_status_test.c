@@ -528,6 +528,12 @@ int main(int argc, char **argv) {
                        CAI_SAFETY_BUFFERING_UNREPORTED, 0);
   failures += check(strcmp(status.usage, "cost ?$") == 0,
                     "unknown API cost placeholder");
+  cai_cli_status_build(&status, "gpt-6-luna", "medium", NULL, 20.0, 1, NULL,
+                       1.25, 0.50, "siwc", NULL, &goal,
+                       CAI_SAFETY_BUFFERING_UNREPORTED, 0);
+  failures += check(status.count == 3U && status.usage[0] == '\0' &&
+                        status.credits[0] == '\0',
+                    "SIWC omits API cost and unavailable plan figures");
   cai_cli_status_build(&status, "zai-org/GLM-5.3-Flash", "medium", NULL, 0.0, 0,
                        NULL, 0.0, 1.25, "berget", NULL, &goal,
                        CAI_SAFETY_BUFFERING_UNREPORTED, 0);
@@ -584,6 +590,15 @@ int main(int argc, char **argv) {
           strstr(markdown, "| Cost estimate | $1.2500 USD |") != NULL &&
           strstr(markdown, "Weekly limit") == NULL,
       "API provider status rows");
+  metrics.session_usage.estimated_spend_eur = 0.50;
+  failures += check(cai_cli_status_markdown(markdown, sizeof(markdown), "cai",
+                                            "gpt-6-luna", "medium", "siwc",
+                                            &metrics, NULL, NULL) == 0 &&
+                        strstr(markdown, "| Provider | siwc |") != NULL &&
+                        strstr(markdown, "Cost estimate") == NULL &&
+                        strstr(markdown, "Weekly limit") == NULL &&
+                        strstr(markdown, "Credits left") == NULL,
+                    "SIWC status omits API cost and unavailable plan figures");
   memset(&metrics, 0, sizeof(metrics));
   failures +=
       check(cai_cli_turn_status_message(turn_message, sizeof(turn_message), "",

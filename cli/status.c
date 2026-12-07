@@ -437,7 +437,7 @@ void cai_cli_status_build(
   }
   status->count = 0U;
   status->usage[0] = '\0';
-  if (quota == NULL) {
+  if (quota == NULL && (provider == NULL || strcmp(provider, "siwc") != 0)) {
     if (provider != NULL && strcmp(provider, "berget") == 0) {
       if (estimated_spend_eur > 0.0) {
         snprintf(status->usage, sizeof(status->usage), "cost ~€%.4f",
@@ -633,12 +633,13 @@ int cai_cli_status_markdown(char *out, size_t capacity,
   char safe_provider[32];
   char value[160];
   size_t used;
-  int written;
+  int written, show_api_cost;
   size_t i;
   if (out == NULL || capacity == 0U || model == NULL || effort == NULL ||
       program_name == NULL || provider == NULL) {
     return -1;
   }
+  show_api_cost = strcmp(provider, "siwc") != 0;
   written = snprintf(out, capacity,
                      "## Status\n\n| Metric | Value |\n| --- | --- |\n");
   if (written < 0 || (size_t)written >= capacity) {
@@ -685,14 +686,16 @@ int cai_cli_status_markdown(char *out, size_t capacity,
         return -1;
     }
   }
-  if (metrics != NULL && metrics->session_usage.estimated_spend_usd > 0.0) {
+  if (show_api_cost && metrics != NULL &&
+      metrics->session_usage.estimated_spend_usd > 0.0) {
     snprintf(value, sizeof(value), "$%.4f USD%s",
              metrics->session_usage.estimated_spend_usd,
              quota != NULL ? " (API equivalent)" : "");
     if (cai_cli_table_row(out, capacity, &used, "Cost estimate", value) != 0)
       return -1;
   }
-  if (metrics != NULL && metrics->session_usage.estimated_spend_eur > 0.0) {
+  if (show_api_cost && metrics != NULL &&
+      metrics->session_usage.estimated_spend_eur > 0.0) {
     snprintf(value, sizeof(value), "€%.4f EUR",
              metrics->session_usage.estimated_spend_eur);
     if (cai_cli_table_row(out, capacity, &used, "Cost estimate", value) != 0)
