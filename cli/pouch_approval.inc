@@ -79,6 +79,19 @@ int cai_cli_pouch_workspace_approval(cai_cli_pouch *pouch,
   free(approval);
   return rc;
 }
+int cai_cli_pouch_require_workspace_approval(cai_cli_pouch *pouch,
+                                             const char *workspace, char *root,
+                                             size_t capacity, cai_error *error) {
+  int rc = cai_cli_pouch_workspace_approval(pouch, workspace, root, capacity,
+                                            error);
+  if (rc == CAI_OK && root[0] == '\0')
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "Workspace is not approved. Use -y/--yes (or --force) to approve "
+        "this directory and its subdirectories, or -k/--insecure to bypass "
+        "approval for this invocation without saving it.");
+  return rc;
+}
 int cai_cli_pouch_approve_workspace(cai_cli_pouch *pouch, const char *workspace,
                                     const char *session_id, cai_error *error) {
   workspace_approval *approval = calloc(1U, sizeof(*approval));

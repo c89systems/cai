@@ -9,6 +9,7 @@
 #include "process.h"
 #include "run_frontend.h"
 #include "spawn.h"
+#include "stores.h"
 #include "theme.h"
 #include "workspace_claims.h"
 #include <cai/environment.h>
@@ -31,6 +32,7 @@ struct cai_cli_attach_boot {
   const void *context;
   int argc;
   const char *const *argv;
+  const cai_error *launch_error;
   cai_workspace_discovery *query;
   cai_cli_spawn *child;
   cai_app_client_config target;
@@ -69,6 +71,11 @@ static int discover(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
 static int launch(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
   const char **arguments;
   int i, rc;
+  if (s->launch_error != NULL)
+    return cai_cli_error(error, s->launch_error->code,
+                         s->launch_error->message != NULL
+                             ? s->launch_error->message
+                             : cai_status_string(s->launch_error->code));
   arguments = calloc((size_t)s->argc + 1U, sizeof(*arguments));
   if (arguments == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM,
@@ -162,6 +169,33 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
   }
   return CAI_OK;
 }
+
+/** When local startup is blocked, the only path into the editor is an
+ * identity-verified attachment to an owner that is already running. */
+static int await_existing(cai_cli_attach_boot *s, cai_error *error) {
+  cai_app_client_config target;
+  int ready = 0, rc;
+  for (;;) {
+    struct pollfd fd;
+    uint64_t deadline, now;
+    int timeout;
+    rc = pump(s, now_ms(), &target, &ready, error);
+    if (rc != CAI_OK || ready)
+      return rc;
+    rc = prepare(s, &fd, &deadline, error);
+    if (rc != CAI_OK)
+      return rc;
+    if (fd.fd < 0 && deadline == 0U)
+      return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                           "workspace probe has no pending work");
+    now = now_ms();
+    timeout = deadline == 0U ? -1 : (deadline > now ? (int)(deadline - now) : 0);
+    if (poll(&fd, 1U, timeout) < 0 && errno != EINTR)
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "wait for existing workspace owner");
+  }
+}
+
 int cai_cli_attach_boot_open(const cai_cli_options *options,
                              cai_cli_spawn_entry_fn entry, const void *context,
                              int argc, const char *const *argv,
@@ -233,6 +267,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
   cai_cli_workspace_claims requirements = {0};
   cai_app_client_config target;
   cai_cli_attach_boot *startup = NULL;
+  cai_error launch_error;
   owner_launch launch;
   int rc;
   *exit_code = 1;
@@ -249,6 +284,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     return rc == 0 ? CAI_OK : CAI_ERR_INVALID;
   }
   rc = cai_config_environment(configuration, &environment, error);
+  cai_error_init(&launch_error);
   options.environment = environment;
   options.diagnostic_presented = diagnostic_presented;
   if (rc == CAI_OK && options.temporary) {
@@ -272,6 +308,9 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     }
     goto done;
   }
+  if (rc == CAI_OK && !cai_cli_batch_mode(&options))
+    (void)cai_cli_store_check_workspace_approval(configuration, &options,
+                                                 &launch_error);
   /* A fresh child constructs its own app/client. Never fork with bootstrap
    * liblockdc maintenance or lease-renewal workers still alive. */
   cai_cli_agent_configuration_detach(configuration);
@@ -288,6 +327,10 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     rc = cai_cli_attach_boot_open(&options, child_owner, &launch, argc - 1,
                                   (const char *const *)(argv + 1), &startup,
                                   error);
+  if (rc == CAI_OK && launch_error.code != CAI_OK) {
+    startup->launch_error = &launch_error;
+    rc = await_existing(startup, error);
+  }
   if (rc != CAI_OK)
     goto done;
   cai_app_client_config_init(&target);
@@ -302,6 +345,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
                                   exit_code, error);
 done:
   cai_cli_attach_boot_close(startup);
+  cai_error_cleanup(&launch_error);
   cai_cli_workspace_claims_cleanup(&requirements);
   cai_environment_close(environment);
   cai_config_close(configuration);

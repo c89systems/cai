@@ -100,16 +100,36 @@ wait_for test ! -e "$publication"
 exec {first_input}>&-
 exec {second_input}>&-
 
-# Quiet-owner startup failures are rendered once in the terminal. They must
-# still fail the executable, without duplicating the error as raw JSON.
+# Denial is an invocation error before the terminal editor owns the TTY.
 export CAI_TEST_REQUIRE_APPROVAL=1
 base=("$cli" -p custom --endpoint "$endpoint" -m gpt-5.6-luna --no-terminal --no-image-generation --no-mcp -C "$root/other" --runtime-dir "$runtime_root")
 terminal_launch
 wait_for test -f "$term/status"
 wait "$terminal_pid" || true
 terminal_pid=
-contains "$term/feed" 'Workspace is not approved.'
-[[ $(grep -c 'Workspace is not approved.' "$term/feed") == 1 ]]
-[[ ! -s "$term/stderr" ]]
+contains "$term/stderr" 'Workspace is not approved.'
+[[ $(grep -c 'Workspace is not approved.' "$term/stderr") == 1 ]]
+[[ ! -s "$term/raw" ]]
 [[ $(cat "$term/status") != 0 ]]
+[[ $(requests) == 2 ]]
+
+# The same workspace may still be attached when a verified owner has already
+# started with a one-time bypass.
+terminal_start -k
+first_term=$term first_pid=$terminal_pid first_event=$terminal_event_fd
+extra_terminal_pid=$first_pid
+exec {first_input}>&7
+terminal_start
+terminal_close
+term=$first_term terminal_pid=$first_pid terminal_event_fd=$first_event
+extra_terminal_pid=
+terminal_events=1
+exec 7>&$first_input
+terminal_close
+exec {first_input}>&-
+
+terminal_start -y
+terminal_close
+terminal_start
+terminal_close
 [[ $(requests) == 2 ]]

@@ -116,6 +116,9 @@ void cai_cli_pouch_close(cai_cli_pouch *pouch);
 int cai_cli_pouch_workspace_approval(cai_cli_pouch *pouch,
                                      const char *workspace, char *root,
                                      size_t capacity, cai_error *error);
+int cai_cli_pouch_require_workspace_approval(cai_cli_pouch *pouch,
+                                             const char *workspace, char *root,
+                                             size_t capacity, cai_error *error);
 int cai_cli_pouch_approve_workspace(cai_cli_pouch *pouch, const char *workspace,
                                     const char *session_id, cai_error *error);
 /* Read committed history without acquiring writable runtime ownership. */

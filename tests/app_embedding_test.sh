@@ -16,6 +16,12 @@ plan '{"plan":["CLI MODEL"]}'
 run -Nni 'forwarded options' -m forwarded-model; ok
 tail -1 "$root/peer/requests.jsonl" >"$root/request"
 json "$root/request" '.model == "forwarded-model"'
+CAI_TEST_REQUIRE_APPROVAL=1 terminal_launch -N
+wait_for test -s "$term/status"
+wait "$terminal_pid" || true
+terminal_pid=
+[[ $(cat "$term/status") != 0 && ! -s "$term/raw" ]]
+contains "$term/stderr" 'Workspace is not approved.'
 terminal_start -N
 contains "$term/raw" EMBEDDED_STARTUP_BANNER
 [[ $(grep -o EMBEDDED_STARTUP_BANNER "$term/raw" | wc -l) == 1 ]]

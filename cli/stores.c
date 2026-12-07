@@ -1,7 +1,47 @@
+#define _XOPEN_SOURCE 700
 #include "stores.h"
+#include "pouch.h"
 #include "pouch_stream.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+int cai_cli_store_check_workspace_approval(cai_config *config,
+                                           const cai_cli_options *options,
+                                           cai_error *error) {
+  cai_cli_pouch *pouch;
+  cai_cli_options *selected;
+  char *workspace, *approved;
+  int rc = CAI_OK;
+  if (options->insecure || options->force || options->server != NULL)
+    return CAI_OK;
+  workspace = realpath(options->directory, NULL);
+  if (workspace == NULL)
+    return cai_cli_error(error, CAI_ERR_INVALID, "cannot resolve workspace");
+  pouch = calloc(1U, sizeof(*pouch));
+  selected = malloc(sizeof(*selected));
+  approved = malloc(PATH_MAX);
+  if (pouch == NULL || selected == NULL || approved == NULL)
+    rc = cai_cli_error(error, CAI_ERR_NOMEM, "allocate workspace approval check");
+  if (rc == CAI_OK) {
+    *selected = *options;
+    if (!options->temporary)
+      rc = cai_cli_store_options(config, options, options->sessions_store,
+                                 selected, error);
+  }
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_open_options(pouch, selected, NULL, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_require_workspace_approval(pouch, workspace, approved,
+                                                 PATH_MAX, error);
+  if (pouch != NULL && pouch->sessions != NULL)
+    cai_cli_pouch_close(pouch);
+  free(approved);
+  free(selected);
+  free(pouch);
+  free(workspace);
+  return rc;
+}
 
 int cai_cli_stores_resolve(cai_config *config, cai_error *error) {
   size_t i;

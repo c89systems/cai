@@ -7,6 +7,7 @@
 #include "existing_frontend.h"
 #include "frontend.h"
 #include "log.h"
+#include "stores.h"
 #include "theme.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -182,6 +183,12 @@ int cai_cli_run_frontend(const cai_app_config *application,
     }
   }
   r->prepared.options = r->options;
+  if (!cai_cli_batch_mode(&r->options)) {
+    rc = cai_cli_store_check_workspace_approval(r->configuration,
+                                                &r->options, error);
+    if (rc != CAI_OK)
+      goto done;
+  }
   if (r->options.server != NULL) {
     rc = cai_cli_existing_frontend(application, bridge, &r->options,
                                    r->configuration, exit_code, error);

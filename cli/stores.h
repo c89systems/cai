@@ -9,4 +9,8 @@ int cai_cli_stores_resolve(cai_config *config, cai_error *error);
 int cai_cli_store_options(cai_config *config, const cai_cli_options *defaults,
                           const char *name, cai_cli_options *out,
                           cai_error *error);
+/** Check the selected session store before opening a local terminal editor.
+ * The owner checks approval again before opening a runtime. */
+int cai_cli_store_check_workspace_approval(cai_config *, const cai_cli_options *,
+                                           cai_error *);
 #endif

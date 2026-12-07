@@ -5206,19 +5206,10 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
       state->workspace_approval_pending = 1;
       rc = CAI_OK;
     } else
-      rc = cai_cli_pouch_workspace_approval(
+      rc = cai_cli_pouch_require_workspace_approval(
           &state->pouch, state->workspace, state->workspace_approval_root,
           sizeof(state->workspace_approval_root), &error);
     if (rc != CAI_OK) {
-      cli_print_error(state, "read workspace approval", &error);
-      goto cleanup;
-    }
-    if (state->workspace_approval_root[0] == '\0') {
-      cai_cli_error(
-          &error, CAI_ERR_INVALID,
-          "Workspace is not approved. Use -y/--yes (or --force) to approve "
-          "this directory and its subdirectories, or -k/--insecure to bypass "
-          "approval for this invocation without saving it.");
       cli_print_error(state, "workspace approval", &error);
       goto cleanup;
     }
