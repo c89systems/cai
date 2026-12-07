@@ -62,7 +62,11 @@ peer_start() {
   # Network capabilities must be explicitly pointed at the local fixture.
   base=("$cli" -p custom --endpoint "$endpoint" -m gpt-5.6-luna --no-terminal --no-image-generation --no-mcp)
   # These fixtures create and control their instruction trees explicitly.
-  [[ "${CAI_TEST_REQUIRE_APPROVAL:-0}" == 1 ]] || base+=(--insecure)
+  if [[ "${CAI_TEST_REQUIRE_APPROVAL:-0}" == 1 ]]; then
+    unset CAI_API_KEY
+  else
+    base+=(--insecure)
+  fi
   base+=(-C "$work")
 }
 plan() {

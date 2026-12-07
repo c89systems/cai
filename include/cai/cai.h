@@ -1681,6 +1681,10 @@ void cai_string_destroy(char *value);
 /** Open a cai client. */
 int cai_client_open(const cai_client_config *config, cai_client **out,
                     cai_error *error);
+/** Open an explicit endpoint without a bearer token. Does not read an API
+ * key from the environment. The configuration must omit auth and api_key. */
+int cai_client_open_anonymous(const cai_client_config *, cai_client **,
+                              cai_error *);
 /** Open with an OAuth receiver that supplies credentials on the first
  * request. The receiver can report a missing login before any HTTP request. */
 int cai_client_open_deferred_auth(const cai_client_config *, cai_client **,

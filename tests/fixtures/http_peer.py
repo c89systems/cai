@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Loopback provider wire fixture. Plans are supplied by shell/compiled tests."""
+import base64
+import hashlib
 import http.server
 import json
 from pathlib import Path
 import sys
+import ssl
+import struct
 import time
 import traceback
 
@@ -16,6 +20,8 @@ class Peer(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.headers.get('Upgrade', '').lower() == 'websocket':
+            return self.websocket()
         config = json.loads((root / 'config.json').read_text())
         with (root / 'gets').open('a') as output:
             output.write(self.path + '\n')
@@ -38,6 +44,47 @@ class Peer(http.server.BaseHTTPRequestHandler):
     def event(self, kind, **values):
         value = dict(type=kind, **values)
         self.wfile.write(('event: ' + kind + '\ndata: ' + json.dumps(value) + '\n\n').encode())
+        self.wfile.flush()
+
+    def websocket(self):
+        self.protocol_version = 'HTTP/1.1'
+        self.close_connection = True
+        self.connection.settimeout(5)
+        key = self.headers['Sec-WebSocket-Key']
+        accept = base64.b64encode(hashlib.sha1(
+            (key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()
+        ).digest()).decode()
+        self.send_response(101)
+        self.send_header('Upgrade', 'websocket')
+        self.send_header('Connection', 'Upgrade')
+        self.send_header('Sec-WebSocket-Accept', accept)
+        self.end_headers()
+        fragments = []
+        while True:
+            first, size = self.rfile.read(2)
+            size &= 127
+            if size == 126:
+                size = struct.unpack('!H', self.rfile.read(2))[0]
+            if size == 127:
+                size = struct.unpack('!Q', self.rfile.read(8))[0]
+            if size > 1024 * 1024:
+                raise ValueError('oversized fixture WebSocket frame')
+            mask = self.rfile.read(4)
+            fragments.append(bytes(byte ^ mask[index % 4]
+                                   for index, byte in enumerate(self.rfile.read(size))))
+            if first & 128:
+                break
+        with (root / 'websocket.jsonl').open('a') as output:
+            print(json.dumps(dict(path=self.path,
+                                  authorization=self.headers.get('Authorization'),
+                                  request=json.loads(b''.join(fragments)))), file=output)
+        for event in (
+            dict(type='response.output_text.delta', delta='WS fixture reply'),
+            dict(type='response.completed', response=dict(id='resp_ws_fixture',
+                status='completed', output=[]))
+        ):
+            payload = json.dumps(event).encode()
+            self.wfile.write(bytes([0x81, len(payload)]) + payload)
         self.wfile.flush()
 
     def do_POST(self):
@@ -304,11 +351,24 @@ class Peer(http.server.BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(response).encode())
 
 class Server(http.server.ThreadingHTTPServer):
+    def shutdown_request(self, request):
+        if isinstance(request, ssl.SSLSocket):
+            request.settimeout(1)
+            try:
+                request = request.unwrap()
+            except OSError:
+                pass
+        super().shutdown_request(request)
+
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
             traceback.print_exc()
 
 server = Server(('127.0.0.1', 0), Peer)
+if (root / 'server.crt').exists():
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(root / 'server.crt', root / 'server.key')
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
 server.sequence = 0
 (root / 'port').write_text(str(server.server_port))
 try:

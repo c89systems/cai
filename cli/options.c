@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static void cai_cli_option_error(cai_cli_options *options, const char *format,
                                  ...) {
@@ -345,6 +346,7 @@ static int cli_read_options(int argc, char *const *argv,
     if (strcmp(flag, "--insecure") == 0 || strcmp(flag, "-k") == 0 ||
         strcmp(flag, "--no-insecure") == 0) {
       options->insecure = strcmp(flag, "--no-insecure") != 0;
+      options->insecure_transport = options->insecure;
       options->owner_explicit[CAI_CLI_OWNER_insecure] = 1U;
       continue;
     }
@@ -602,6 +604,7 @@ static int cli_read_options(int argc, char *const *argv,
           options->list_all = 1;
         else if (flag[j] == 'k') {
           options->insecure = 1;
+          options->insecure_transport = 1;
           options->owner_explicit[CAI_CLI_OWNER_insecure] = 1U;
         } else if (flag[j] == 'y') {
           options->yolo = 1;
@@ -1454,10 +1457,13 @@ int cai_cli_validate_provider(cai_cli_options *options) {
                            "custom provider requires --endpoint and --model\n");
       return -1;
     }
-    if (strncmp(options->endpoint, "https://", 8U) != 0 &&
-        strncmp(options->endpoint, "http://", 7U) != 0) {
-      cai_cli_option_error(options, "%s",
-                           "--endpoint must start with https:// or http://\n");
+    if (strncasecmp(options->endpoint, "https://", 8U) != 0 &&
+        strncasecmp(options->endpoint, "http://", 7U) != 0 &&
+        strncasecmp(options->endpoint, "wss://", 6U) != 0 &&
+        strncasecmp(options->endpoint, "ws://", 5U) != 0) {
+      cai_cli_option_error(
+          options, "%s",
+          "--endpoint requires http://, https://, ws://, or wss://\n");
       return -1;
     }
     if (options->api_key_env == NULL)

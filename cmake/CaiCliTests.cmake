@@ -900,6 +900,11 @@
     add_test(NAME cai_cli_provider_switch COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_provider_switch_test.sh"
       "$<TARGET_FILE:cai_cli_mock_fixture>")
+    add_test(NAME cai_cli_inference_transport COMMAND bash
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_inference_transport_test.sh"
+      "$<TARGET_FILE:cai_cli>")
+    set_tests_properties(cai_cli_inference_transport PROPERTIES
+      TIMEOUT 45 LABELS "cli;local;offline")
     set_tests_properties(cai_cli_siwc cai_cli_provider_switch PROPERTIES
       TIMEOUT 60 LABELS "cli;local;offline"
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")

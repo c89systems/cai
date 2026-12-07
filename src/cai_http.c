@@ -449,6 +449,8 @@ int cai_append_bearer_header(cai_client *client, struct curl_slist **headers,
     }
     key = fresh_token;
   }
+  if (key == NULL)
+    return CAI_OK;
   prefix_len = sizeof(prefix) - 1U;
   key_len = strlen(key);
   header = (char *)cai_alloc(&CAI_CLIENT_IMPL(client)->allocator,

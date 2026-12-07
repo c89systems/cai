@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -2540,12 +2541,12 @@ static int cai_ws_url_from_http_url(const cai_allocator *allocator,
     return cai_set_error(error, CAI_ERR_NOMEM,
                          "failed to allocate websocket URL");
   }
-  if (strncmp(url, "https://", 8U) == 0) {
+  if (strncasecmp(url, "https://", 8U) == 0) {
     url[0] = 'w';
     url[1] = 's';
     url[2] = 's';
     memmove(url + 3, url + 5, strlen(url + 5) + 1U);
-  } else if (strncmp(url, "http://", 7U) == 0) {
+  } else if (strncasecmp(url, "http://", 7U) == 0) {
     url[0] = 'w';
     url[1] = 's';
     memmove(url + 2, url + 4, strlen(url + 4) + 1U);
@@ -3246,6 +3247,9 @@ static int cai_client_should_use_responses_websocket(cai_client *client) {
   if (impl->responses_websocket_fallback_active) {
     return 0;
   }
+  if (strncasecmp(impl->base_url, "ws://", 5U) == 0 ||
+      strncasecmp(impl->base_url, "wss://", 6U) == 0)
+    return 1;
 #ifdef CAI_TESTING
   disable_websocket = getenv("CAI_TEST_DISABLE_RESPONSES_WEBSOCKET");
   if (disable_websocket != NULL && strcmp(disable_websocket, "1") == 0) {
@@ -3256,7 +3260,7 @@ static int cai_client_should_use_responses_websocket(cai_client *client) {
     return 1;
   }
 #endif
-  if (strncmp(impl->base_url, "http://", 7U) == 0 ||
+  if (strncasecmp(impl->base_url, "http://", 7U) == 0 ||
       strstr(impl->base_url, "127.0.0.1") != NULL ||
       strstr(impl->base_url, "localhost") != NULL) {
     return 0;

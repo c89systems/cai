@@ -54,6 +54,7 @@
 #include <cai/quota.h>
 #include <cai/session_store.h>
 #include <cai/workspace_server.h>
+#include <curl/curl.h>
 
 #include <errno.h>
 #include <limits.h>
@@ -62,6 +63,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -1770,6 +1772,68 @@ static cai_cli_pouch *cli_named_store(cli_state *state, const char *name,
   return &entry->pouch;
 }
 
+static int cli_model_endpoint_policy(const cai_cli_options *options,
+                                     cai_client_config *client, int *anonymous,
+                                     cai_error *error) {
+  const char *key_env = client->api_key_env != NULL && *client->api_key_env
+                            ? client->api_key_env
+                            : CAI_OPENAI_API_KEY_ENV;
+  const char *key = client->api_key != NULL && *client->api_key
+                        ? client->api_key
+                        : cai_environment_get(client->environment, key_env);
+  int has_credentials = client->chatgpt_auth != NULL || (key != NULL && *key);
+  int allow_insecure = options->insecure_transport;
+  CURLU *url;
+  char *scheme = NULL;
+  int plaintext, websocket, valid;
+
+  *anonymous = !has_credentials && strcmp(options->provider, "custom") == 0 &&
+               strcmp(key_env, options->default_api_key_env) == 0;
+  client->insecure_skip_verify = allow_insecure;
+  if (client->base_url == NULL)
+    return CAI_OK;
+  url = curl_url();
+  if (url == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate inference URL parser");
+  valid = curl_url_set(url, CURLUPART_URL, client->base_url,
+                       CURLU_DISALLOW_USER) == CURLUE_OK &&
+          curl_url_get(url, CURLUPART_SCHEME, &scheme, 0U) == CURLUE_OK;
+  curl_url_cleanup(url);
+  if (!valid)
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "invalid inference endpoint or credentials embedded in URL");
+  websocket = strcasecmp(scheme, "ws") == 0 || strcasecmp(scheme, "wss") == 0;
+  plaintext = strcasecmp(scheme, "http") == 0 || strcasecmp(scheme, "ws") == 0;
+  valid = websocket || plaintext || strcasecmp(scheme, "https") == 0;
+  curl_free(scheme);
+  if (!valid)
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "inference endpoint requires HTTP, HTTPS, WS, or WSS");
+  if (plaintext && has_credentials && !allow_insecure)
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "sending credentials over HTTP or WS requires -k/--insecure");
+  if (websocket) {
+    if (client->api_protocol != CAI_API_PROTOCOL_RESPONSES)
+      return cai_cli_error(
+          error, CAI_ERR_INVALID,
+          "WebSocket inference endpoints require the Responses protocol");
+    client->responses_websocket_fallback_disabled = 1;
+  }
+  return CAI_OK;
+}
+
+static int cli_model_client_open(const cai_client_config *config, int deferred,
+                                 int anonymous, cai_client **out,
+                                 cai_error *error) {
+  if (deferred)
+    return cai_client_open_deferred_auth(config, out, error);
+  if (anonymous)
+    return cai_client_open_anonymous(config, out, error);
+  return cai_client_open(config, out, error);
+}
+
 /** Construct future clients without changing the active session or queue.
  * Failures are returned to the caller; preparation cannot fail the host. */
 static int cli_agent_services_open(cli_state *state, cai_error *error) {
@@ -1781,7 +1845,7 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   int siwc = strcmp(state->options.provider, "siwc") == 0;
   int codex = strcmp(state->options.provider, "chatgpt") == 0;
   int uses_codex_auth = codex || (!state->options.review && state->options.mcp);
-  int deferred = 0, rc = CAI_OK;
+  int deferred = 0, anonymous = 0, rc = CAI_OK;
   const char *configured =
       cai_config_get(state->configuration, "client", "provider");
   int cross_provider =
@@ -1932,14 +1996,14 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     client_config.chatgpt_auth = &state->services->shared_siwc_auth;
     client_config.base_url = CAI_OPENAI_BASE_URL;
     client_config.api_protocol = CAI_API_PROTOCOL_RESPONSES;
-    client_config.insecure_skip_verify = 0;
     client_config.organization_id = NULL;
     client_config.project_id = NULL;
   }
-  rc = deferred
-           ? cai_client_open_deferred_auth(&client_config,
-                                           &state->services->client, error)
-           : cai_client_open(&client_config, &state->services->client, error);
+  rc = cli_model_endpoint_policy(&state->options, &client_config, &anonymous,
+                                 error);
+  if (rc == CAI_OK)
+    rc = cli_model_client_open(&client_config, deferred, anonymous,
+                               &state->services->client, error);
   if (rc != CAI_OK) {
     goto done;
   }
@@ -1955,10 +2019,8 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
     client_config.logger = state->services->model_log;
   }
-  rc = deferred ? cai_client_open_deferred_auth(
-                      &client_config, &state->services->model_client, error)
-                : cai_client_open(&client_config,
-                                  &state->services->model_client, error);
+  rc = cli_model_client_open(&client_config, deferred, anonymous,
+                             &state->services->model_client, error);
   if (rc != CAI_OK) {
     goto done;
   }

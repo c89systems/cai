@@ -75,8 +75,7 @@ static const cai_app_option session_options[] = {
      "Console replay turns (default 10; 0 none; -1 all)", 0, 0},
     {"--conversation-retention-days", '\0', CAI_APP_INTEGER, "N",
      "Whole session expiry since last update (default 30; 0 disables)", 0, 0},
-    {"--insecure", 'k', CAI_APP_FLAG, NULL,
-     "Bypass workspace approval for this run without saving approval", 0, 1}};
+};
 
 static const cai_app_option model_options[] = {
     {"--provider", 'p', CAI_APP_STRING, "NAME",
@@ -394,6 +393,10 @@ static const cai_app_option general_options[] = {
     {"--yes", '\0', CAI_APP_FLAG, NULL,
      "Approve the workspace and confirm replacements or temp cleanup", 0, 0},
     {"--force", 'f', CAI_APP_FLAG, NULL, "Alias for --yes", 0, 0},
+    {"--insecure", 'k', CAI_APP_FLAG, NULL,
+     "Allow credentials over HTTP/WS, skip TLS checks and bypass workspace "
+     "approval",
+     0, 1},
     {"--verbose", 'v', CAI_APP_COUNTER, NULL,
      "Print runtime events (repeat for sequences)", 1, 0},
     {"--help", 'h', CAI_APP_FLAG, NULL, "Show this help", 0, 0},

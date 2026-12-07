@@ -258,6 +258,7 @@ static int attachment_options(void) {
          strcmp(options.server, selector) != 0 ||
          cai_cli_instruction_at(&options, 0U) != text ||
          cai_cli_parse_options(5, b, &options) != 1 || !options.insecure ||
+         !options.insecure_transport ||
          strcmp(options.server, instruction) != 0 ||
          cai_cli_instruction_at(&options, 0U) != text ||
          cai_cli_parse_options(4, c, &options) != -1 ||

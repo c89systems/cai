@@ -201,6 +201,7 @@ cai_client_new_preset_review_agent
 cai_client_new_smith_agent
 cai_client_new_smith_review_agent
 cai_client_open
+cai_client_open_anonymous
 cai_client_open_deferred_auth
 cai_client_open_response_text_source
 cai_client_retrieve_conversation

@@ -48,7 +48,17 @@ including image generation and Responses tool search.
 | OpenAI | `OPENAI_API_KEY` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | Berget | `BERGET_API_KEY` |
-| Custom | An explicit endpoint and model, with `CAI_API_KEY` or the variable named by `--api-key-env` |
+| Custom | An explicit endpoint and model, with an optional `CAI_API_KEY` or a key named by `--api-key-env` |
+
+Custom inference can run anonymously when the default API key is unset.
+HTTP and WS accept anonymous requests. Use HTTPS or WSS when sending
+credentials. WebSocket endpoints use the Responses protocol.
+
+`-k` or `--insecure` allows credentials over HTTP or WS and turns off
+certificate verification for HTTPS and WSS inference. It also bypasses
+workspace approval for that invocation. The `[agent] insecure` setting
+controls workspace approval only. For a private CA, set
+`[client] ca_bundle_path` or `ca_path` to keep verification enabled.
 
 ## Credential storage
 

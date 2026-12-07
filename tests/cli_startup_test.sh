@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/cli_test_common.sh"
+export CAI_TEST_REQUIRE_APPROVAL=1
 mkdir -p "$root/.codex"
 printf '%s\n' '{"auth_mode":"chatgpt","tokens":{"id_token":"fixture","access_token":"e30.eyJleHAiOiA0MTAyNDQ0ODAwfQ.fixture","refresh_token":"fixture","account_id":"fixture"}}' >"$root/.codex/auth.json"
 mkfifo "$root/began" "$root/release"
 exec 8<>"$root/began" 9<>"$root/release"
 export CAI_TEST_QUOTA_STARTED=8 CAI_TEST_QUOTA_RELEASE=9
-base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" -C "$work")
+base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" -C "$work" --yes)
 terminal_start -N
 read -r -n1 -t5 began <&8; [[ "$began" == Q ]]
 # The API is blocked, but prompt and help are usable.
@@ -21,9 +22,15 @@ export CAI_TEST_QUOTA_TIMEOUT_MS=23456
 export CAI_TEST_QUOTA_CA_BUNDLE="$root/trust.pem" CAI_TEST_QUOTA_CA_PATH="$root/certs"
 export CAI_TEST_QUOTA_HTTP2_DISABLED=1
 for insecure in false true; do
-  if [[ "$insecure" == true ]]; then export CAI_TEST_QUOTA_INSECURE=1; else export CAI_TEST_QUOTA_INSECURE=0; fi
-  printf '[client]\ntimeout_ms=23456\nca_bundle_path=trust.pem\nca_path=certs\ninsecure_skip_verify=%s\nhttp_2_disabled=true\n' "$insecure" >"$root/timeout.ini"
-  terminal_start -N --config "$root/timeout.ini" --namespace-prefix "startup-tls-$insecure"
+  if [[ "$insecure" == true ]]; then
+    export CAI_TEST_QUOTA_INSECURE=1
+    tls_args=(-k)
+  else
+    export CAI_TEST_QUOTA_INSECURE=0
+    tls_args=()
+  fi
+  printf '[client]\ntimeout_ms=23456\nca_bundle_path=trust.pem\nca_path=certs\ninsecure_skip_verify=true\nhttp_2_disabled=true\n' >"$root/timeout.ini"
+  terminal_start -N --config "$root/timeout.ini" --namespace-prefix "startup-tls-$insecure" "${tls_args[@]}"
   read -r -n1 -t5 began <&8; [[ "$began" == Q ]]
   printf 1 >&9; expect 'w 88%'
   terminal_close

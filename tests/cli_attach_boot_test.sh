@@ -102,6 +102,7 @@ exec {second_input}>&-
 
 # Denial is logged through pslog before the terminal editor owns the TTY.
 export CAI_TEST_REQUIRE_APPROVAL=1
+unset CAI_API_KEY
 base=("$cli" -p custom --endpoint "$endpoint" -m gpt-5.6-luna --no-terminal --no-image-generation --no-mcp -C "$root/other" --runtime-dir "$runtime_root")
 CAI_TEST_TERMINAL_STDERR=1 terminal_launch
 wait_for test -s "$term/status"

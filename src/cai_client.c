@@ -126,9 +126,15 @@ static void cai_client_destroy_fields(cai_client_impl *impl) {
   cai_error_cleanup(&impl->model_catalog_refresh_error);
 }
 
+typedef enum cai_client_auth_mode {
+  CAI_CLIENT_AUTH_REQUIRED,
+  CAI_CLIENT_AUTH_DEFERRED,
+  CAI_CLIENT_AUTH_ANONYMOUS
+} cai_client_auth_mode;
+
 static int cai_client_open_impl(const cai_client_config *config,
-                                int deferred_auth, cai_client **out,
-                                cai_error *error) {
+                                cai_client_auth_mode auth_mode,
+                                cai_client **out, cai_error *error) {
   cai_client_config defaults;
   const cai_client_config *effective;
   cai_client *client;
@@ -241,8 +247,8 @@ static int cai_client_open_impl(const cai_client_config *config,
     cai_free_mem(&effective->allocator, client);
     return rc;
   }
-  impl->deferred_auth = deferred_auth;
-  if (deferred_auth) {
+  impl->deferred_auth = auth_mode == CAI_CLIENT_AUTH_DEFERRED;
+  if (auth_mode != CAI_CLIENT_AUTH_REQUIRED) {
     rc = CAI_OK;
   } else if (effective->chatgpt_auth != NULL) {
     char *access_token;
@@ -378,7 +384,21 @@ static int cai_client_open_impl(const cai_client_config *config,
 
 int cai_client_open(const cai_client_config *config, cai_client **out,
                     cai_error *error) {
-  return cai_client_open_impl(config, 0, out, error);
+  return cai_client_open_impl(config, CAI_CLIENT_AUTH_REQUIRED, out, error);
+}
+
+int cai_client_open_anonymous(const cai_client_config *config, cai_client **out,
+                              cai_error *error) {
+  if (config == NULL || config->base_url == NULL ||
+      config->base_url[0] == '\0' || config->chatgpt_auth != NULL ||
+      (config->api_key != NULL && config->api_key[0] != '\0')) {
+    if (out != NULL)
+      *out = NULL;
+    return cai_set_error(
+        error, CAI_ERR_INVALID,
+        "anonymous client requires an explicit endpoint without credentials");
+  }
+  return cai_client_open_impl(config, CAI_CLIENT_AUTH_ANONYMOUS, out, error);
 }
 
 int cai_client_open_deferred_auth(const cai_client_config *config,
@@ -390,7 +410,7 @@ int cai_client_open_deferred_auth(const cai_client_config *config,
       *out = NULL;
     return cai_set_error(error, CAI_ERR_INVALID, "OAuth receiver required");
   }
-  return cai_client_open_impl(config, 1, out, error);
+  return cai_client_open_impl(config, CAI_CLIENT_AUTH_DEFERRED, out, error);
 }
 
 int cai_client_set_usage_limits(cai_client *client,

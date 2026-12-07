@@ -327,6 +327,8 @@ int cai_cli_workspace_claims_build(const cai_cli_options *options,
       memcpy(&flag, p, sizeof(flag));
       value = flag ? "true" : "false";
     }
+    if (i == CAI_CLI_OWNER_insecure && options->insecure_transport)
+      value = "workspace+transport";
     /* Non-custom providers accept these through the core INI schema, while
      * CLI endpoint/key-variable flags remain custom-provider-only. */
     if (value == NULL && i == CAI_CLI_OWNER_endpoint)
