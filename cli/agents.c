@@ -214,7 +214,9 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
        strcmp(session->agent_name, owned->name) == 0)) {
     strcpy(owned->session_id, session->id);
     strcpy(owned->provider, session->provider);
-    strcpy(owned->backend_provider, session->backend_provider);
+    if (cai_cli_provider_match(session->backend_provider,
+                               strlen(session->backend_provider)) != NULL)
+      strcpy(owned->backend_provider, session->backend_provider);
   }
 done:
   /* Keep a metadata lookup's shared client alive until the owner opens its

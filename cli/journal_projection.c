@@ -110,6 +110,7 @@ static const lonejson_field edit_fields[] = {
 LONEJSON_MAP_DEFINE(edit_map, edit, edit_fields);
 typedef struct record {
   char record_type[24];
+  char backend_provider[16];
   lonejson_uint64 created, applied;
   edit state;
   lonejson_json_value data;
@@ -119,6 +120,8 @@ static const lonejson_field record_fields[] = {
                                     LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_U64(record, created, "commit_created_at_ns"),
     LONEJSON_FIELD_U64(record, applied, "applied_event_sequence"),
+    LONEJSON_FIELD_STRING_FIXED(record, backend_provider, "backend_provider",
+                                LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_OBJECT(record, state, "state", &edit_map),
     LONEJSON_FIELD_JSON_VALUE(record, data, "data")};
 LONEJSON_MAP_DEFINE(record_map, record, record_fields);
@@ -170,7 +173,7 @@ typedef struct cai_cli_journal_view {
   uint64_t current_revision, frame_length, frame_remaining, frame_count;
   unsigned int revision_digits, frame_digits;
   int frame_phase, frame_started;
-  char key[128];
+  char key[128], backend_provider[16];
   size_t key_length;
   int active, rc, history_seen, checkpoint_seen, copied;
   pass pass;
@@ -332,6 +335,7 @@ static int index_commit(projection *p, uint64_t position) {
   p->last_commit = position;
   p->created = p->record.created;
   p->applied = p->record.applied;
+  strcpy(p->backend_provider, p->record.backend_provider);
   p->selected_agent = e->metadata.binding.sequence;
   p->accounting = e->accounting;
   if (p->checkpoint_seen)
@@ -977,6 +981,11 @@ static int seed(projection *p) {
   W(p->writer.u64(&p->writer, p->created, &local));
   KEY("applied_event_sequence");
   W(p->writer.u64(&p->writer, p->applied, &local));
+  if (p->backend_provider[0] != '\0') {
+    KEY("backend_provider");
+    W(p->writer.string(&p->writer, p->backend_provider,
+                       strlen(p->backend_provider), &local));
+  }
   KEY("state");
   W(p->writer.begin_object(&p->writer, &local));
   KEY("revision");

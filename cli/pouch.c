@@ -259,6 +259,7 @@ typedef struct journal_binding {
 typedef struct cli_record {
   char record_type[24];
   char agent_name[65], agent_revision[21];
+  char backend_provider[16];
   lonejson_uint64 sequence;
   lonejson_uint64 timestamp_ns;
   lonejson_int64 utc_offset_seconds;
@@ -358,6 +359,9 @@ static const lonejson_field commit_fields[] = {
                                 LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_FIXED(cli_record, agent_revision, "agent_revision",
                                 LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_STRING_FIXED_OMIT_EMPTY(cli_record, backend_provider,
+                                           "backend_provider",
+                                           LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_JSON_VALUE_REQ(cli_record, state, "state")};
 LONEJSON_MAP_DEFINE(commit_map, cli_record, commit_fields);
 
@@ -370,6 +374,8 @@ static void session_commit_agent(cai_cli_session *session,
   strcpy(session->agent_revision,
          binding->name[0] != '\0' ? binding->revision : record->agent_revision);
   strcpy(session->provider, binding->provider);
+  if (record->backend_provider[0] != '\0')
+    strcpy(session->backend_provider, record->backend_provider);
 }
 
 static const lonejson_field import_fields[] = {
@@ -384,6 +390,8 @@ static const lonejson_field import_fields[] = {
                                 LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_FIXED(cli_record, agent_revision, "agent_revision",
                                 LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_STRING_FIXED(cli_record, backend_provider,
+                                "backend_provider", LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_ALLOC(cli_record, type, "type"),
     LONEJSON_FIELD_JSON_VALUE(cli_record, data_value, "data"),
     LONEJSON_FIELD_JSON_VALUE(cli_record, state, "state")};
@@ -1331,6 +1339,7 @@ commit_mode_with_scratch(void *context, const char *scope, const char *id,
     }
     strcpy(record.agent_name, scratch->session.agent_name);
     strcpy(record.agent_revision, scratch->session.agent_revision);
+    strcpy(record.backend_provider, scratch->session.backend_provider);
     record.commit_created_at_ns = scratch->session.commit_ns;
     record.applied_event_sequence = sequence;
     lonejson_json_value_init(NULL, &record.state);
@@ -1698,7 +1707,8 @@ static int session_repair(cai_cli_pouch *pouch,
        current->commit_ns < recovered->commit_ns ||
        strcmp(current->agent_name, recovered->agent_name) != 0 ||
        strcmp(current->agent_revision, recovered->agent_revision) != 0 ||
-       strcmp(current->provider, recovered->provider) != 0)) {
+       strcmp(current->provider, recovered->provider) != 0 ||
+       strcmp(current->backend_provider, recovered->backend_provider) != 0)) {
     current->commit_position = recovered->commit_position;
     current->applied_sequence = recovered->applied_sequence;
     if (current->commit_ns < recovered->commit_ns)
@@ -1706,6 +1716,7 @@ static int session_repair(cai_cli_pouch *pouch,
     strcpy(current->agent_name, recovered->agent_name);
     strcpy(current->agent_revision, recovered->agent_revision);
     strcpy(current->provider, recovered->provider);
+    strcpy(current->backend_provider, recovered->backend_provider);
     rc = update_session(lease, current, error);
   }
   rc = release(lease, rc, error);
