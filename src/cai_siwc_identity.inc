@@ -18,7 +18,9 @@ static int cai_siwc_verify_identity(const cai_chatgpt_login_impl *login,
   lonejson_jwt_claims claims = {0};
   lonejson_jwt_compact compact;
   lonejson_auth_provider crypto;
+  lonejson_error jwt_error;
   lonejson_jwks jwks = {0};
+  lonejson_jwk signing_key;
   lonejson *runtime = NULL;
   const lonejson_jwk *keys, *key = NULL;
   unsigned char *modulus = NULL;
@@ -88,18 +90,42 @@ static int cai_siwc_verify_identity(const cai_chatgpt_login_impl *login,
       key->n == NULL ||
       cai_auth_urlsafe_b64_decode(key->n, &modulus, &modulus_size, NULL) !=
           CAI_OK ||
-      modulus_size < 256U || (modulus_size == 256U && modulus[0] < 128U) ||
-      lonejson_jwt_validate_signature_with_runtime(
-          runtime, &compact, &header, key, NULL) != LONEJSON_STATUS_OK ||
-      lonejson_jwt_validate_claims(&header, &claims, &policy, NULL) !=
-          LONEJSON_STATUS_OK ||
-      claims.sub == NULL || claims.sub[0] == '\0' ||
-      (claims.azp != NULL &&
-       !cai_auth_secret_equal(claims.azp, login->client_id)) ||
-      (login->subject != NULL &&
-       !cai_auth_secret_equal(claims.sub, login->subject))) {
+      modulus_size < 256U || (modulus_size == 256U && modulus[0] < 128U)) {
     rc = cai_set_error(error, CAI_ERR_PROTOCOL,
-                       "SIWC ID token did not validate");
+                       "SIWC ID token has no matching RSA signing key");
+    goto done;
+  }
+  /* Key trust comes from the issuer's JWKS endpoint. Some keys carry a
+   * self-signed x5c certificate that wraps the same RSA public key. Verify
+   * against the published JWK without applying Web PKI to that certificate. */
+  signing_key = *key;
+  memset(&signing_key.x5c, 0, sizeof(signing_key.x5c));
+  if (lonejson_jwt_validate_signature_with_runtime(runtime, &compact, &header,
+                                                   &signing_key, &jwt_error) !=
+      LONEJSON_STATUS_OK) {
+    rc = cai_set_error_detail(error, CAI_ERR_PROTOCOL,
+                              "SIWC ID token signature did not validate",
+                              jwt_error.message);
+    goto done;
+  }
+  if (lonejson_jwt_validate_claims(&header, &claims, &policy, &jwt_error) !=
+      LONEJSON_STATUS_OK) {
+    rc = cai_set_error_detail(error, CAI_ERR_PROTOCOL,
+                              "SIWC ID token claims did not validate",
+                              jwt_error.message);
+    goto done;
+  }
+  if (claims.sub == NULL || claims.sub[0] == '\0' ||
+      (claims.azp != NULL &&
+       !cai_auth_secret_equal(claims.azp, login->client_id))) {
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                       "SIWC ID token account or authorized party is invalid");
+    goto done;
+  }
+  if (login->subject != NULL &&
+      !cai_auth_secret_equal(claims.sub, login->subject)) {
+    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
+                       "SIWC sign-in returned a different account");
     goto done;
   }
   *subject = cai_strdup(NULL, claims.sub);

@@ -103,7 +103,20 @@ int main(int argc, char **argv) {
   struct stat status;
   char credential[1024], host[1024], *token = NULL;
   size_t i;
-  const char *const invalid[] = {"nonce", "scope", "signature"};
+  static const struct {
+    const char *kind, *message, *detail;
+  } invalid[] = {
+      {"nonce", "SIWC ID token claims did not validate",
+       "JWT nonce is not accepted"},
+      {"scope", "ChatGPT plan usage was not granted", NULL},
+      {"signature", "SIWC ID token signature did not validate", NULL},
+      {"issuer", "SIWC ID token claims did not validate",
+       "JWT issuer is not accepted"},
+      {"audience", "SIWC ID token claims did not validate",
+       "JWT audience is not accepted"},
+      {"expired", "SIWC ID token claims did not validate", "JWT is expired"},
+      {"azp", "SIWC ID token account or authorized party is invalid", NULL},
+      {"unknown-key", "SIWC ID token has no matching RSA signing key", NULL}};
 
   assert(argc == 3);
   assert(snprintf(credential, sizeof(credential), "%s/siwc.json", argv[2]) <
@@ -118,15 +131,23 @@ int main(int argc, char **argv) {
   assert(login(&config, host, "state", 0, &error) == CAI_OK);
   assert(access(credential, F_OK) != 0);
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-    assert(login(&config, host, invalid[i], 0, &error) != CAI_OK);
+    assert(login(&config, host, invalid[i].kind, 0, &error) != CAI_OK);
+    assert(error.message != NULL &&
+           strcmp(error.message, invalid[i].message) == 0);
+    if (invalid[i].detail != NULL)
+      assert(error.detail != NULL &&
+             strcmp(error.detail, invalid[i].detail) == 0);
     assert(access(credential, F_OK) != 0);
     cai_error_cleanup(&error);
   }
   assert(login(&config, host, "valid", 0, &error) == CAI_OK);
   assert(stat(credential, &status) == 0 && (status.st_mode & 0777U) == 0600U);
   assert(login(&config, host, "account", 1, &error) != CAI_OK);
+  assert(strcmp(error.message, "SIWC sign-in returned a different account") ==
+         0);
   cai_error_cleanup(&error);
   assert(login(&config, host, "array", 1, &error) == CAI_OK);
+  assert(login(&config, host, "plain-key", 1, &error) == CAI_OK);
   cai_chatgpt_auth_config_init(&auth_config);
   auth_config.auth_json_path = credential;
   auth_config.issuer = argv[1];

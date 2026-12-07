@@ -141,7 +141,8 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
   strcpy(name, "default");
   if (options->new_session || options->temporary || options->review ||
       options->review_and_fix ||
-      (cai_cli_options_utility(options) && options->export_id == NULL))
+      (cai_cli_options_utility(options) && options->export_id == NULL &&
+       !options->login))
     return CAI_OK;
   sessions = calloc(1U, sizeof(*sessions));
   session = calloc(1U, sizeof(*session));
@@ -179,7 +180,8 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
 done:
   /* Keep a metadata lookup's shared client alive until the owner opens its
    * session store. Separate registry/history roots must not reopen history. */
-  if (rc == CAI_OK && sessions != NULL && sessions->sessions != NULL) {
+  if (rc == CAI_OK && !options->login && sessions != NULL &&
+      sessions->sessions != NULL) {
     *retained = sessions;
     sessions = NULL;
   }

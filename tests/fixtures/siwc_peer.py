@@ -18,23 +18,42 @@ subprocess.run(
 modulus = subprocess.check_output(
     ["openssl", "rsa", "-in", private_key, "-noout", "-modulus"], text=True
 ).strip().split("=", 1)[1]
+certificate = subprocess.check_output([
+    "openssl", "req", "-new", "-x509", "-key", private_key, "-days", "1",
+    "-subj", "/CN=Signer Service verification key", "-outform", "DER",
+])
 
 
 def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def jwt(nonce, subject="fixture-subject", array_audience=False):
-    header = {"alg": "RS256", "kid": "fixture-key"}
+def jwt(nonce, kind):
+    kid = {"plain-key": "plain-fixture-key", "unknown-key": "unknown"}.get(
+        kind, "fixture-key"
+    )
+    header = {"alg": "RS256", "kid": kid}
     claims = {
-        "iss": issuer, "aud": ["oaiapp_fixture"] if array_audience else "oaiapp_fixture",
-        "sub": subject,
+        "iss": issuer, "aud": ["oaiapp_fixture"] if kind == "array" else "oaiapp_fixture",
+        "sub": "other-subject" if kind == "account" else "fixture-subject",
         "exp": int(time.time()) + 600, "nonce": nonce,
     }
+    if kind == "issuer":
+        claims["iss"] += "/other"
+    if kind == "audience":
+        claims["aud"] = "oaiapp_other"
+    if kind == "expired":
+        claims["exp"] -= 1200
+    if kind == "nonce":
+        claims["nonce"] = "wrong"
+    if kind == "azp":
+        claims["azp"] = "oaiapp_other"
     signed = ".".join(b64(json.dumps(part).encode()) for part in (header, claims))
     signature = subprocess.check_output(
         ["openssl", "dgst", "-sha256", "-sign", private_key], input=signed.encode()
     )
+    if kind == "signature":
+        signature = bytes([signature[0] ^ 1]) + signature[1:]
     return signed + "." + b64(signature)
 
 
@@ -52,10 +71,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/.well-known/jwks.json":
-            self.reply({"keys": [{
-                "kid": "fixture-key", "kty": "RSA", "alg": "RS256", "use": "sig",
-                "key_ops": ["verify"], "n": b64(bytes.fromhex(modulus)), "e": "AQAB",
-            }]})
+            rsa = {"kty": "RSA", "alg": "RS256", "use": "sig",
+                   "n": b64(bytes.fromhex(modulus)), "e": "AQAB"}
+            self.reply({"keys": [
+                dict(rsa, kid="fixture-key", x5c=[base64.b64encode(certificate).decode()]),
+                dict(rsa, kid="plain-fixture-key"),
+            ]})
         elif self.path == "/v1/models":
             self.reply({"models": [
                 {"slug": "fixture-model", "display_name": "Fixture", "visibility": "list"},
@@ -93,13 +114,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if form.get("grant_type") == "authorization_code":
             kind, nonce = form.get("code", ":").split(":", 1)
             token["scope"] = "openid chatgpt.tokens.use.direct"
-            token["id_token"] = jwt("wrong" if kind == "nonce" else nonce,
-                                    "other-subject" if kind == "account" else "fixture-subject",
-                                    array_audience=kind == "array")
+            token["id_token"] = jwt(nonce, kind)
             if kind == "scope":
                 token["scope"] = "openid chatgpt.tokens.use.direct.example"
-            if kind == "signature":
-                token["id_token"] += "a"
         elif form.get("grant_type") == "refresh_token" and form.get("refresh_token") == "fixture-refresh":
             token.update(access_token="renewed-access", refresh_token="rotated-refresh")
         else:

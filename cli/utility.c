@@ -297,6 +297,9 @@ static int dispatch(utility_run *u) {
   cai_sink *destination = NULL;
   char id[CAI_AGENT_SESSION_ID_MAX];
   const char *store;
+  const char *agent = u->options.source_agent_name != NULL
+                          ? u->options.source_agent_name
+                          : "default";
   int rc;
   if (u->options.terminate_headless)
     return terminate_servers(u);
@@ -316,12 +319,12 @@ static int dispatch(utility_run *u) {
   if (u->options.login && strcmp(u->options.provider, "siwc") == 0) {
     char *credential = NULL, *host = NULL;
     u->operation = "Sign in with ChatGPT";
-    rc = cai_cli_siwc_paths(u->options.state_dir, u->options.source_agent_name,
-                            &credential, &host, &u->error);
+    rc = cai_cli_siwc_paths(u->options.state_dir, agent, &credential, &host,
+                            &u->error);
     if (rc == CAI_OK)
-      rc = cai_cli_login(NULL, credential, host, u->log->logger, u->bridge->fd,
-                         cai_app_bridge_cleanup_stop, u->bridge, u->environment,
-                         u->workspace);
+      rc = cai_cli_login(NULL, credential, host, agent, u->log->logger,
+                         u->bridge->fd, cai_app_bridge_cleanup_stop, u->bridge,
+                         u->environment, u->workspace);
     free(credential);
     free(host);
     return rc;
@@ -345,16 +348,12 @@ static int dispatch(utility_run *u) {
     return rc;
   if (u->options.login) {
     u->operation = "login";
-    rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch,
-                                 u->options.source_agent_name != NULL
-                                     ? u->options.source_agent_name
-                                     : "default",
-                                 &u->error);
+    rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
     if (rc != CAI_OK)
       return rc;
     return cai_cli_login(
         u->options.auth_json != NULL ? NULL : &u->agent_auth.storage,
-        u->options.auth_json, NULL, u->log->logger, u->bridge->fd,
+        u->options.auth_json, NULL, agent, u->log->logger, u->bridge->fd,
         cai_app_bridge_cleanup_stop, u->bridge, u->environment, u->workspace);
   }
   if (u->options.context_export != NULL) {

@@ -1,13 +1,14 @@
 # Providers and authentication
 
 Run `cai --login`, finish signing in in your browser, then start `cai` again.
-Use `cai --use NAME --login` for a named agent. The selected agent's
-`[client] provider` controls which sign-in flow opens. A fresh agent uses
-Sign in with ChatGPT (`siwc`). CAI saves each agent's credentials locally
+CAI selects the agent from the latest session in the working directory,
+or uses `default` in a fresh workspace. Use `cai --use NAME --login` to sign
+in for a different agent. CAI prints the selected name before opening the
+browser. The agent's `[client] provider` controls which flow opens. A fresh
+agent uses Sign in with ChatGPT (`siwc`). CAI saves each agent's credentials locally
 and refreshes them as needed.
 
-When `cai` resumes a session, it uses that session's agent. Use
-`cai --use default -N` to start a new session with the stored default agent.
+Use `cai --use default -N` to start a new session with the stored default agent.
 
 To set the provider permanently, run `cai --edit-agent default` and set an
 active `provider` line under `[client]`. Use `--provider` to select a

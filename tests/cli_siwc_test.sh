@@ -17,24 +17,26 @@ run -ni 'before login'; bad
 contains "$root/stderr" "Agent 'coder' has no SIWC login. Run cai --use coder --login"
 
 login() {
-  local url authorize state nonce
-  "$cli" --use coder --login >"$root/stdout" 2>"$root/stderr" & terminal_pid=$!
+  local client=$1 issued=$2 url authorize state nonce
+  shift 2
+  "$cli" "$@" --login >"$root/stdout" 2>"$root/stderr" & terminal_pid=$!
   wait_for has "$root/stdout" 'Waiting for OAuth callback'
+  contains "$root/stdout" "Signing in for agent 'coder' using Sign in with ChatGPT."
   url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
   authorize=$(sed -n "s|^$CAI_TEST_SIWC_ISSUER/||p" "$root/stdout")
-  [[ "$authorize" == *"&client_id=$1&"* || "$authorize" == *"?client_id=$1&"* ]]
+  [[ "$authorize" == *"&client_id=$client&"* || "$authorize" == *"?client_id=$client&"* ]]
   state=${authorize#*'&state='}; state=${state%%&*}
   nonce=${authorize#*'&nonce='}; nonce=${nonce%%&*}
   [[ -n "$state" && "$state" != "$authorize" ]]
   [[ -n "$nonce" && "$nonce" != "$authorize" ]]
   [[ $(curl -s -o /dev/null -w '%{http_code}' \
-    "$url?code=valid:$nonce&state=$state$2") == 200 ]]
+    "$url?code=valid:$nonce&state=$state$issued") == 200 ]]
   wait "$terminal_pid"
   terminal_pid=
-  contains "$root/stdout" 'Signed in. Start CAI again.'
+  contains "$root/stdout" "Signed in for agent 'coder'. Start CAI again."
 }
 
-login dynamic_agent_client '&client_id=oaiapp_fixture'
+login dynamic_agent_client '&client_id=oaiapp_fixture' -u coder
 [[ -s "$XDG_STATE_HOME/cai/siwc/coder.json" ]]
 [[ ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]
 run -ni 'first prompt'; ok
@@ -42,7 +44,9 @@ contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 1 and .[0].authorization == "Bearer fixture-access"
   and .[0].body.model == "fixture-model"' "$root/responses.jsonl" >/dev/null
 
-login oaiapp_fixture ''
+cd "$root"
+login oaiapp_fixture '' -C "$work"
+cd "$work"
 run -ni 'resume after signing in again'; ok
 contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 2 and all(.[]; .client_id == "oaiapp_fixture"
@@ -58,7 +62,12 @@ printf '[client]\nprovider = chatgpt\n' >"$root/default/config.ini"
 mv "$XDG_STATE_HOME/cai/siwc/coder.json" "$root/coder-login.json"
 base=("$cli" --no-terminal --no-mcp)
 run -ni 'resume without the named agent login'; bad
-contains "$root/stderr" "Agent 'coder' has no SIWC login. Run cai --use coder --login"
+contains "$root/stderr" "Agent 'coder' has no SIWC login. Run cai --login"
 run --use default -Nni 'start with the default agent'; bad
 contains "$root/stderr" 'selected agent has no native credentials'
 jq -se 'length == 2' "$root/responses.jsonl" >/dev/null
+login dynamic_agent_client '&client_id=oaiapp_fixture'
+[[ -s "$XDG_STATE_HOME/cai/siwc/coder.json" ]]
+[[ ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]
+run -ni 'resume after workspace login'; ok
+contains "$root/stdout" 'SIWC OK'

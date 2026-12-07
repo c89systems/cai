@@ -11,6 +11,7 @@ for level in warn debug; do
   "${base[@]}" >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
   wait_for has "$root/stdout" 'Waiting for OAuth callback'
   url=$(grep -o 'http://localhost:[0-9]*/auth/callback' "$root/stdout")
+  contains "$root/stdout" "Signing in for agent 'default' using Codex-compatible ChatGPT."
   contains "$root/stdout" 'Open this URL to authenticate:'
   [[ $(curl -s -o /dev/null -w '%{http_code}' "${url%/auth/callback}/wrong") == 404 ]]
   [[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied") == 400 ]]
@@ -27,6 +28,7 @@ siwc_login() {
   local url authorize state rc=0
   "$cli" "$@" --login >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
   wait_for has "$root/stdout" 'Waiting for OAuth callback'
+  contains "$root/stdout" "Signing in for agent 'default' using Sign in with ChatGPT."
   url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
   authorize=$(sed -n '/^https:/p' "$root/stdout")
   [[ "$url" == http://127.0.0.1:*/auth/callback ]]

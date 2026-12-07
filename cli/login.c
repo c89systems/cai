@@ -205,9 +205,9 @@ typedef struct cai_cli_login_scratch {
 } cai_cli_login_scratch;
 static int cai_cli_login_with_scratch(
     const cai_blob_store *storage, const char *auth_json, const char *siwc_host,
-    pslog_logger *logger, int stop_fd, cai_cli_login_stop_fn stop,
-    void *context, cai_environment *environment, const char *directory,
-    cai_cli_login_scratch *scratch) {
+    const char *agent, pslog_logger *logger, int stop_fd,
+    cai_cli_login_stop_fn stop, void *context, cai_environment *environment,
+    const char *directory, cai_cli_login_scratch *scratch) {
   char redirect_uri[256];
   int port = 0;
   int server_fd;
@@ -217,7 +217,8 @@ static int cai_cli_login_with_scratch(
   char *authorize_url = NULL;
 
   char bad_request_body[] = "Bad Request\n";
-  char callback_failed_body[] = "OAuth callback failed\n";
+  char callback_failed_body[] =
+      "Sign-in failed. See the CAI terminal for details.\n";
   char *method;
   char *target;
   int response_owned;
@@ -263,7 +264,12 @@ static int cai_cli_login_with_scratch(
     goto done;
   }
   /* Login instructions are utility output, independent of the log threshold. */
-  if (printf("Open this URL to authenticate:\n%s\n\n", authorize_url) < 0 ||
+  if (printf("Signing in for agent '%s' using %s.\n\n"
+             "Open this URL to authenticate:\n%s\n\n",
+             agent,
+             siwc_host != NULL ? "Sign in with ChatGPT"
+                               : "Codex-compatible ChatGPT",
+             authorize_url) < 0 ||
       fflush(stdout) != 0) {
     logger->error(logger, "write login instructions", NULL, 0U);
     goto done;
@@ -346,7 +352,9 @@ static int cai_cli_login_with_scratch(
     if (response_owned)
       cai_chatgpt_login_response_cleanup(&login_response);
     if (login->completed(login)) {
-      const char *message = "Signed in. Start CAI again.";
+      char message[128];
+      snprintf(message, sizeof(message),
+               "Signed in for agent '%s'. Start CAI again.", agent);
       logger->info(logger, message, NULL, 0U);
       if (puts(message) == EOF || fflush(stdout) != 0) {
         logger->error(logger, "write login result", NULL, 0U);
@@ -368,9 +376,10 @@ done:
 }
 
 int cai_cli_login(const cai_blob_store *storage, const char *auth_json,
-                  const char *siwc_host, pslog_logger *logger, int stop_fd,
-                  cai_cli_login_stop_fn stop, void *context,
-                  cai_environment *environment, const char *directory) {
+                  const char *siwc_host, const char *agent,
+                  pslog_logger *logger, int stop_fd, cai_cli_login_stop_fn stop,
+                  void *context, cai_environment *environment,
+                  const char *directory) {
   cai_cli_login_scratch *scratch =
       (cai_cli_login_scratch *)calloc(1U, sizeof(*scratch));
   int rc;
@@ -383,7 +392,7 @@ int cai_cli_login(const cai_blob_store *storage, const char *auth_json,
     cai_error_cleanup(&failure);
     return 1;
   }
-  rc = cai_cli_login_with_scratch(storage, auth_json, siwc_host, logger,
+  rc = cai_cli_login_with_scratch(storage, auth_json, siwc_host, agent, logger,
                                   stop_fd, stop, context, environment,
                                   directory, scratch);
   free(scratch);

@@ -52,10 +52,13 @@ int cai_cli_siwc_credential(const cai_cli_options *options,
   int rc = cai_cli_siwc_paths(state_dir, agent, path, NULL, error);
   if (rc == CAI_OK && lstat(*path, &status) != 0 && errno == ENOENT) {
     char message[320];
-    int named = strcmp(agent, "default") != 0;
+    int explicit = options->agent_use != NULL || options->resume_id != NULL ||
+                   options->new_session || options->temporary ||
+                   options->review || options->review_and_fix;
     snprintf(message, sizeof(message),
              "Agent '%s' has no SIWC login. Run %s%s%s%s --login", agent,
-             options->program_name, named ? " --use " : "", named ? agent : "",
+             options->program_name, explicit ? " --use " : "",
+             explicit ? agent : "",
              options->provider_explicit ? " --provider siwc" : "");
     free(*path);
     *path = NULL;
