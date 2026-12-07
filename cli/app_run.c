@@ -1760,16 +1760,20 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   if (siwc || (auth_file == NULL && uses_codex_auth)) {
     cai_cli_pouch *repository =
         cli_named_store(state, state->normal_options.agents_store, error);
-    rc = repository != NULL
-             ? cai_cli_agent_auth_init(&state->services->agent_auth, repository,
-                                       state->options.source_agent_name != NULL
-                                           ? state->options.source_agent_name
-                                           : "default",
-                                       error)
-             : error->code;
+    if (repository == NULL) {
+      rc = error->code;
+      goto done;
+    }
+    if (siwc || codex || cai_cli_pouch_is_local(repository))
+      rc = cai_cli_agent_auth_init(&state->services->agent_auth, repository,
+                                   state->options.source_agent_name != NULL
+                                       ? state->options.source_agent_name
+                                       : "default",
+                                   error);
     if (rc != CAI_OK)
       goto done;
-    if (auth_file == NULL && uses_codex_auth) {
+    if (auth_file == NULL && uses_codex_auth &&
+        state->services->agent_auth.pouch != NULL) {
       cai_source *saved = NULL;
       rc = state->services->agent_auth.storage.load(
           &state->services->agent_auth, "auth.json", &saved, error);

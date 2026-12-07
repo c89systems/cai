@@ -311,3 +311,20 @@ before=$(requests)
 run -R "$chatgpt_session" -ni 'different account'; bad
 contains "$root/stderr" 'agent backend/account differs'
 [[ $(requests) == "$before" ]]
+
+cat >"$root/transfer.ini" <<INI
+[store.transfer]
+endpoint = "pouch://$root/transfer/pouch"
+key_file = "$root/transfer/pouch.key"
+INI
+base+=(-c "$root/transfer.ini")
+run --use chatgpt-agent --export-login transfer; ok
+run --build "$root/chatgpt-receiver" --use chatgpt-agent; ok
+run --make "$root/chatgpt-receiver"; ok
+run --use chatgpt-receiver --import-login transfer; ok
+plan '{"plan":["CHATGPT_IMPORTED_LOGIN"]}'
+run --use chatgpt-receiver -Nni 'use the transferred login'; ok
+contains "$root/stdout" CHATGPT_IMPORTED_LOGIN
+jq -se --slurpfile auth "$root/chatgpt-auth.json" \
+  'last.Authorization == ("Bearer " + $auth[0].tokens.access_token)' \
+  "$root/peer/headers.jsonl" >/dev/null

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/cli_test_common.sh"
-mkdir "$root/bin"
+mkdir "$root/bin" "$root/tmp"
+export TMPDIR="$root/tmp"
 printf '#!/bin/sh\nexit 0\n' >"$root/bin/xdg-open"
 chmod 700 "$root/bin/xdg-open"
 cp "$root/bin/xdg-open" "$root/bin/open"
@@ -11,6 +12,19 @@ export CAI_TEST_SIWC_ISSUER=$(cat "$root/issuer")
 
 cd "$work"
 "$cli" --build "$root/coder"
+cat >"$root/coder/config.ini" <<'INI'
+[client]
+api_key = "fixture-configured-provider-key"
+
+[mcp.example]
+endpoint = "http://127.0.0.1:1/mcp"
+api_key = "fixture-configured-mcp-key"
+
+[mcp.machine]
+endpoint = "http://127.0.0.1:1/mcp"
+oauth2_client_id = "fixture-configured-client-id"
+oauth2_client_secret = "fixture-configured-client-secret"
+INI
 "$cli" --make "$root/coder"
 base=("$cli" --use coder --no-terminal --no-mcp)
 run -ni 'before login'; bad
@@ -76,7 +90,82 @@ jq -se 'length == 4 and .[3].grant_type == "refresh_token"
 jq -se 'length == 4 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
   "$root/responses.jsonl" >/dev/null
 
+cat >"$root/bin/inspect-edit" <<'SH'
+#!/bin/sh
+set -eu
+grep -qF 'fixture-configured-provider-key' "$1"
+grep -qF 'fixture-configured-mcp-key' "$1"
+grep -qF 'fixture-configured-client-id' "$1"
+grep -qF 'fixture-configured-client-secret' "$1"
+if grep -raF -e fixture-access -e fixture-refresh -e rotated-refresh -e renewed-access \
+    "$(dirname "$1")"; then
+  exit 1
+fi
+SH
+chmod 700 "$root/bin/inspect-edit"
+VISUAL="$root/bin/inspect-edit" "$cli" --include-credentials --edit-agent coder
 "$cli" --include-credentials --dump-agent coder
-absent "$work/coder/config.ini" 'rotated-refresh'
-[[ -z $(grep -arlF -e fixture-refresh -e rotated-refresh -e renewed-access \
-  "$XDG_STATE_HOME/cai" "$work/coder") ]]
+for secret in provider-key mcp-key client-id client-secret; do
+  contains "$work/coder/config.ini" "fixture-configured-$secret"
+done
+session=$(current_session_id)
+"$cli" --export "$session" --export-out "$work/export"
+[[ -s "$work/export.md" && -s "$work/export.jsonl" ]]
+
+mkdir -p "$XDG_CONFIG_HOME/cai"
+cat >>"$XDG_CONFIG_HOME/cai/config.ini" <<INI
+
+[store.transfer]
+endpoint = "pouch://$root/transfer/pouch"
+key_file = "$root/transfer/pouch.key"
+
+[store.remote]
+endpoint = "http://127.0.0.1:1"
+
+[store.incoming]
+endpoint = "pouch://$root/incoming/pouch"
+key_file = "$root/incoming/pouch.key"
+
+[store.destination]
+endpoint = "pouch://$root/destination/pouch"
+key_file = "$root/destination/pouch.key"
+INI
+run --use coder --import-login transfer; bad
+contains "$root/stderr" 'login transfer Pouch or its key is missing'
+[[ ! -e "$root/transfer/pouch" ]]
+run --use coder --export-login remote; bad
+contains "$root/stderr" 'login transfer requires a local encrypted Pouch'
+run --use coder --export-login transfer; ok
+contains "$root/stdout" "Exported siwc login for agent 'coder'"
+[[ -s "$root/transfer/pouch" && -s "$root/transfer/pouch.key" ]]
+run --use coder --export-login transfer; bad
+contains "$root/stderr" 'store already contains a login export'
+run --use coder --export-login transfer --yes; ok
+run --use coder --export-login transfer --import-login transfer; bad
+run --use coder --export-login transfer --include-credentials; bad
+
+mkdir -m 700 "$root/incoming"
+cp -p "$root/transfer/pouch" "$root/transfer/pouch.key" "$root/incoming/"
+"$cli" --build "$root/receiver"
+printf '[client]\nprovider = siwc\n' >"$root/receiver/config.ini"
+"$cli" --agents-store destination --make "$root/receiver"
+run --agents-store destination --use receiver --provider chatgpt --import-login incoming; bad
+contains "$root/stderr" 'store has no login export for the selected provider'
+run --agents-store destination --use receiver --import-login incoming; ok
+contains "$root/stdout" "Imported siwc login for agent 'receiver'"
+run --agents-store destination --use receiver --import-login incoming; bad
+contains "$root/stderr" 'selected agent already has a login'
+run --agents-store destination --use receiver --import-login incoming --yes; ok
+run --agents-store destination --use receiver -Nni 'use imported login'; ok
+contains "$root/stdout" 'SIWC OK'
+run --use coder -Nni 'source login remains usable'; ok
+contains "$root/stdout" 'SIWC OK'
+jq -se 'length == 4' "$root/grants.jsonl" >/dev/null
+jq -se 'length == 6 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
+  "$root/responses.jsonl" >/dev/null
+
+if grep -raqF -e fixture-access -e fixture-refresh -e rotated-refresh -e renewed-access \
+    "$root/tmp" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$work" \
+    "$root/transfer" "$root/incoming" "$root/destination"; then
+  fail 'a managed login token appeared outside encrypted Pouch'
+fi

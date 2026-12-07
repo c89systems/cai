@@ -252,12 +252,25 @@ static int read_record(cai_cli_pouch *pouch, const char *name,
   return rc;
 }
 
-static int write_metadata(lc_lease *lease, agent_record *record,
-                          cai_error *error) {
+static int require_login_pouch(const cai_cli_pouch *pouch, cai_error *error) {
+  return cai_cli_pouch_is_local(pouch)
+             ? CAI_OK
+             : invalid(error, "managed login credentials require a local "
+                              "encrypted Pouch agents store");
+}
+
+static int write_metadata(const cai_cli_pouch *pouch, lc_lease *lease,
+                          agent_record *record, cai_error *error) {
   cai_source *source = NULL;
   lc_source *input = NULL;
   lc_error local;
-  int rc = cai_cli_mapped_source(&record_map, record, &source, error);
+  int rc = CAI_OK;
+  if (record->authentication.kind != LONEJSON_JSON_VALUE_NULL ||
+      record->siwc_authentication.kind != LONEJSON_JSON_VALUE_NULL)
+    rc = require_login_pouch(pouch, error);
+  if (rc != CAI_OK)
+    return rc;
+  rc = cai_cli_mapped_source(&record_map, record, &source, error);
   lc_error_init(&local);
   if (rc == CAI_OK)
     rc = cai_cli_lc_source(source, &input, error);
@@ -419,7 +432,7 @@ static int authentication_publish(void *context, lc_lease *lease,
                                      &local) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &local);
   if (rc == CAI_OK)
-    rc = write_metadata(lease, record, error);
+    rc = write_metadata(update->auth->pouch, lease, record, error);
   cai_source_close(previous);
   authentication_close(record);
   return rc;
@@ -440,7 +453,9 @@ int cai_cli_agent_auth_init(cai_cli_agent_auth *auth, cai_cli_pouch *pouch,
                             const char *name, cai_error *error) {
   int rc;
   memset(auth, 0, sizeof(*auth));
-  rc = cai_cli_agent_name(name, auth->name, error);
+  rc = require_login_pouch(pouch, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_agent_name(name, auth->name, error);
   if (rc == CAI_OK) {
     auth->pouch = pouch;
     auth->storage.context = auth;
@@ -448,6 +463,88 @@ int cai_cli_agent_auth_init(cai_cli_agent_auth *auth, cai_cli_pouch *pouch,
     auth->storage.replace = authentication_replace;
   }
   return rc;
+}
+
+static int login_export(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
+                        const char *key, int siwc, int replace,
+                        cai_error *error) {
+  lc_lease *lease = NULL;
+  cai_source *source = NULL;
+  int rc =
+      cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &lease, error);
+  if (rc == CAI_OK)
+    rc = authentication_load(auth, key, &source, error);
+  rc = cai_cli_pouch_unlock(lease, rc, error);
+  /* The source owns a committed snapshot in memory. Release the agent lock
+   * before acquiring the transfer destination so opposite transfers can run. */
+  if (rc == CAI_OK && source == NULL)
+    rc =
+        invalid(error, "selected agent has no managed login for this provider");
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_login_export(transfer, siwc, replace, source, error);
+  cai_source_close(source);
+  return rc;
+}
+
+static int login_snapshot_load(void *context, const char *key, cai_source **out,
+                               cai_error *error) {
+  (void)key;
+  return cai_cli_pouch_agent_private(context, out, error);
+}
+
+static int login_snapshot_replace(void *context, const char *key,
+                                  cai_source *source, cai_error *error) {
+  (void)context;
+  (void)key;
+  (void)source;
+  return invalid(error, "login transfer snapshot is read-only");
+}
+
+static int login_import(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
+                        const char *key, int siwc, int replace,
+                        cai_error *error) {
+  lc_lease *transfer_lease = NULL, *agent_lease = NULL;
+  cai_source *source = NULL, *existing = NULL;
+  cai_blob_store storage = {login_snapshot_load, login_snapshot_replace, NULL};
+  cai_chatgpt_auth_config config;
+  cai_chatgpt_auth *validated = NULL;
+  int rc =
+      cai_cli_pouch_login_import_open(transfer, siwc, &transfer_lease, error);
+  if (rc == CAI_OK) {
+    /* Hold the export lease across validation and import of the same record.
+     * Opening an auth handle parses only. No token request is needed. */
+    storage.context = transfer_lease;
+    cai_chatgpt_auth_config_init(&config);
+    config.storage = &storage;
+    config.storage_key = key;
+    rc = siwc ? cai_siwc_auth_open(&config, &validated, error)
+              : cai_chatgpt_auth_open(&config, &validated, error);
+    cai_chatgpt_auth_close(validated);
+  }
+  if (rc == CAI_OK)
+    rc = login_snapshot_load(transfer_lease, key, &source, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_agent_login_lock(auth->pouch, auth->name, &agent_lease,
+                                        error);
+  if (rc == CAI_OK && !replace)
+    rc = authentication_load(auth, key, &existing, error);
+  if (rc == CAI_OK && existing != NULL)
+    rc = invalid(error, "selected agent already has a login for this provider; "
+                        "use --yes to replace it");
+  cai_source_close(existing);
+  if (rc == CAI_OK)
+    rc = authentication_replace(auth, key, source, error);
+  cai_source_close(source);
+  rc = cai_cli_pouch_unlock(agent_lease, rc, error);
+  return cai_cli_pouch_unlock(transfer_lease, rc, error);
+}
+
+int cai_cli_agent_auth_transfer(cai_cli_agent_auth *auth,
+                                cai_cli_pouch *transfer, int siwc,
+                                int exporting, int replace, cai_error *error) {
+  const char *key = siwc ? "siwc" : "auth.json";
+  return exporting ? login_export(auth, transfer, key, siwc, replace, error)
+                   : login_import(auth, transfer, key, siwc, replace, error);
 }
 
 static int append_file(agent_record *record, const char *path, const char *hash,
@@ -848,7 +945,7 @@ static int seed_publish(void *context, lc_lease *lease, cai_error *error) {
            ? CAI_OK
            : cai_cli_lc_error(error, &local);
   if (rc == CAI_OK)
-    rc = write_metadata(lease, &package->record, error);
+    rc = write_metadata(&package->repository, lease, &package->record, error);
   if (rc == CAI_OK && seed->resources != NULL)
     rc = cai_config_clone(seed->resources, &config, error);
   if (rc == CAI_OK && config != NULL) {
@@ -925,7 +1022,7 @@ static int seed_publish(void *context, lc_lease *lease, cai_error *error) {
                                 error);
   }
   if (rc == CAI_OK)
-    rc = write_metadata(lease, &package->record, error);
+    rc = write_metadata(&package->repository, lease, &package->record, error);
   cai_source_close(source);
   free(supplied.data);
   cai_config_close(config);
@@ -991,7 +1088,7 @@ static int publish(void *context, lc_lease *lease, cai_error *error) {
       rc = cai_cli_lj_error(error, &json_error);
   }
   if (rc == CAI_OK)
-    rc = write_metadata(lease, &package->record, error);
+    rc = write_metadata(&package->repository, lease, &package->record, error);
   if (rc == CAI_OK &&
       lc_lease_delete_all_attachments(lease, &deleted, &local) != LC_OK)
     rc = cai_cli_lc_error(error, &local);
@@ -1018,7 +1115,7 @@ static int publish(void *context, lc_lease *lease, cai_error *error) {
       rc = attach_tree(package, lease, trees[i], error);
   }
   if (rc == CAI_OK)
-    rc = write_metadata(lease, &package->record, error);
+    rc = write_metadata(&package->repository, lease, &package->record, error);
   lc_error_cleanup(&local);
   return rc;
 }
@@ -1706,7 +1803,7 @@ static int edit_publish(void *context, lc_lease *lease, cai_error *error) {
                                             &json_error) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &json_error);
   if (rc == CAI_OK)
-    rc = write_metadata(lease, record, error);
+    rc = write_metadata(&package->repository, lease, record, error);
   lc_error_cleanup(&local);
   return rc;
 }
@@ -2013,7 +2110,10 @@ int cai_cli_agent_package_run(const cai_cli_options *options,
     if (rc == CAI_OK && options->agent_auth_import != NULL) {
       cai_chatgpt_auth_config auth_config;
       cai_chatgpt_auth *auth = NULL;
-      rc = package_path(options, options->agent_auth_import, &auth_path, error);
+      rc = require_login_pouch(&package->repository, error);
+      if (rc == CAI_OK)
+        rc = package_path(options, options->agent_auth_import, &auth_path,
+                          error);
       cai_chatgpt_auth_config_init(&auth_config);
       auth_config.auth_json_path = auth_path;
       auth_config.logger_disabled = 1;

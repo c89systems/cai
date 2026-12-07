@@ -662,6 +662,26 @@ static void check_auth(cai_cli_pouch *pouch, cai_error *error) {
   cai_source_close(source);
 }
 
+static void check_remote_login_refused(const fixture *f,
+                                       cai_error *error) {
+  cai_cli_options *options = malloc(sizeof(*options));
+  cai_cli_pouch *remote = calloc(1U, sizeof(*remote));
+  cai_cli_agent_auth auth;
+  assert(options != NULL && remote != NULL);
+  *options = f->options;
+  options->lockd = "http://127.0.0.1:1";
+  assert(cai_cli_pouch_open_options(remote, options, NULL, error) == CAI_OK);
+  assert(cai_cli_agent_auth_init(&auth, remote, "default", error) ==
+         CAI_ERR_INVALID);
+  assert(auth.storage.load == NULL && auth.storage.replace == NULL);
+  assert(strstr(error->message, "local encrypted Pouch") != NULL);
+  cai_error_cleanup(error);
+  cai_error_init(error);
+  cai_cli_pouch_close(remote);
+  free(remote);
+  free(options);
+}
+
 static void *run(void *context) {
   fixture *f = context;
   char *args[9];
@@ -894,6 +914,7 @@ static void *run(void *context) {
                                     &f->startup, &error) == 1);
   assert(cai_test_storage_open_count() == 2U);
   check_legacy_migration(f, &error);
+  check_remote_login_refused(f, &error);
   cai_cli_agent_configuration_detach(f->first);
   assert(cai_config_get(f->first, "paths", "state_dir") != NULL);
   cai_config_close(f->first);

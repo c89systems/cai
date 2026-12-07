@@ -204,6 +204,7 @@ int cai_cli_pouch_list(cai_cli_pouch *pouch, const char *scope,
 /** Inspect a local root/key without creating either or opening an SDK client.
  */
 int cai_cli_pouch_store_present(const cai_cli_options *, int *, cai_error *);
+int cai_cli_pouch_is_local(const cai_cli_pouch *pouch);
 /** Read only the latest session metadata; never loads or replays context. */
 int cai_cli_pouch_latest_session(cai_cli_pouch *, const char *workspace,
                                  cai_cli_session *, cai_error *);
@@ -259,6 +260,10 @@ int cai_cli_pouch_agent_publish(cai_cli_pouch *, const char *name, int replace,
                                 cai_cli_agent_publish_fn, void *, cai_error *);
 int cai_cli_pouch_agent_login_lock(cai_cli_pouch *, const char *name,
                                    lc_lease **, cai_error *);
+int cai_cli_pouch_login_export(cai_cli_pouch *, int siwc, int replace,
+                               cai_source *, cai_error *);
+int cai_cli_pouch_login_import_open(cai_cli_pouch *, int siwc, lc_lease **,
+                                    cai_error *);
 /** Public committed metadata (attachment NULL) or attachment bytes. */
 int cai_cli_pouch_agent_read(cai_cli_pouch *, const char *name,
                              const char *attachment, cai_source **,

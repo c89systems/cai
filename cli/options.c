@@ -892,6 +892,10 @@ static int cli_read_options(int argc, char *const *argv,
       field = &options->agent_edit;
     else if (strcmp(flag, "--from-auth-json") == 0)
       field = &options->agent_auth_import;
+    else if (strcmp(flag, "--export-login") == 0)
+      field = &options->login_export_store;
+    else if (strcmp(flag, "--import-login") == 0)
+      field = &options->login_import_store;
     else if (strcmp(flag, "--sessions-store") == 0)
       field = &options->sessions_store;
     else if (strcmp(flag, "--messaging-store") == 0)
@@ -1063,16 +1067,21 @@ int cai_cli_read_options(int argc, char *const *argv,
   return cli_read_options(argc, argv, defaults, options, 0U, NULL);
 }
 
+int cai_cli_options_login_utility(const cai_cli_options *o) {
+  return o->login || o->login_export_store != NULL ||
+         o->login_import_store != NULL;
+}
+
 int cai_cli_options_utility(const cai_cli_options *o) {
   return o->terminate_headless || o->chrome_setup || o->chrome_remove ||
-         o->login || o->list || o->list_all || o->resume_list ||
-         o->delete_list || o->delete_id != NULL || o->export_id != NULL ||
-         o->import_file != NULL || o->install_skill != NULL ||
-         o->context_export != NULL || o->message != NULL ||
-         o->dump_developer_instructions != NULL || o->agent_build != NULL ||
-         o->agent_make != NULL || o->agent_dump != NULL ||
-         o->agent_dump_all != NULL || o->agent_edit != NULL ||
-         o->dump_system_prompts != NULL;
+         cai_cli_options_login_utility(o) || o->list || o->list_all ||
+         o->resume_list || o->delete_list || o->delete_id != NULL ||
+         o->export_id != NULL || o->import_file != NULL ||
+         o->install_skill != NULL || o->context_export != NULL ||
+         o->message != NULL || o->dump_developer_instructions != NULL ||
+         o->agent_build != NULL || o->agent_make != NULL ||
+         o->agent_dump != NULL || o->agent_dump_all != NULL ||
+         o->agent_edit != NULL || o->dump_system_prompts != NULL;
 }
 
 int cai_cli_store_name_valid(const char *name) {
@@ -1084,7 +1093,11 @@ int cai_cli_store_name_valid(const char *name) {
 int cai_cli_validate_options(cai_cli_options *options) {
   static const char *const providers[] = {
       "siwc", "chatgpt", "openai", "openrouter", "berget", "custom", NULL};
-  if (options->login) {
+  if (cai_cli_options_login_utility(options)) {
+    const char *operation =
+        options->login_export_store != NULL   ? "--export-login"
+        : options->login_import_store != NULL ? "--import-login"
+                                              : "--login";
     const char *conflict = NULL;
     if (options->review_and_fix)
       conflict = "--review-and-fix";
@@ -1106,8 +1119,10 @@ int cai_cli_validate_options(cai_cli_options *options) {
       conflict = "--auth-json";
     else if (options->dump_developer_instructions != NULL)
       conflict = "--dump-developer-instructions";
+    else if (options->headless || options->server != NULL)
+      conflict = options->headless ? "--headless" : "--server";
     if (conflict != NULL) {
-      cai_cli_option_error(options, "--login cannot be combined with %s",
+      cai_cli_option_error(options, "%s cannot be combined with %s", operation,
                            conflict);
       return -1;
     }
@@ -1143,8 +1158,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
        options->import_file != NULL ||
        options->dump_developer_instructions != NULL ||
        options->context_export != NULL || options->install_skill != NULL ||
-       options->login || options->message != NULL || options->chrome_setup ||
-       options->chrome_remove)) {
+       cai_cli_options_login_utility(options) || options->message != NULL ||
+       options->chrome_setup || options->chrome_remove)) {
     cai_cli_option_error(options, "agent package operations cannot be combined "
                                   "with runtime or other utility operations");
     return -1;
@@ -1153,7 +1168,11 @@ int cai_cli_validate_options(cai_cli_options *options) {
       !cai_cli_store_name_valid(options->sessions_store) ||
       !cai_cli_store_name_valid(options->messaging_store) ||
       (options->context_store != NULL &&
-       !cai_cli_store_name_valid(options->context_store))) {
+       !cai_cli_store_name_valid(options->context_store)) ||
+      (options->login_export_store != NULL &&
+       !cai_cli_store_name_valid(options->login_export_store)) ||
+      (options->login_import_store != NULL &&
+       !cai_cli_store_name_valid(options->login_import_store))) {
     cai_cli_option_error(options, "invalid store name");
     return -1;
   }
@@ -1299,13 +1318,15 @@ int cai_cli_validate_options(cai_cli_options *options) {
   }
   if ((options->list + options->list_all + options->resume_list +
        options->delete_list + (options->delete_id != NULL) + options->login +
-       options->chrome_setup + options->chrome_remove +
-       (options->export_id != NULL) + (options->import_file != NULL) +
-       (options->install_skill != NULL) + (options->message != NULL) +
-       (options->context_export != NULL)) > 1) {
+       (options->login_export_store != NULL) +
+       (options->login_import_store != NULL) + options->chrome_setup +
+       options->chrome_remove + (options->export_id != NULL) +
+       (options->import_file != NULL) + (options->install_skill != NULL) +
+       (options->message != NULL) + (options->context_export != NULL)) > 1) {
     cai_cli_option_error(options, "%s",
                          "select only one of --list, --list-all, --resume "
-                         "without ID, --delete, --login, "
+                         "without ID, --delete, --login, --export-login, "
+                         "--import-login, "
                          "--export, --context-export, --import, "
                          "--install-skill, or --message\n");
     return -1;
@@ -1407,10 +1428,11 @@ int cai_cli_validate_options(cai_cli_options *options) {
     cai_cli_option_error(options, "invalid provider: %s\n", options->provider);
     return -1;
   }
-  if (options->login || options->server != NULL || options->list ||
-      options->list_all || options->resume_list || options->export_id != NULL ||
-      options->import_file != NULL || options->install_skill != NULL ||
-      options->message != NULL || options->context_export != NULL)
+  if (cai_cli_options_login_utility(options) || options->server != NULL ||
+      options->list || options->list_all || options->resume_list ||
+      options->export_id != NULL || options->import_file != NULL ||
+      options->install_skill != NULL || options->message != NULL ||
+      options->context_export != NULL)
     return 1;
   if (strcmp(options->provider, "custom") == 0) {
     if (options->endpoint == NULL ||

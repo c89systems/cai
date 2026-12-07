@@ -10,6 +10,10 @@ static int agent_key(const char *name, char key[72], cai_error *error) {
   return CAI_OK;
 }
 
+int cai_cli_pouch_is_local(const cai_cli_pouch *pouch) {
+  return pouch->connection != NULL && pouch->connection->local;
+}
+
 int cai_cli_pouch_agent_read(cai_cli_pouch *pouch, const char *name,
                              const char *attachment, cai_source **out,
                              cai_error *error) {
@@ -38,6 +42,43 @@ int cai_cli_pouch_agent_login_lock(cai_cli_pouch *pouch, const char *name,
    * while holding its serial refresh lock. */
   memcpy(key, "login.", 6U);
   return acquire_wait(pouch, pouch->agents_namespace, key, 30L, out, error);
+}
+
+static int login_transfer_lock(cai_cli_pouch *pouch, int siwc, lc_lease **out,
+                               cai_error *error) {
+  const char *key = siwc ? "login-export.siwc" : "login-export.chatgpt";
+  *out = NULL;
+  if (!cai_cli_pouch_is_local(pouch))
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "login transfer requires a local encrypted Pouch");
+  return acquire_wait(pouch, pouch->agents_namespace, key, 30L, out, error);
+}
+
+int cai_cli_pouch_login_export(cai_cli_pouch *pouch, int siwc, int replace,
+                               cai_source *source, cai_error *error) {
+  lc_lease *lease = NULL;
+  int rc = login_transfer_lock(pouch, siwc, &lease, error);
+  if (rc == CAI_OK && !replace && lease->state_etag != NULL &&
+      lease->state_etag[0] != '\0')
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "store already contains a login export; use --yes "
+                       "to replace it");
+  if (rc == CAI_OK)
+    rc = update(lease, source, error);
+  return release_mode(lease, rc != CAI_OK, rc, error);
+}
+
+int cai_cli_pouch_login_import_open(cai_cli_pouch *pouch, int siwc,
+                                    lc_lease **out, cai_error *error) {
+  int rc = login_transfer_lock(pouch, siwc, out, error);
+  if (rc == CAI_OK &&
+      ((*out)->state_etag == NULL || (*out)->state_etag[0] == '\0')) {
+    rc = cai_cli_error(error, CAI_ERR_INVALID,
+                       "store has no login export for the selected provider");
+    rc = release_mode(*out, 1, rc, error);
+    *out = NULL;
+  }
+  return rc;
 }
 
 int cai_cli_pouch_agent_publish(cai_cli_pouch *pouch, const char *name,

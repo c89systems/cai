@@ -45,6 +45,7 @@ typedef struct cai_cli_options {
   const char *agent_edit;
   const char *dump_system_prompts;
   const char *agent_auth_import;
+  const char *login_export_store, *login_import_store;
   int include_credentials;
   const char *context_store, *context_namespace, *context_export;
   int context;
@@ -207,6 +208,7 @@ int cai_cli_store_name_valid(const char *name);
  * Help/version/invalid argv and raw Chrome entry points are classified by the
  * invocation dispatcher before there is a valid options object. */
 int cai_cli_options_utility(const cai_cli_options *);
+int cai_cli_options_login_utility(const cai_cli_options *);
 const char *cai_cli_instruction_at(const cai_cli_options *options,
                                    size_t index);
 

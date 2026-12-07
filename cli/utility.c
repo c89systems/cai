@@ -292,6 +292,41 @@ static int terminate_servers(utility_run *u) {
         "some workspace servers could not be stopped; see preceding errors");
   return rc;
 }
+static int transfer_login(utility_run *u, const char *agent, int siwc) {
+  cai_cli_options selected;
+  int exporting = u->options.login_export_store != NULL;
+  const char *store =
+      exporting ? u->options.login_export_store : u->options.login_import_store;
+  int rc, present;
+
+  u->operation = exporting ? "export login" : "import login";
+  rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
+  if (rc == CAI_OK)
+    rc = cai_cli_store_options(u->configuration, &u->options, store, &selected,
+                               &u->error);
+  if (rc == CAI_OK && selected.lockd != NULL &&
+      strncmp(selected.lockd, "pouch://", 8U) != 0)
+    rc = cai_cli_error(&u->error, CAI_ERR_INVALID,
+                       "login transfer requires a local encrypted Pouch");
+  if (rc == CAI_OK && !exporting) {
+    rc = cai_cli_pouch_store_present(&selected, &present, &u->error);
+    if (rc == CAI_OK && !present)
+      rc = cai_cli_error(&u->error, CAI_ERR_INVALID,
+                         "login transfer Pouch or its key is missing");
+  }
+  if (rc == CAI_OK)
+    rc = cai_cli_pouch_open_options(&u->messaging, &selected, u->log->logger,
+                                    &u->error);
+  if (rc == CAI_OK && !cai_app_bridge_cleanup_stop(u->bridge))
+    rc = cai_cli_agent_auth_transfer(&u->agent_auth, &u->messaging, siwc,
+                                     exporting, u->options.force, &u->error);
+  if (rc == CAI_OK && !cai_app_bridge_stopping(u->bridge))
+    printf("%s %s login for agent '%s' %s Pouch store '%s'.\n",
+           exporting ? "Exported" : "Imported", u->options.provider,
+           u->agent_auth.name, exporting ? "to" : "from", store);
+  return rc;
+}
+
 static int dispatch(utility_run *u) {
   cai_cli_options selected;
   cai_sink *destination = NULL;
@@ -317,12 +352,16 @@ static int dispatch(utility_run *u) {
         u->configuration->get(u->configuration, "chrome", "socket_directory"),
         u->log->logger, &u->error);
   }
-  if (u->options.login && !siwc && strcmp(u->options.provider, "chatgpt") != 0)
+  if (cai_cli_options_login_utility(&u->options) && !siwc &&
+      strcmp(u->options.provider, "chatgpt") != 0)
     return cai_cli_error(&u->error, CAI_ERR_INVALID,
-                         "--login requires the siwc or chatgpt provider");
+                         u->options.login
+                             ? "--login requires the siwc or chatgpt provider"
+                             : "login transfer requires the siwc or chatgpt "
+                               "provider");
   store =
-      u->options.login             ? u->options.agents_store
-      : u->options.message != NULL ? u->options.messaging_store
+      cai_cli_options_login_utility(&u->options) ? u->options.agents_store
+      : u->options.message != NULL               ? u->options.messaging_store
       : u->options.context_export != NULL && u->options.context_store != NULL
           ? u->options.context_store
           : u->options.sessions_store;
@@ -350,6 +389,8 @@ static int dispatch(utility_run *u) {
     free(host);
     return rc;
   }
+  if (cai_cli_options_login_utility(&u->options))
+    return transfer_login(u, agent, siwc);
   if (u->options.context_export != NULL) {
     cai_context_config config;
     cai_context *context = NULL;
