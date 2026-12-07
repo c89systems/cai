@@ -3,7 +3,6 @@
 #include "attach.h"
 #include "batch.h"
 #include "feed_tcp.h"
-#include "log.h"
 #include "options.h"
 #include "process.h"
 #include "web.h"
@@ -30,6 +29,7 @@ int main(int argc, char **argv) {
   cai_cli_options options;
   int code = 1;
   int diagnostic_presented = 0;
+  int terminal, terminal_frontend, batch;
   int rc;
   if (argc > 1 && strcmp(argv[1], "--internal-web-gateway") == 0)
     return cai_cli_web_entry(argc, argv);
@@ -54,25 +54,25 @@ int main(int argc, char **argv) {
   /* Reuse the primary parser so a value such as -i '--headless' cannot
    * accidentally select a process mode. Help/version/dump remain utilities. */
   rc = cai_cli_read_options(argc, argv, NULL, &options);
+  terminal = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+  batch = rc > 0 && cai_cli_batch_mode(&options);
+  terminal_frontend = rc > 0 && terminal && !batch && !options.headless &&
+                      !options.non_interactive && !options.review &&
+                      !cai_cli_options_utility(&options);
   if (rc > 0 && options.web && !options.headless &&
-      (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))) {
+      !terminal) {
     error.code = CAI_ERR_INVALID;
     error.message =
         strdup("--web and --web-port require the TUI or --headless");
     rc = CAI_ERR_INVALID;
-  } else if (rc > 0 && options.server != NULL &&
-             !cai_cli_batch_mode(&options) &&
-             (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))) {
+  } else if (rc > 0 && options.server != NULL && !batch && !terminal) {
     error.code = CAI_ERR_INVALID;
     error.message = strdup("--server requires an interactive terminal");
     rc = CAI_ERR_INVALID;
   } else if (rc > 0 && options.headless)
     rc = cai_cli_headless_run(&config, argc - 1,
                               (const char *const *)(argv + 1), &code, &error);
-  else if (rc > 0 && (cai_cli_batch_mode(&options) ||
-                      (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
-                       !options.non_interactive && !options.review &&
-                       !cai_cli_options_utility(&options))))
+  else if (batch || terminal_frontend)
     rc = cai_cli_attach_run(&config, argc, argv, &code, &diagnostic_presented,
                             &error);
   else {
@@ -82,13 +82,18 @@ int main(int argc, char **argv) {
                     &error);
   }
   if (rc != CAI_OK && !diagnostic_presented) {
-    cai_cli_log *log = NULL;
-    if (cai_cli_log_new(&log, PSLOG_LEVEL_WARN, 0, NULL, NULL) == CAI_OK) {
-      log->logger->error(log->logger,
-                         error.message != NULL ? error.message
-                                               : cai_status_string(rc),
-                         NULL, 0U);
-      (void)cai_cli_log_release(log);
+    pslog_config logging;
+    pslog_logger *logger;
+    pslog_default_config(&logging);
+    logging.mode = terminal_frontend ? PSLOG_MODE_CONSOLE : PSLOG_MODE_JSON;
+    logging.min_level = PSLOG_LEVEL_WARN;
+    logging.output = pslog_output_from_fp(stderr, 0);
+    logger = pslog_new_from_env("LOG_", &logging);
+    if (logger != NULL) {
+      logger->error(logger,
+                    error.message != NULL ? error.message : cai_status_string(rc),
+                    NULL, 0U);
+      logger->destroy(logger);
     } else
       fputs("cai: cannot initialize application or diagnostic logger\n",
             stderr);

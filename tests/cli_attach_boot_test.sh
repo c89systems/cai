@@ -100,15 +100,27 @@ wait_for test ! -e "$publication"
 exec {first_input}>&-
 exec {second_input}>&-
 
-# Denial is an invocation error before the terminal editor owns the TTY.
+# Denial is logged through pslog before the terminal editor owns the TTY.
 export CAI_TEST_REQUIRE_APPROVAL=1
 base=("$cli" -p custom --endpoint "$endpoint" -m gpt-5.6-luna --no-terminal --no-image-generation --no-mcp -C "$root/other" --runtime-dir "$runtime_root")
-terminal_launch
+CAI_TEST_TERMINAL_STDERR=1 terminal_launch
+wait_for test -s "$term/status"
+wait "$terminal_pid" || true
+terminal_pid=
+contains "$term/raw" 'Workspace is not approved.'
+contains "$term/raw" 'ERR'
+contains "$term/raw" $'\033['
+[[ $(wc -l <"$term/raw") == 1 ]]
+[[ $(cat "$term/status") != 0 ]]
+
+LOG_MODE=json LOG_OUTPUT="$root/approval.jsonl" terminal_launch
 wait_for test -f "$term/status"
 wait "$terminal_pid" || true
 terminal_pid=
-contains "$term/stderr" 'Workspace is not approved.'
-[[ $(grep -c 'Workspace is not approved.' "$term/stderr") == 1 ]]
+jq -se 'map(select(.lvl == "error")) |
+  length == 1 and (.[0].msg | startswith("Workspace is not approved."))' \
+  "$root/approval.jsonl" >/dev/null
+[[ ! -s "$term/stderr" ]]
 [[ ! -s "$term/raw" ]]
 [[ $(cat "$term/status") != 0 ]]
 [[ $(requests) == 2 ]]
