@@ -66,29 +66,26 @@ signing into SIWC, use `cai -N` to start a fresh session on the new provider.
 ## Transfer a managed login
 
 SIWC signs in through a browser callback. A Pouch transfer can bring that
-login to a host where the callback is impractical. The selected agent's
-provider or an explicit `--provider siwc` or `--provider chatgpt` picks the
-login. Configure a named local Pouch store in the bootstrap configuration.
-
-```ini
-[store.transfer]
-endpoint = "pouch:///absolute/path/login-transfer/pouch"
-key_file = "/absolute/path/login-transfer/pouch.key"
-```
+login to a host where the callback is impractical. Both commands use the
+configured agents store. In the default setup, that is the same Pouch used
+for sessions and the rest of CAI state. Select a different agents store
+through `[storage] agents_store`, `--agents-store NAME`, or
+`CAI_AGENTS_STORE`.
 
 ```sh
-cai --use engineer --export-login transfer
-cai --use receiver --import-login transfer
+cai --use engineer --export-login
+cai --use receiver --import-login
 ```
 
-Publish the receiving agent first. Its name can differ from the source
-agent's name. After export finishes, copy the encrypted Pouch and its key
-securely into a user-owned directory with mode `0700` and configure the
-named store on the receiving host. Treat the store and key together as a
-login credential. Each transfer store holds one
-export per provider. Use `--yes` to replace an existing export or destination
-login. You control when to retire the source login and which copies refresh
-it. [Named stores](configuration.md#paths-and-named-stores)
+The selected agent's provider or an explicit `--provider` chooses the login
+type. Export saves a snapshot in Pouch, with one snapshot per provider in
+that store. Import reads the snapshot into the selected receiving agent.
+Use `--yes` to replace an existing snapshot or receiving login.
+
+On another host, configure CAI to use a protected copy of the store and its
+key. That copy contains everything stored in that Pouch. The receiving agent
+must already exist in the selected store. You control which copies use and
+refresh the login. [Named stores](configuration.md#paths-and-named-stores)
 
 ## MCP configuration credentials
 

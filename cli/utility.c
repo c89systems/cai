@@ -293,37 +293,19 @@ static int terminate_servers(utility_run *u) {
   return rc;
 }
 static int transfer_login(utility_run *u, const char *agent, int siwc) {
-  cai_cli_options selected;
-  int exporting = u->options.login_export_store != NULL;
-  const char *store =
-      exporting ? u->options.login_export_store : u->options.login_import_store;
-  int rc, present;
+  int exporting = u->options.export_login;
+  int rc;
 
   u->operation = exporting ? "export login" : "import login";
   rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
-  if (rc == CAI_OK)
-    rc = cai_cli_store_options(u->configuration, &u->options, store, &selected,
-                               &u->error);
-  if (rc == CAI_OK && selected.lockd != NULL &&
-      strncmp(selected.lockd, "pouch://", 8U) != 0)
-    rc = cai_cli_error(&u->error, CAI_ERR_INVALID,
-                       "login transfer requires a local encrypted Pouch");
-  if (rc == CAI_OK && !exporting) {
-    rc = cai_cli_pouch_store_present(&selected, &present, &u->error);
-    if (rc == CAI_OK && !present)
-      rc = cai_cli_error(&u->error, CAI_ERR_INVALID,
-                         "login transfer Pouch or its key is missing");
-  }
-  if (rc == CAI_OK)
-    rc = cai_cli_pouch_open_options(&u->messaging, &selected, u->log->logger,
-                                    &u->error);
   if (rc == CAI_OK && !cai_app_bridge_cleanup_stop(u->bridge))
-    rc = cai_cli_agent_auth_transfer(&u->agent_auth, &u->messaging, siwc,
-                                     exporting, u->options.force, &u->error);
+    rc = cai_cli_agent_auth_transfer(&u->agent_auth, siwc, exporting,
+                                     u->options.force, &u->error);
   if (rc == CAI_OK && !cai_app_bridge_stopping(u->bridge))
     printf("%s %s login for agent '%s' %s Pouch store '%s'.\n",
            exporting ? "Exported" : "Imported", u->options.provider,
-           u->agent_auth.name, exporting ? "to" : "from", store);
+           u->agent_auth.name, exporting ? "to" : "from",
+           u->options.agents_store);
   return rc;
 }
 

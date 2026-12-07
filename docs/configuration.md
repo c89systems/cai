@@ -18,11 +18,13 @@ cai --home ./agent-home
 CAI uses XDG locations by default. `--home` groups configuration, state, cache,
 data and runtime paths under one root. Explicit path settings take precedence.
 Named stores can route sessions, agents, messaging and context separately.
-Application storage defaults to an encrypted Pouch file at `state_dir/pouch`.
+By default, all CAI state shares one encrypted Pouch file at `state_dir/pouch`.
 The encryption key lives beside it. CAI uses liblockdc guards on the store
 file to coordinate session use, deletion, and writers. Use the upgraded CAI
-in every process sharing the store. Managed login requires the agents store
-to use local encrypted Pouch. [Credential storage](providers.md#credential-storage)
+in every process sharing the store. An optional `[storage] agents_store`
+selection routes agent definitions and their login records to another local
+encrypted Pouch. Login export and import follow that selection.
+[Credential storage](providers.md#credential-storage)
 
 liblockdc handles upgrades from supported Pouch layouts on open. Stop clients
 and back up the store with its original key before upgrading. Keep the same

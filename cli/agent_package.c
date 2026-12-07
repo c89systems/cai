@@ -465,9 +465,8 @@ int cai_cli_agent_auth_init(cai_cli_agent_auth *auth, cai_cli_pouch *pouch,
   return rc;
 }
 
-static int login_export(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
-                        const char *key, int siwc, int replace,
-                        cai_error *error) {
+static int login_export(cai_cli_agent_auth *auth, const char *key, int siwc,
+                        int replace, cai_error *error) {
   lc_lease *lease = NULL;
   cai_source *source = NULL;
   int rc =
@@ -476,12 +475,12 @@ static int login_export(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
     rc = authentication_load(auth, key, &source, error);
   rc = cai_cli_pouch_unlock(lease, rc, error);
   /* The source owns a committed snapshot in memory. Release the agent lock
-   * before acquiring the transfer destination so opposite transfers can run. */
+   * before taking the export lock, which import acquires first. */
   if (rc == CAI_OK && source == NULL)
     rc =
         invalid(error, "selected agent has no managed login for this provider");
   if (rc == CAI_OK)
-    rc = cai_cli_pouch_login_export(transfer, siwc, replace, source, error);
+    rc = cai_cli_pouch_login_export(auth->pouch, siwc, replace, source, error);
   cai_source_close(source);
   return rc;
 }
@@ -500,16 +499,15 @@ static int login_snapshot_replace(void *context, const char *key,
   return invalid(error, "login transfer snapshot is read-only");
 }
 
-static int login_import(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
-                        const char *key, int siwc, int replace,
-                        cai_error *error) {
+static int login_import(cai_cli_agent_auth *auth, const char *key, int siwc,
+                        int replace, cai_error *error) {
   lc_lease *transfer_lease = NULL, *agent_lease = NULL;
   cai_source *source = NULL, *existing = NULL;
   cai_blob_store storage = {login_snapshot_load, login_snapshot_replace, NULL};
   cai_chatgpt_auth_config config;
   cai_chatgpt_auth *validated = NULL;
-  int rc =
-      cai_cli_pouch_login_import_open(transfer, siwc, &transfer_lease, error);
+  int rc = cai_cli_pouch_login_import_open(auth->pouch, siwc, &transfer_lease,
+                                           error);
   if (rc == CAI_OK) {
     /* Hold the export lease across validation and import of the same record.
      * Opening an auth handle parses only. No token request is needed. */
@@ -539,12 +537,11 @@ static int login_import(cai_cli_agent_auth *auth, cai_cli_pouch *transfer,
   return cai_cli_pouch_unlock(transfer_lease, rc, error);
 }
 
-int cai_cli_agent_auth_transfer(cai_cli_agent_auth *auth,
-                                cai_cli_pouch *transfer, int siwc,
+int cai_cli_agent_auth_transfer(cai_cli_agent_auth *auth, int siwc,
                                 int exporting, int replace, cai_error *error) {
   const char *key = siwc ? "siwc" : "auth.json";
-  return exporting ? login_export(auth, transfer, key, siwc, replace, error)
-                   : login_import(auth, transfer, key, siwc, replace, error);
+  return exporting ? login_export(auth, key, siwc, replace, error)
+                   : login_import(auth, key, siwc, replace, error);
 }
 
 static int append_file(agent_record *record, const char *path, const char *hash,

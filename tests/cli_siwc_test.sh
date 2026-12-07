@@ -112,51 +112,47 @@ session=$(current_session_id)
 "$cli" --export "$session" --export-out "$work/export"
 [[ -s "$work/export.md" && -s "$work/export.jsonl" ]]
 
+run --use coder --import-login; bad
+contains "$root/stderr" 'store has no login export for the selected provider'
+run --use coder --export-login incoming; bad
+run --use coder --import-login incoming; bad
+run --use coder --export-login; ok
+contains "$root/stdout" "Exported siwc login for agent 'coder' to Pouch store 'default'"
+run --use coder --export-login; bad
+contains "$root/stderr" 'store already contains a login export'
+run --use coder --export-login --yes; ok
+run --use coder --export-login --import-login; bad
+run --use coder --export-login --include-credentials; bad
+
+mkdir -m 700 "$root/incoming"
+cp -p "$XDG_STATE_HOME/cai/pouch" "$XDG_STATE_HOME/cai/pouch.key" "$root/incoming/"
 mkdir -p "$XDG_CONFIG_HOME/cai"
 cat >>"$XDG_CONFIG_HOME/cai/config.ini" <<INI
 
-[store.transfer]
-endpoint = "pouch://$root/transfer/pouch"
-key_file = "$root/transfer/pouch.key"
-
-[store.remote]
-endpoint = "http://127.0.0.1:1"
+[storage]
+agents_store = "incoming"
 
 [store.incoming]
 endpoint = "pouch://$root/incoming/pouch"
 key_file = "$root/incoming/pouch.key"
-
-[store.destination]
-endpoint = "pouch://$root/destination/pouch"
-key_file = "$root/destination/pouch.key"
 INI
-run --use coder --import-login transfer; bad
-contains "$root/stderr" 'login transfer Pouch or its key is missing'
-[[ ! -e "$root/transfer/pouch" ]]
-run --use coder --export-login remote; bad
-contains "$root/stderr" 'login transfer requires a local encrypted Pouch'
-run --use coder --export-login transfer; ok
-contains "$root/stdout" "Exported siwc login for agent 'coder'"
-[[ -s "$root/transfer/pouch" && -s "$root/transfer/pouch.key" ]]
-run --use coder --export-login transfer; bad
-contains "$root/stderr" 'store already contains a login export'
-run --use coder --export-login transfer --yes; ok
-run --use coder --export-login transfer --import-login transfer; bad
-run --use coder --export-login transfer --include-credentials; bad
-
-mkdir -m 700 "$root/incoming"
-cp -p "$root/transfer/pouch" "$root/transfer/pouch.key" "$root/incoming/"
 "$cli" --build "$root/receiver"
 printf '[client]\nprovider = siwc\n' >"$root/receiver/config.ini"
-"$cli" --agents-store destination --make "$root/receiver"
-run --agents-store destination --use receiver --provider chatgpt --import-login incoming; bad
+"$cli" --make "$root/receiver"
+run --use receiver --provider chatgpt --import-login; bad
 contains "$root/stderr" 'store has no login export for the selected provider'
-run --agents-store destination --use receiver --import-login incoming; ok
-contains "$root/stdout" "Imported siwc login for agent 'receiver'"
-run --agents-store destination --use receiver --import-login incoming; bad
+run --use receiver --import-login; ok
+contains "$root/stdout" "Imported siwc login for agent 'receiver' from Pouch store 'incoming'"
+run --use receiver --import-login; bad
 contains "$root/stderr" 'selected agent already has a login'
-run --agents-store destination --use receiver --import-login incoming --yes; ok
-run --agents-store destination --use receiver -Nni 'use imported login'; ok
+run --use receiver --export-login --yes; ok
+contains "$root/stdout" "Exported siwc login for agent 'receiver' to Pouch store 'incoming'"
+
+sed -i.bak 's/^agents_store = "incoming"$/agents_store = "default"/' "$XDG_CONFIG_HOME/cai/config.ini"
+run --use receiver --import-login --yes; bad
+CAI_AGENTS_STORE=incoming run --use receiver --import-login --yes; ok
+CAI_AGENTS_STORE=default run --agents-store incoming --use receiver --import-login --yes; ok
+run --agents-store incoming --use receiver -Nni 'use imported login'; ok
 contains "$root/stdout" 'SIWC OK'
 run --use coder -Nni 'source login remains usable'; ok
 contains "$root/stdout" 'SIWC OK'
@@ -165,7 +161,6 @@ jq -se 'length == 6 and all(.[2:][]; .authorization == "Bearer renewed-access")'
   "$root/responses.jsonl" >/dev/null
 
 if grep -raqF -e fixture-access -e fixture-refresh -e rotated-refresh -e renewed-access \
-    "$root/tmp" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$work" \
-    "$root/transfer" "$root/incoming" "$root/destination"; then
+    "$root/tmp" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$work" "$root/incoming"; then
   fail 'a managed login token appeared outside encrypted Pouch'
 fi

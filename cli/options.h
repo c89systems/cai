@@ -45,7 +45,6 @@ typedef struct cai_cli_options {
   const char *agent_edit;
   const char *dump_system_prompts;
   const char *agent_auth_import;
-  const char *login_export_store, *login_import_store;
   int include_credentials;
   const char *context_store, *context_namespace, *context_export;
   int context;
@@ -168,6 +167,7 @@ typedef struct cai_cli_options {
   int argc;
   size_t instruction_count;
   int login;
+  int export_login, import_login;
   /** Current-directory and whole-store listings are exclusive utility modes. */
   int list;
   int list_all;
