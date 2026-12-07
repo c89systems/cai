@@ -42,6 +42,7 @@ typedef struct cai_cli_presenter {
   int block_spacing_pending;
   int feed_breaks;
   int feed_ansi;
+  int startup_output; /* Finite output before the live terminal stream. */
   cai_cli_reasoning_quote reasoning_quote;
   int row_line_start;
   int row_ansi;

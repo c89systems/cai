@@ -22,18 +22,19 @@ trap finish EXIT
 height=25
 for mode in shell banner unterminated-banner; do
   program="$cli"
-  marker='SHELL PROMPT cai'
-  # A new Softline stream starts on a fresh bottom row. The mock shell
-  # prints its marker on row one before handing the terminal to CAI.
-  gap=$((height + 1))
-  unset CAI_TEST_APP_BANNER
+  first_startup_row=
+  second_startup_row=
+  unset CAI_TEST_APP_BANNER CAI_TEST_APP_INTRODUCTION
   if [[ "$mode" != shell ]]; then
     program="$host"
     export CAI_TEST_APP_BANNER=$'HOST STARTUP BANNER\n'
-    marker='HOST STARTUP BANNER'
-    gap=2
+    export CAI_TEST_APP_INTRODUCTION='**HOST INTRODUCTION**'
+    first_startup_row='HOST STARTUP BANNER'
+    second_startup_row='HOST INTRODUCTION'
     if [[ "$mode" == unterminated-banner ]]; then
-      export CAI_TEST_APP_BANNER='HOST STARTUP BANNER'
+      export CAI_TEST_APP_BANNER='HOST STARTUP BANNER: '
+      first_startup_row='HOST STARTUP BANNER: HOST INTRODUCTION'
+      second_startup_row=
     fi
   fi
   {
@@ -49,19 +50,23 @@ for mode in shell banner unterminated-banner; do
     tmux_run capture-pane -p -S - -t spacing:0.0 >"$root/screen"
     # The sticky greeting may already have advanced to the idle status. This
     # fixture tests rendered rows; the completed replay body is its boundary.
-    grep -Fq 'REPLAY READY' "$root/screen"
+    grep -Fq 'REPLAY READY' "$root/screen" &&
+      tail -n 1 "$root/screen" | grep -Eq '^>[[:space:]]*$'
   }
   wait_for ready
-  awk -v marker="$marker" -v gap="$gap" '
-    $0 == marker {above=NR}
+  awk -v first="$first_startup_row" -v second="$second_startup_row" \
+      -v gap="$((height + 1))" '
+    $0 == "SHELL PROMPT cai" {shell=NR}
+    shell && NR==shell+1 && $0!=first {exit 1}
+    shell && NR==shell+2 && $0!=second {exit 1}
     /^> STARTUP_USER$/ {
       found=1
-      if (!above || NR-above != gap) exit 1
+      if (!shell || NR-shell != gap) exit 1
       if (getline <= 0 || $0 != ">") exit 1
       if (getline <= 0 || $0 != "> STARTUP_CONTINUED") exit 1
     }
     END {if (!found) exit 1}' "$root/screen" || {
-      cat "$root/screen" >&2; fail 'Unexpected spacing before the first replayed prompt';
+      cat "$root/screen" >&2; fail 'Unexpected startup text or replay placement';
     }
   tmux_run send-keys -t spacing:0.0 /quit Enter
   dead() { [[ $(tmux_run display-message -p -t spacing:0.0 '#{pane_dead}') == 1 ]]; }

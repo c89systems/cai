@@ -27,13 +27,36 @@ int cai_cli_presenter_reconcile_output(cai_cli_presenter *state) {
   return 0;
 }
 
+typedef struct startup_span {
+  const char *bytes;
+  size_t count;
+} startup_span;
+
+static int startup_chunk(sl_t *sl, void *context, const char **bytes,
+                         size_t *count) {
+  startup_span *span = context;
+  (void)sl;
+  *bytes = span->bytes;
+  *count = span->count;
+  span->count = 0U;
+  return SL_OK;
+}
+
 int cai_cli_presenter_sink(void *context, const char *bytes, size_t count) {
   cai_cli_presenter *state;
   size_t i;
   state = (cai_cli_presenter *)context;
   if (count == 0U)
     return 0;
-  if (state->batch) {
+  if (state->startup_output) {
+    startup_span span;
+    span.bytes = bytes;
+    span.count = count;
+    if (sl_print_above(state->sl, startup_chunk, &span) != SL_OK) {
+      state->sink_failed = 1;
+      return -1;
+    }
+  } else if (state->batch) {
     if (fwrite(bytes, 1U, count, stdout) != count) {
       state->sink_failed = 1;
       return -1;
