@@ -56,15 +56,18 @@ read_url
 [[ "$url" == "http://127.0.0.1:$port/" ]]
 send '/webui off\r'
 expect 'Web UI is off.'
+wait_for web_stopped "$url"
 reject_web off 'server.web' --web
 send '/webui on\r'
-expect 'Web UI is running at'
+expect "Web UI is running at http://127.0.0.1:$port/"
+curl -fsS "$url" >/dev/null
 terminal_close
 terminal_start --web 0
 read_url
 terminal_close
 run -X; ok
 wait_for owner_stopped
+wait_for web_stopped "$url"
 
 # Bind failure belongs to workspace startup and must release the owner socket.
 reject_web occupied 'Workspace startup failed' --web "$(cat "$root/peer/port")"
@@ -73,7 +76,28 @@ wait_for owner_stopped
 terminal_start
 send '/webui\r'
 expect 'Web UI is off.'
+expect 'Use /webui on to start, /webui off to stop, or /webui PORT'
 reject_web disabled 'server.web' --web
+for invalid in 0 65536 -1 8082extra '8082 8083'; do
+  send "/webui $invalid\r"
+  expect 'Usage: /webui [on|off|PORT]'
+done
+send "/webui $port\r"
+expect "Web UI is running at http://127.0.0.1:$port/"
+read_url
+[[ "$url" == "http://127.0.0.1:$port/" ]]
+occupied_port=$(cat "$root/peer/port")
+send "/webui $occupied_port\r"
+expect 'Use /webui off before changing ports.'
+curl -fsS "$url" >/dev/null
+send '/webui off\r'
+expect 'Web UI is off.'
+wait_for web_stopped "$url"
+send "/webui $occupied_port\r"
+expect 'in use'
+send '/webui on\r'
+expect "Web UI is running at http://127.0.0.1:$port/"
+curl -fsS "$url" >/dev/null
 terminal_close
 wait_for owner_stopped
 [[ $(requests) == 0 ]]

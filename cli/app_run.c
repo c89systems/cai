@@ -124,7 +124,7 @@ typedef struct cli_state {
   char webui_call[256];
   cai_cli_web_action webui_action;
   int webui_boot;
-  unsigned short webui_port;
+  unsigned short webui_port, webui_requested_port, webui_pending_port;
   cai_cli_typing remote_typing;
   cai_cli_workspace_host *workspace_host;
   int host_stopped;
@@ -2608,6 +2608,7 @@ static int cli_export_pump(cli_state *state, cai_error *error) {
 }
 
 static int cli_webui_update(cli_state *state, cai_cli_web_action action,
+                            unsigned short requested_port,
                             cai_cli_web_status *status, cai_error *error) {
   const cai_cli_web_control *web = state->bridge->web;
   cai_cli_web_target target;
@@ -2618,7 +2619,7 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
     target.runtime = state->options.runtime_dir;
     target.workspace = state->workspace;
     target.instance = instance;
-    target.port = state->normal_options.web_port;
+    target.port = requested_port;
     target.replay_turns = state->options.replay_turns;
     target.prompt_listener =
         state->normal_options.headless ? state->options.prompt_listener : NULL;
@@ -2644,9 +2645,8 @@ static int cli_webui_update(cli_state *state, cai_cli_web_action action,
 }
 
 static int cli_webui_document(cli_state *state,
-                              const cai_cli_web_status *status) {
-  char message[320];
-  const char *text = "Web UI is off.\n";
+                              const cai_cli_web_status *status, int help) {
+  char message[512];
   if (status->phase == CAI_CLI_WEB_RUNNING) {
     snprintf(message, sizeof(message),
              "Web UI is running at http://127.0.0.1:%u/\n",
@@ -2654,35 +2654,66 @@ static int cli_webui_document(cli_state *state,
     if (status->prompt_address[0] != '\0')
       snprintf(message + strlen(message), sizeof(message) - strlen(message),
                "\nBrowser TCP prompt listener: %s\n", status->prompt_address);
-    text = message;
   } else if (status->phase == CAI_CLI_WEB_STARTING)
-    text = "Web UI is starting.\n";
+    strcpy(message, "Web UI is starting.\n");
   else if (status->phase == CAI_CLI_WEB_STOPPING)
-    text = "Web UI is stopping.\n";
-  return cli_markdown(state, text) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
+    strcpy(message, "Web UI is stopping.\n");
+  else
+    strcpy(message, "Web UI is off.\n");
+  if (help)
+    snprintf(message + strlen(message), sizeof(message) - strlen(message),
+             "\nUse `/webui on` to start, `/webui off` to stop, or "
+             "`/webui PORT` to start on a specific port. "
+             "`/webui on` reuses a port set explicitly.\n");
+  return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
 }
 
-static int cli_webui_command(cli_state *state, const char *argument,
+static int cli_webui_command(cli_state *state, const char *line,
                              cai_error *error) {
+  cai_cli_command_tokens tokens;
   cai_cli_web_action action = CAI_CLI_WEB_STATUS;
   cai_cli_web_status status;
+  unsigned short port = 0U;
   int rc;
-  if (strcmp(argument, "on") == 0)
+  cai_cli_command_parse(line, &tokens);
+  if (tokens.arguments_length == 2U && strncmp(tokens.arguments, "on", 2U) == 0)
     action = CAI_CLI_WEB_ON;
-  else if (strcmp(argument, "off") == 0)
+  else if (tokens.arguments_length == 3U &&
+           strncmp(tokens.arguments, "off", 3U) == 0)
     action = CAI_CLI_WEB_OFF;
-  else if (*argument != '\0')
-    return cai_cli_error(error, CAI_ERR_INVALID, "Usage: /webui [on|off]");
+  else if (tokens.arguments_length != 0U) {
+    char *end;
+    long value;
+    errno = 0;
+    value = strtol(tokens.arguments, &end, 10);
+    if (tokens.arguments[0] < '0' || tokens.arguments[0] > '9' || errno != 0 ||
+        end != tokens.arguments + tokens.arguments_length || value < 1L ||
+        value > 65535L)
+      return cai_cli_error(error, CAI_ERR_INVALID,
+                           "Usage: /webui [on|off|PORT], PORT is 1..65535");
+    port = (unsigned short)value;
+    action = CAI_CLI_WEB_ON;
+  }
   if (state->bridge->web == NULL || state->workspace_host == NULL)
     return cai_cli_error(
         error, CAI_ERR_INVALID,
         "Web UI control requires a standalone cai workspace server");
   if ((state->webui_boot && action == CAI_CLI_WEB_OFF) ||
       (state->webui_call[0] != '\0' && action != CAI_CLI_WEB_STATUS &&
-       action != state->webui_action))
+       (action != state->webui_action || port != 0U)))
     return cai_cli_error(error, CAI_ERR_INVALID,
                          "Wait for the current Web UI operation to finish");
-  rc = cli_webui_update(state, action, &status, error);
+  if (port != 0U) {
+    rc = cli_webui_update(state, CAI_CLI_WEB_STATUS, 0U, &status, error);
+    if (rc != CAI_OK)
+      return rc;
+    if (status.phase == CAI_CLI_WEB_RUNNING && status.port != port)
+      return cai_cli_error(error, CAI_ERR_INVALID,
+                           "Use /webui off before changing ports.");
+  }
+  rc = cli_webui_update(state, action,
+                        port != 0U ? port : state->webui_requested_port,
+                        &status, error);
   if (rc != CAI_OK)
     return rc;
   if (state->webui_call[0] == '\0' &&
@@ -2690,9 +2721,12 @@ static int cli_webui_command(cli_state *state, const char *argument,
        (action == CAI_CLI_WEB_OFF && status.phase == CAI_CLI_WEB_STOPPING))) {
     strcpy(state->webui_call, state->documents.call);
     state->webui_action = action;
+    state->webui_pending_port = port;
     return cai_cli_documents_suspend(&state->documents, error);
   }
-  return cli_webui_document(state, &status);
+  if (port != 0U && status.phase == CAI_CLI_WEB_RUNNING)
+    state->webui_requested_port = port;
+  return cli_webui_document(state, &status, action == CAI_CLI_WEB_STATUS);
 }
 
 static int cli_browser_shell_command(cli_state *state, const char *argument,
@@ -2731,7 +2765,7 @@ static int cli_webui_pump(cli_state *state, cai_error *error) {
   int rc, outcome;
   if (state->bridge->web == NULL)
     return CAI_OK;
-  rc = cli_webui_update(state, CAI_CLI_WEB_STATUS, &status, error);
+  rc = cli_webui_update(state, CAI_CLI_WEB_STATUS, 0U, &status, error);
   if (rc != CAI_OK || status.phase == CAI_CLI_WEB_STARTING ||
       status.phase == CAI_CLI_WEB_STOPPING)
     return rc;
@@ -2749,10 +2783,14 @@ static int cli_webui_pump(cli_state *state, cai_error *error) {
   if (rc != CAI_OK)
     return rc;
   state->webui_call[0] = '\0';
+  if (status.phase == CAI_CLI_WEB_RUNNING && status.failure[0] == '\0' &&
+      state->webui_pending_port != 0U)
+    state->webui_requested_port = state->webui_pending_port;
+  state->webui_pending_port = 0U;
   cai_error_init(&result);
   outcome = status.failure[0] != '\0'
                 ? cai_cli_error(&result, CAI_ERR_TRANSPORT, status.failure)
-                : cli_webui_document(state, &status);
+                : cli_webui_document(state, &status, 0);
   rc = cai_cli_documents_complete(&state->documents, outcome, &result);
   cai_error_cleanup(&result);
   state->settlement_pending = 1;
@@ -4728,9 +4766,8 @@ static int cli_handle_command(cli_state *state, const char *line,
   if (strcmp(line, "/goal") == 0 || strncmp(line, "/goal ", 6U) == 0 ||
       strncmp(line, "/goal\t", 6U) == 0)
     return cli_goal_command(state, line + 5U, error);
-  if (strcmp(line, "/webui") == 0 || strncmp(line, "/webui ", 7U) == 0)
-    return cli_webui_command(state, line[6] == '\0' ? line + 6U : line + 7U,
-                             error);
+  if (strncmp(line, "/webui", 6U) == 0 && strchr(" \t", line[6]) != NULL)
+    return cli_webui_command(state, line, error);
   if (strcmp(line, "/browser_shell") == 0 ||
       strncmp(line, "/browser_shell ", 15U) == 0)
     return cli_browser_shell_command(state, line + 14U + (line[14] == ' '),
@@ -5542,6 +5579,7 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
     goto cleanup;
   }
   state->webui_boot = state->options.web;
+  state->webui_requested_port = state->normal_options.web_port;
   rc = cli_prepare_runtime(
       state,
       state->options.activate_provider ? state->options.activation_session
@@ -5568,7 +5606,8 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
                     "--web requires a standalone cai workspace server");
       goto cleanup;
     }
-    rc = cli_webui_update(state, CAI_CLI_WEB_ON, &status, &error);
+    rc = cli_webui_update(state, CAI_CLI_WEB_ON, state->webui_requested_port,
+                          &status, &error);
     if (rc != CAI_OK)
       goto cleanup;
   }

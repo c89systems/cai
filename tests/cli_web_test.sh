@@ -250,7 +250,7 @@ expect 'TURN_FINISHED'
 [[ $(requests) == 5 ]]
 
 send '/webui now\r'
-expect 'Usage: /webui [on|off]'
+expect 'Usage: /webui [on|off|PORT]'
 send '/webui on\r'
 expect 'Web UI is running at'
 url=$(sed -nE 's/.*Web UI is running at (http:\/\/127\.0\.0\.1:[0-9]+\/).*/\1/p' "$term/feed" | tail -1)

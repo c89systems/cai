@@ -101,8 +101,9 @@ static const char *const help[] = {
     "immediately. |\n"
     "| `/log` | Show the full path of this session's log file, when "
     "configured. Also shown in `/status`. |\n"
-    "| `/webui [on\\|off]` | Show, start or stop the workspace's loopback Web "
-    "UI. |\n",
+    "| `/webui [on\\|off\\|PORT]` | Show, start or stop the workspace's "
+    "loopback "
+    "Web UI. `on` reuses a port set explicitly. |\n",
     "| `/browser_shell [on\\|off]` | Show or set browser shell access for "
     "this workspace. Off closes open browser shells. |\n",
     "| `/typesettings [PROFILE]` | Show or set this TUI's typing profile. |\n"
