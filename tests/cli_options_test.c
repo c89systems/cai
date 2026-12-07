@@ -582,9 +582,14 @@ static int help_file_write(void *context, const void *bytes, size_t count,
                                                     : CAI_ERR_TRANSPORT;
 }
 static int help_columns(void) {
+  static const char *const headings[] = {
+      "Agent and review\n",         "Workspace and sessions\n",
+      "Providers and login\n",      "Tools and sandbox\n",
+      "Messaging and networking\n", "Configuration and storage\n",
+      "General and display\n"};
   FILE *stream = tmpfile();
   char line[512];
-  size_t rows = 0U;
+  size_t section, first_row, rows = 0U;
   int failed = 0;
   cai_sink *sink = NULL;
   cai_sink_callbacks callbacks;
@@ -605,18 +610,37 @@ static int help_columns(void) {
       fgets(line, sizeof(line), stream) == NULL ||
       strcmp(line, "Usage: cai [options]\n") != 0)
     failed = 1;
-  while (fgets(line, sizeof(line), stream) != NULL) {
-    if (strncmp(line, "  ", 2U) != 0)
-      continue;
-    rows++;
-    if (strlen(line) <= 44U || line[42] != ' ' || line[43] == ' ' ||
-        line[43] == '\n') {
-      fprintf(stderr, "misaligned help row: %s", line);
+  while (fgets(line, sizeof(line), stream) != NULL &&
+         strcmp(line, headings[0]) != 0) {
+  }
+  for (section = 0U;
+       !failed && section < sizeof(headings) / sizeof(headings[0]); ++section) {
+    if (feof(stream) || strcmp(line, headings[section]) != 0) {
+      fprintf(stderr, "expected help heading: %s", headings[section]);
       failed = 1;
+      break;
     }
+    first_row = rows;
+    while (fgets(line, sizeof(line), stream) != NULL &&
+           strncmp(line, "  ", 2U) == 0) {
+      rows++;
+      if (strlen(line) <= 44U || line[42] != ' ' || line[43] == ' ' ||
+          line[43] == '\n') {
+        fprintf(stderr, "misaligned help row: %s", line);
+        failed = 1;
+      }
+    }
+    if (rows == first_row)
+      failed = 1;
+    if (section + 1U < sizeof(headings) / sizeof(headings[0])) {
+      if (feof(stream) || strcmp(line, "\n") != 0 ||
+          fgets(line, sizeof(line), stream) == NULL)
+        failed = 1;
+    } else if (!feof(stream))
+      failed = 1;
   }
   fclose(stream);
-  return failed || rows < 60U;
+  return failed || rows != cai_cli_help_count();
 }
 
 static int capture_options(void) {
