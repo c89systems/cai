@@ -110,7 +110,7 @@ int cai_cli_existing_frontend(const cai_app_config *app, cai_app_bridge *bridge,
                               cai_error *error) {
   existing_frontend *f = calloc(1U, sizeof(*f));
   cai_workspace_discovery_config discovery;
-  cai_cli_frontend_boot boot;
+  cai_cli_frontend_boot boot = {0};
   struct epoll_event event;
   int rc;
   if (f == NULL)

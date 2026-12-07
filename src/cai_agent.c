@@ -35,6 +35,10 @@ typedef struct cai_history_normalizer {
   int writer_active;
   int has_record;
   int rc;
+  size_t *portable_count;
+  size_t type_length;
+  char type[32];
+  int type_seen, role_string, skip_field;
 } cai_history_normalizer;
 
 typedef struct cai_lonejson_cai_sink_context {
@@ -2230,6 +2234,8 @@ cai_history_normalizer_start_item(cai_history_normalizer *normalizer,
     return cai_history_normalizer_fail(
         normalizer, "invalid history item structure", json_error);
   }
+  normalizer->type_seen = normalizer->role_string = normalizer->skip_field = 0;
+  normalizer->type_length = 0U;
   runtime = cai_agent_history_runtime(normalizer->session);
   memset(&normalizer->record, 0, sizeof(normalizer->record));
   cai_history_init_spooled(normalizer->session, &normalizer->record);
@@ -2255,6 +2261,20 @@ cai_history_normalizer_start_item(cai_history_normalizer *normalizer,
   return LONEJSON_STATUS_OK;
 }
 
+static int cai_history_portable_item(const cai_history_normalizer *normalizer) {
+  static const char *const types[] = {
+      "message", "function_call", "function_call_output", "custom_tool_call",
+      "custom_tool_call_output"};
+  size_t i;
+  if (!normalizer->type_seen)
+    return normalizer->role_string;
+  for (i = 0U; i < sizeof(types) / sizeof(types[0]); ++i)
+    if (normalizer->type_length == strlen(types[i]) &&
+        memcmp(normalizer->type, types[i], normalizer->type_length) == 0)
+      return 1;
+  return 0;
+}
+
 static lonejson_status
 cai_history_normalizer_finish_item(cai_history_normalizer *normalizer,
                                    lonejson_error *json_error) {
@@ -2270,9 +2290,13 @@ cai_history_normalizer_finish_item(cai_history_normalizer *normalizer,
   }
   normalizer->writer.cleanup(&normalizer->writer);
   normalizer->writer_active = 0;
-  if (status == LONEJSON_STATUS_OK) {
+  normalizer->skip_field = 0;
+  if (status == LONEJSON_STATUS_OK && (normalizer->portable_count == NULL ||
+                                       cai_history_portable_item(normalizer))) {
     normalizer->rc = cai_history_append_one_array_record_to_spool(
         normalizer->history, &normalizer->record, normalizer->error);
+    if (normalizer->rc == CAI_OK && normalizer->portable_count != NULL)
+      ++*normalizer->portable_count;
     if (normalizer->rc == CAI_OK &&
         normalizer->history ==
             &CAI_SESSION_IMPL(normalizer->session)->history &&
@@ -2299,6 +2323,10 @@ cai_history_normalizer_object_begin(void *user, lonejson_error *error) {
     return cai_history_normalizer_fail(normalizer,
                                        "history value must be an array", error);
   }
+  if (normalizer->skip_field) {
+    ++normalizer->depth;
+    return LONEJSON_STATUS_OK;
+  }
   if (normalizer->depth == 1U) {
     status = cai_history_normalizer_start_item(normalizer, error);
     if (status != LONEJSON_STATUS_OK) {
@@ -2321,6 +2349,10 @@ cai_history_normalizer_object_end(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field && normalizer->depth > 2U) {
+    --normalizer->depth;
+    return LONEJSON_STATUS_OK;
+  }
   if (normalizer->depth < 2U || !normalizer->writer_active) {
     return cai_history_normalizer_fail(
         normalizer, "invalid history object structure", error);
@@ -2343,6 +2375,10 @@ cai_history_normalizer_array_begin(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field) {
+    ++normalizer->depth;
+    return LONEJSON_STATUS_OK;
+  }
   if (normalizer->depth == 0U) {
     if (normalizer->root_array_seen) {
       return cai_history_normalizer_fail(
@@ -2374,6 +2410,10 @@ static lonejson_status cai_history_normalizer_array_end(void *user,
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field && normalizer->depth > 2U) {
+    --normalizer->depth;
+    return LONEJSON_STATUS_OK;
+  }
   if (normalizer->depth == 1U && !normalizer->writer_active) {
     normalizer->depth = 0U;
     return LONEJSON_STATUS_OK;
@@ -2400,6 +2440,8 @@ static lonejson_status cai_history_normalizer_key_begin(void *user,
 
   (void)error;
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->depth == 2U)
+    normalizer->skip_field = 0;
   normalizer->key_length = 0U;
   return LONEJSON_STATUS_OK;
 }
@@ -2411,6 +2453,8 @@ static lonejson_status cai_history_normalizer_key_chunk(void *user,
   cai_history_normalizer *normalizer;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   if (length > sizeof(normalizer->key) - 1U - normalizer->key_length) {
     return cai_history_normalizer_fail(
         normalizer, "history object key exceeds limit", error);
@@ -2421,12 +2465,35 @@ static lonejson_status cai_history_normalizer_key_chunk(void *user,
   return LONEJSON_STATUS_OK;
 }
 
+static int cai_history_key_is(const cai_history_normalizer *normalizer,
+                              const char *key) {
+  return normalizer->key_length == strlen(key) &&
+         memcmp(normalizer->key, key, normalizer->key_length) == 0;
+}
+
 static lonejson_status cai_history_normalizer_key_end(void *user,
                                                       lonejson_error *error) {
   cai_history_normalizer *normalizer;
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->portable_count != NULL && normalizer->depth == 2U) {
+    static const char *const fields[] = {"type",  "role",    "call_id",
+                                         "name",  "content", "arguments",
+                                         "input", "output"};
+    size_t i;
+    /* Drop whole provider-owned values before writing any of their bytes. */
+    for (i = 0U; i < sizeof(fields) / sizeof(fields[0]); ++i)
+      if (cai_history_key_is(normalizer, fields[i]))
+        break;
+    normalizer->skip_field = i == sizeof(fields) / sizeof(fields[0]);
+    if (i == 0U) {
+      normalizer->type_seen = 1;
+      normalizer->type_length = 0U;
+    }
+  }
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   if (!normalizer->writer_active) {
     return cai_history_normalizer_fail(normalizer,
                                        "history key is outside an item", error);
@@ -2443,6 +2510,11 @@ cai_history_normalizer_string_begin(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
+  if (normalizer->portable_count != NULL && normalizer->depth == 2U &&
+      cai_history_key_is(normalizer, "role"))
+    normalizer->role_string = 1;
   if (normalizer->depth == 1U) {
     status = cai_history_normalizer_start_item(normalizer, error);
     if (status != LONEJSON_STATUS_OK) {
@@ -2465,6 +2537,17 @@ cai_history_normalizer_string_chunk(void *user, const char *data, size_t length,
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
+  if (normalizer->portable_count != NULL && normalizer->depth == 2U &&
+      cai_history_key_is(normalizer, "type")) {
+    if (length > sizeof(normalizer->type) - normalizer->type_length)
+      normalizer->type_length = sizeof(normalizer->type);
+    else {
+      memcpy(normalizer->type + normalizer->type_length, data, length);
+      normalizer->type_length += length;
+    }
+  }
   status =
       normalizer->writer.string_chunk(&normalizer->writer, data, length, error);
   return cai_history_normalizer_writer_status(
@@ -2477,6 +2560,8 @@ cai_history_normalizer_string_end(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   status = normalizer->writer.string_end(&normalizer->writer, error);
   if (cai_history_normalizer_writer_status(normalizer, status,
                                            "failed to stream history string",
@@ -2494,6 +2579,8 @@ cai_history_normalizer_number_begin(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   if (normalizer->depth == 1U) {
     status = cai_history_normalizer_start_item(normalizer, error);
     if (status != LONEJSON_STATUS_OK) {
@@ -2516,6 +2603,8 @@ cai_history_normalizer_number_chunk(void *user, const char *data, size_t length,
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   status =
       normalizer->writer.number_chunk(&normalizer->writer, data, length, error);
   return cai_history_normalizer_writer_status(
@@ -2528,6 +2617,8 @@ cai_history_normalizer_number_end(void *user, lonejson_error *error) {
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   status = normalizer->writer.number_end(&normalizer->writer, error);
   if (cai_history_normalizer_writer_status(normalizer, status,
                                            "failed to stream history number",
@@ -2545,6 +2636,8 @@ static lonejson_status cai_history_normalizer_boolean(void *user, int value,
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
   if (normalizer->depth == 1U) {
     status = cai_history_normalizer_start_item(normalizer, error);
     if (status != LONEJSON_STATUS_OK) {
@@ -2572,6 +2665,11 @@ static lonejson_status cai_history_normalizer_null(void *user,
   lonejson_status status;
 
   normalizer = (cai_history_normalizer *)user;
+  if (normalizer->skip_field)
+    return LONEJSON_STATUS_OK;
+  if (normalizer->portable_count != NULL && normalizer->depth == 2U &&
+      cai_history_key_is(normalizer, "type"))
+    normalizer->type_seen = 0;
   if (normalizer->depth == 1U) {
     status = cai_history_normalizer_start_item(normalizer, error);
     if (status != LONEJSON_STATUS_OK) {
@@ -2593,37 +2691,22 @@ static lonejson_status cai_history_normalizer_null(void *user,
              : LONEJSON_STATUS_OK;
 }
 
-/** Per-invocation scratch belongs to the heap, including callback reentry. */
-typedef struct cai_history_append_array_record_to_spool_scratch {
-  cai_history_normalizer normalizer;
-} cai_history_append_array_record_to_spool_scratch;
-static int cai_history_append_array_record_to_spool_with_scratch(
-    cai_session *session, lonejson_spooled *history,
-    const lonejson_spooled *json, cai_error *error,
-    cai_history_append_array_record_to_spool_scratch *scratch) {
-  cai_spooled_reader_context reader_context;
-
+static int cai_history_append_records(cai_session *session,
+                                      lonejson_spooled *history,
+                                      lonejson_reader_fn read, void *context,
+                                      size_t *portable_count, cai_error *error,
+                                      cai_history_normalizer *normalizer) {
+  lonejson *runtime = cai_agent_history_runtime(session);
   lonejson_value_visitor visitor;
   lonejson_error json_error;
   lonejson_status status;
 
-  if (json == NULL || json->size_fn(json) == 0U) {
-    return CAI_OK;
-  }
-  memset(&reader_context, 0, sizeof(reader_context));
-  reader_context.cursor = *json;
-  lonejson_error_init(&json_error);
-  if (reader_context.cursor.rewind(&reader_context.cursor, &json_error) !=
-      LONEJSON_STATUS_OK) {
-    return cai_set_error_detail(error, CAI_ERR_TRANSPORT,
-                                "failed to rewind history items",
-                                json_error.message);
-  }
-  memset(&scratch->normalizer, 0, sizeof(scratch->normalizer));
-  scratch->normalizer.session = session;
-  scratch->normalizer.history = history;
-  scratch->normalizer.error = error;
-  scratch->normalizer.rc = CAI_OK;
+  memset(normalizer, 0, sizeof(*normalizer));
+  normalizer->session = session;
+  normalizer->history = history;
+  normalizer->error = error;
+  normalizer->portable_count = portable_count;
+  normalizer->rc = CAI_OK;
   visitor = lonejson_default_value_visitor();
   visitor.object_begin = cai_history_normalizer_object_begin;
   visitor.object_end = cai_history_normalizer_object_end;
@@ -2641,23 +2724,21 @@ static int cai_history_append_array_record_to_spool_with_scratch(
   visitor.boolean_value = cai_history_normalizer_boolean;
   visitor.null_value = cai_history_normalizer_null;
   lonejson_error_init(&json_error);
-  status = cai_agent_history_runtime(session)->visit_value_reader(
-      cai_agent_history_runtime(session), cai_history_spooled_reader,
-      &reader_context, &visitor, &scratch->normalizer, &json_error);
-  if (scratch->normalizer.writer_active) {
-    scratch->normalizer.writer.cleanup(&scratch->normalizer.writer);
-  }
-  if (scratch->normalizer.has_record) {
-    scratch->normalizer.record.cleanup(&scratch->normalizer.record);
-  }
-  if (scratch->normalizer.rc != CAI_OK) {
-    return scratch->normalizer.rc;
-  }
-  if (status != LONEJSON_STATUS_OK || !scratch->normalizer.root_array_seen ||
-      scratch->normalizer.depth != 0U) {
-    return cai_set_error_detail(error, CAI_ERR_INVALID,
-                                "failed to parse history item array",
-                                json_error.message);
+  status = runtime->visit_value_reader(runtime, read, context, &visitor,
+                                       normalizer, &json_error);
+  if (normalizer->writer_active)
+    normalizer->writer.cleanup(&normalizer->writer);
+  if (normalizer->has_record)
+    normalizer->record.cleanup(&normalizer->record);
+  if (normalizer->rc != CAI_OK)
+    return normalizer->rc;
+  if (status != LONEJSON_STATUS_OK || !normalizer->root_array_seen ||
+      normalizer->depth != 0U) {
+    return cai_set_error_detail(
+        error, portable_count != NULL ? CAI_ERR_PROTOCOL : CAI_ERR_INVALID,
+        portable_count != NULL ? "convert portable session history"
+                               : "failed to parse history item array",
+        json_error.message);
   }
   return CAI_OK;
 }
@@ -2665,16 +2746,26 @@ static int cai_history_append_array_record_to_spool_with_scratch(
 static int cai_history_append_array_record_to_spool(
     cai_session *session, lonejson_spooled *history,
     const lonejson_spooled *json, cai_error *error) {
-  cai_history_append_array_record_to_spool_scratch *scratch =
-      (cai_history_append_array_record_to_spool_scratch *)cai_alloc(
-          NULL, sizeof(*scratch));
+  cai_spooled_reader_context reader;
+  cai_history_normalizer *normalizer;
+  lonejson_error local;
   int rc;
-  if (scratch == NULL)
+  if (json == NULL || json->size_fn(json) == 0U)
+    return CAI_OK;
+  memset(&reader, 0, sizeof(reader));
+  reader.cursor = *json;
+  lonejson_error_init(&local);
+  if (reader.cursor.rewind(&reader.cursor, &local) != LONEJSON_STATUS_OK)
+    return cai_set_error_detail(error, CAI_ERR_TRANSPORT,
+                                "failed to rewind history items",
+                                local.message);
+  normalizer = cai_alloc(NULL, sizeof(*normalizer));
+  if (normalizer == NULL)
     return cai_set_error(error, CAI_ERR_NOMEM,
                          "allocate history normalization scratch");
-  rc = cai_history_append_array_record_to_spool_with_scratch(
-      session, history, json, error, scratch);
-  cai_free_mem(NULL, scratch);
+  rc = cai_history_append_records(session, history, cai_history_spooled_reader,
+                                  &reader, NULL, error, normalizer);
+  cai_free_mem(NULL, normalizer);
   return rc;
 }
 

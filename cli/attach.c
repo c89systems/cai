@@ -42,7 +42,7 @@ struct cai_cli_attach_boot {
   unsigned char instance[16];
   char workspace[4096];
   char failure[CAI_CLI_BOOTSTRAP_MESSAGE];
-  int resolved, reconciled, failure_code;
+  int resolved, reconciled, failure_code, waiting_for_provider;
 };
 static uint64_t now_ms(void) {
   struct timespec now;
@@ -73,23 +73,16 @@ static int discover(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
 }
 static int launch(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
   const char **arguments;
-  int i, rc, proceed;
+  int i, rc;
   if (s->launch_error != NULL)
     return cai_cli_error(error, s->launch_error->code,
                          s->launch_error->message != NULL
                              ? s->launch_error->message
                              : cai_status_string(s->launch_error->code));
-  if (s->provider_approval != NULL) {
-    rc = cai_cli_confirm_startup_provider(s->options, s->provider_approval,
-                                          &proceed, error);
-    if (rc != CAI_OK)
-      return rc;
-    if (!proceed) {
-      s->resolved = CAI_CLI_FRONTEND_STOPPED;
-      return CAI_OK;
-    }
-    now = now_ms();
-  }
+  if (s->options->activate_provider && s->provider_approval == NULL &&
+      !s->options->force)
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "Provider change requires terminal approval or --yes");
   arguments = calloc((size_t)s->argc + 1U, sizeof(*arguments));
   if (arguments == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM,
@@ -103,11 +96,23 @@ static int launch(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
   free(arguments);
   return rc;
 }
+static int provider_answer(void *context, int accepted, cai_error *error) {
+  cai_cli_attach_boot *s = context;
+  s->waiting_for_provider = 0;
+  if (!accepted)
+    return CAI_OK;
+  cai_cli_record_provider_approval(s->options, s->provider_approval);
+  return launch(s, now_ms(), error);
+}
 static int pump(void *context, uint64_t now, cai_app_client_config *target,
                 int *ready, cai_error *error) {
   cai_cli_attach_boot *s = context;
   int rc;
   *ready = 0;
+  if (s->waiting_for_provider) {
+    *ready = CAI_CLI_FRONTEND_CONFIRM_PROVIDER;
+    return CAI_OK;
+  }
   if (s->child != NULL) {
     const cai_cli_spawn_state *state;
     rc = cai_cli_spawn_pump(s->child, now, error);
@@ -151,7 +156,7 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
     if (state.phase == CAI_WORKSPACE_FOUND) {
       const cai_workspace_discovery_result *result =
           cai_workspace_discovery_get_result(s->query);
-      if (s->provider_approval != NULL)
+      if (s->options->activate_provider && s->options->server == NULL)
         return cai_cli_error(
             error, CAI_ERR_INVALID,
             "Workspace is already running. Use /provider in that session.");
@@ -178,6 +183,11 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
                            "no running server matches --server");
     cai_workspace_discovery_close(s->query);
     s->query = NULL;
+    if (!s->resolved && s->provider_approval != NULL && !s->reconciled) {
+      s->waiting_for_provider = 1;
+      *ready = CAI_CLI_FRONTEND_CONFIRM_PROVIDER;
+      return CAI_OK;
+    }
     if (!s->resolved)
       return launch(s, now, error);
   }
@@ -352,17 +362,14 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     rc = cai_cli_attach_boot_open(&options, child_owner, &launch, argc - 1,
                                   (const char *const *)(argv + 1), &startup,
                                   error);
-  if (rc == CAI_OK && (launch_error.code != CAI_OK ||
-                       (options.activate_provider && options.server == NULL))) {
-    if (launch_error.code != CAI_OK)
-      startup->launch_error = &launch_error;
-    if (options.activate_provider && options.server == NULL)
-      startup->provider_approval = &launch.provider_approval;
+  if (rc == CAI_OK && launch_error.code != CAI_OK) {
+    startup->launch_error = &launch_error;
     rc = await_existing(startup, error);
-    if (rc == CAI_OK && startup->resolved == CAI_CLI_FRONTEND_STOPPED) {
-      *exit_code = 0;
-      goto done;
-    }
+  }
+  if (rc == CAI_OK && launch.terminal_lifetime && options.activate_provider &&
+      options.server == NULL) {
+    startup->provider_approval = &launch.provider_approval;
+    startup->adapter.provider_answer = provider_answer;
   }
   if (rc != CAI_OK)
     goto done;

@@ -108,117 +108,6 @@ static int cai_history_prefix(cai_session *session, size_t keep,
   return rc;
 }
 
-typedef struct cai_portable_item {
-  char *type, *role, *call_id, *name;
-  lonejson_json_value content, arguments, input, output;
-} cai_portable_item;
-
-static const lonejson_field cai_portable_fields[] = {
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_portable_item, type, "type"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_portable_item, role, "role"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_portable_item, call_id,
-                                          "call_id"),
-    LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_portable_item, name, "name"),
-    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(cai_portable_item, content, "content"),
-    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(cai_portable_item, arguments,
-                                        "arguments"),
-    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(cai_portable_item, input, "input"),
-    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(cai_portable_item, output, "output")};
-LONEJSON_MAP_DEFINE(cai_portable_map, cai_portable_item, cai_portable_fields);
-
-static lonejson_read_result
-cai_portable_read(void *context, unsigned char *data, size_t capacity) {
-  lonejson_spooled *spool = context;
-  return spool->read(spool, data, capacity);
-}
-
-static int cai_portable_item_allowed(const cai_portable_item *item) {
-  const char *type = item->type;
-  return type == NULL ? item->role != NULL
-                      : strcmp(type, "message") == 0 ||
-                            strcmp(type, "function_call") == 0 ||
-                            strcmp(type, "function_call_output") == 0 ||
-                            strcmp(type, "custom_tool_call") == 0 ||
-                            strcmp(type, "custom_tool_call_output") == 0;
-}
-
-static int cai_portable_write_record(cai_session *session,
-                                     lonejson_spooled *record,
-                                     lonejson_spooled *history, int *kept,
-                                     cai_error *error) {
-  cai_portable_item item;
-  lonejson_json_value *values[4];
-  lonejson_spooled fields[4] = {{0}}, next = {0};
-  cai_history_sink_context sinks[4], sink;
-  lonejson *runtime = cai_agent_history_runtime(session);
-  lonejson_array_stream *stream = NULL;
-  lonejson_error local;
-  lonejson_status status;
-  size_t i;
-  int rc = CAI_OK;
-
-  *kept = 0;
-  values[0] = &item.content;
-  values[1] = &item.arguments;
-  values[2] = &item.input;
-  values[3] = &item.output;
-  memset(&item, 0, sizeof(item));
-  lonejson_error_init(&local);
-  status = runtime->init(runtime, &cai_portable_map, &item, &local);
-  if (status != LONEJSON_STATUS_OK)
-    return cai_set_error(error, CAI_ERR_NOMEM,
-                         "initialize portable history item");
-  for (i = 0U; status == LONEJSON_STATUS_OK && i < 4U; ++i) {
-    cai_history_init_spooled(session, &fields[i]);
-    sinks[i].spool = &fields[i];
-    status = values[i]->methods->set_parse_sink(
-        values[i], cai_history_lonejson_sink, &sinks[i], &local);
-  }
-  if (status == LONEJSON_STATUS_OK)
-    status = record->rewind(record, &local);
-  if (status == LONEJSON_STATUS_OK)
-    stream = runtime->array_stream_open_reader(runtime, "", cai_portable_read,
-                                               record, &local);
-  if (stream == NULL || stream->next(stream, &cai_portable_map, &item,
-                                     &local) != LONEJSON_ARRAY_STREAM_ITEM)
-    status = LONEJSON_STATUS_INVALID_JSON;
-  if (stream != NULL)
-    stream->close(stream);
-  if (status == LONEJSON_STATUS_OK && cai_portable_item_allowed(&item)) {
-    for (i = 0U; status == LONEJSON_STATUS_OK && i < 4U; ++i) {
-      if (fields[i].size_fn(&fields[i]) != 0U) {
-        status = fields[i].rewind(&fields[i], &local);
-        if (status == LONEJSON_STATUS_OK)
-          status = values[i]->methods->set_reader(values[i], cai_portable_read,
-                                                  &fields[i], &local);
-      }
-    }
-    cai_history_init_spooled(session, &next);
-    sink.spool = &next;
-    rc = cai_history_append_bytes(&next, "[", 1U, error);
-    if (rc == CAI_OK && status == LONEJSON_STATUS_OK)
-      status =
-          runtime->serialize_sink(runtime, &cai_portable_map, &item,
-                                  cai_history_lonejson_sink, &sink, &local);
-    if (rc == CAI_OK && status == LONEJSON_STATUS_OK)
-      rc = cai_history_append_bytes(&next, "]", 1U, error);
-    if (rc == CAI_OK && status == LONEJSON_STATUS_OK)
-      rc = cai_history_append_one_array_record_to_spool(history, &next, error);
-    *kept = rc == CAI_OK && status == LONEJSON_STATUS_OK;
-  }
-  if (rc == CAI_OK && status != LONEJSON_STATUS_OK)
-    rc =
-        cai_set_error_detail(error, CAI_ERR_PROTOCOL,
-                             "convert portable session history", local.message);
-  runtime->cleanup(runtime, &cai_portable_map, &item, NULL);
-  for (i = 0U; i < 4U; ++i)
-    if (fields[i].cleanup != NULL)
-      fields[i].cleanup(&fields[i]);
-  if (next.cleanup != NULL)
-    next.cleanup(&next);
-  return rc;
-}
-
 /* Preserve the journal's entry and transcript ownership while translating
  * model-history offsets. Provider-owned items never enter the new spool. */
 int cai_session_portable_history(cai_session *session, lonejson_spooled *out,
@@ -226,15 +115,17 @@ int cai_session_portable_history(cai_session *session, lonejson_spooled *out,
                                  cai_error *error) {
   cai_session_impl *impl = CAI_SESSION_IMPL(session);
   cai_spooled_record_reader *reader = cai_alloc(NULL, sizeof(*reader));
+  cai_history_normalizer *normalizer = cai_alloc(NULL, sizeof(*normalizer));
   cai_history_block *blocks = NULL;
   unsigned long length;
   size_t index = 0U, entry = 0U;
   lonejson_error local;
-  int rc = CAI_OK, have, kept;
+  int rc = CAI_OK, have;
   *items = 0U;
   if (impl->history_blocks.count != 0U)
     blocks = cai_alloc(NULL, impl->history_blocks.count * sizeof(*blocks));
-  if (reader == NULL || (impl->history_blocks.count != 0U && blocks == NULL)) {
+  if (reader == NULL || normalizer == NULL ||
+      (impl->history_blocks.count != 0U && blocks == NULL)) {
     rc =
         cai_set_error(error, CAI_ERR_NOMEM, "allocate portable history cursor");
     goto done;
@@ -253,21 +144,18 @@ int cai_session_portable_history(cai_session *session, lonejson_spooled *out,
   }
   cai_history_init_spooled(session, out);
   while (rc == CAI_OK) {
-    lonejson_spooled record = {0};
+    cai_history_record_json_reader record;
     while (entry < impl->history_blocks.count &&
            blocks[entry].first_item == (long long)index)
       blocks[entry++].first_item = (long long)*items;
     rc = cai_history_read_record_length(reader, &length, &have, error);
     if (rc != CAI_OK || !have)
       break;
-    rc = cai_compaction_copy_history_record(session, reader, length, &record,
-                                            error);
-    if (rc == CAI_OK)
-      rc = cai_portable_write_record(session, &record, out, &kept, error);
-    if (rc == CAI_OK)
-      *items += (size_t)kept;
-    if (record.cleanup != NULL)
-      record.cleanup(&record);
+    record.records = reader;
+    record.remaining = length;
+    record.error = error;
+    rc = cai_history_append_records(session, out, cai_history_record_json_read,
+                                    &record, items, error, normalizer);
     ++index;
   }
   if (rc == CAI_OK) {
@@ -278,6 +166,7 @@ int cai_session_portable_history(cai_session *session, lonejson_spooled *out,
   }
 done:
   cai_free_mem(NULL, blocks);
+  cai_free_mem(NULL, normalizer);
   cai_free_mem(NULL, reader);
   return rc;
 }

@@ -32,7 +32,7 @@ typedef struct frontend_run {
   cai_app_frontend_status status;
   cai_error error;
   char *directory;
-  int rc, code;
+  int rc, code, provider_decision;
 } frontend_run;
 
 static int agent_mode(const cai_cli_options *o) {
@@ -73,6 +73,8 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
       return cai_cli_error(error, CAI_ERR_TRANSPORT,
                            "workspace owner stopped before batch completion");
     *ready = CAI_CLI_FRONTEND_STOPPED;
+  } else if (r->boot.provider_answer != NULL && r->provider_decision == 0) {
+    *ready = CAI_CLI_FRONTEND_CONFIRM_PROVIDER;
   } else if (r->status.ready && r->status.has_server &&
              r->status.phase == CAI_ATTACHMENT_READY) {
     *target = r->target;
@@ -81,6 +83,54 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
   }
   return CAI_OK;
 }
+static int provider_answer(void *context, int accepted, cai_error *error) {
+  frontend_run *r = context;
+  uint64_t value = 1U;
+  ssize_t written;
+  pthread_mutex_lock(&r->bridge->lock);
+  r->provider_decision = accepted ? 1 : -1;
+  pthread_mutex_unlock(&r->bridge->lock);
+  do {
+    written = write(r->bridge->fd, &value, sizeof(value));
+  } while (written < 0 && errno == EINTR);
+  return written == (ssize_t)sizeof(value) || (written < 0 && errno == EAGAIN)
+             ? CAI_OK
+             : cai_cli_error(error, CAI_ERR_TRANSPORT,
+                             "wake owner after provider confirmation");
+}
+
+/** Leave runtime and host callbacks on the run() caller. Wake it for either
+ * the terminal's answer or a host STOP, without consuming queued controls. */
+static int wait_provider_answer(frontend_run *r, int *proceed,
+                                cai_error *error) {
+  struct pollfd wake;
+  uint64_t value;
+  int decision, rc;
+  *proceed = 0;
+  wake.fd = r->bridge->fd;
+  wake.events = POLLIN;
+  while (!cai_app_bridge_stopping(r->bridge)) {
+    pthread_mutex_lock(&r->bridge->lock);
+    decision = r->provider_decision;
+    pthread_mutex_unlock(&r->bridge->lock);
+    if (decision != 0) {
+      *proceed = decision > 0;
+      if (*proceed)
+        cai_cli_record_provider_approval(&r->options,
+                                         &r->bridge->provider_approval);
+      return CAI_OK;
+    }
+    rc = poll(&wake, 1U, -1);
+    if (rc < 0 && errno == EINTR)
+      continue;
+    if (rc < 0 || (wake.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "wait for startup provider confirmation");
+    (void)read(wake.fd, &value, sizeof(value));
+  }
+  return CAI_OK;
+}
+
 static void *frontend(void *context) {
   frontend_run *r = context;
   r->rc = cai_cli_batch_mode(&r->options)
@@ -101,7 +151,7 @@ int cai_cli_run_frontend(const cai_app_config *application,
   cai_cli_options early;
   cai_attachment_config lifetime;
   pthread_t thread;
-  int parsed, rc = CAI_OK, code = 1, started = 0;
+  int parsed, rc = CAI_OK, code = 1, started = 0, proceed = 1;
   *handled = 0;
   if (resolved != NULL)
     early = resolved->options;
@@ -202,23 +252,21 @@ int cai_cli_run_frontend(const cai_app_config *application,
     if (rc != CAI_OK)
       goto done;
   }
-  {
-    int proceed;
-    rc = cai_cli_confirm_startup_provider(
-        &r->options, &bridge->provider_approval, &proceed, error);
-    if (rc != CAI_OK)
-      goto done;
-    if (!proceed) {
-      *exit_code = 0;
-      goto done;
-    }
-  }
   cai_app_client_config_init(&r->target);
   r->target.runtime_directory = r->options.runtime_dir;
   r->target.workspace = r->options.directory;
   r->boot.context = r;
   r->boot.prepare = prepare;
   r->boot.pump = pump;
+  if (r->options.activate_provider) {
+    if (!cai_cli_batch_mode(&r->options))
+      r->boot.provider_answer = provider_answer;
+    else if (!r->options.force) {
+      rc = cai_cli_error(error, CAI_ERR_INVALID,
+                         "Provider change requires terminal approval or --yes");
+      goto done;
+    }
+  }
   rc = cai_app_bridge_frontend_open(bridge, error);
   if (rc != CAI_OK)
     goto done;
@@ -229,16 +277,21 @@ int cai_cli_run_frontend(const cai_app_config *application,
   }
   started = 1;
   cai_attachment_config_init(&lifetime);
-  code = cai_cli_app_controller_run(
-      argc, argv, application, bridge, &r->startup, &lifetime, 0,
-      cai_cli_batch_mode(&r->options) ? CAI_CLI_OWNER_BATCH_FRONTEND
-                                      : CAI_CLI_OWNER_FRONTEND,
-      &r->prepared);
+  if (r->boot.provider_answer != NULL)
+    rc = wait_provider_answer(r, &proceed, error);
+  if (rc == CAI_OK && proceed)
+    code = cai_cli_app_controller_run(
+        argc, argv, application, bridge, &r->startup, &lifetime, 0,
+        cai_cli_batch_mode(&r->options) ? CAI_CLI_OWNER_BATCH_FRONTEND
+                                        : CAI_CLI_OWNER_FRONTEND,
+        &r->prepared);
+  else if (rc == CAI_OK)
+    code = 0;
   /* Wake a terminal whose owner failed or stopped before it could attach.
    * The outer run finalizes the same status after joining this receiver. */
   cai_app_bridge_frontend_owner_end(bridge, code);
   (void)pthread_join(thread, NULL); /* Exact owned, joinable frontend. */
-  if (r->rc != CAI_OK && code == 0)
+  if (rc == CAI_OK && r->rc != CAI_OK && code == 0)
     rc = cai_cli_error(error, r->rc,
                        r->error.message != NULL ? r->error.message
                                                 : "terminal attachment failed");

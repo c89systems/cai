@@ -22,8 +22,16 @@ int cai_cli_forms_browser_answer(cai_cli_forms *, const sl_www_request_t *);
 
 struct cai_cli_options;
 struct cai_cli_provider_approval;
-int cai_cli_confirm_startup_provider(const struct cai_cli_options *,
-                                     struct cai_cli_provider_approval *, int *,
-                                     cai_error *);
+typedef struct cai_cli_startup_provider_form {
+  sl_form_t *native;
+  sl_form_request_t request;
+  char message[640];
+} cai_cli_startup_provider_form;
+int cai_cli_open_startup_provider_form(const struct cai_cli_options *, sl_t *,
+                                       sl_form_callback_t, void *,
+                                       cai_cli_startup_provider_form *,
+                                       cai_error *);
+void cai_cli_record_provider_approval(const struct cai_cli_options *,
+                                      struct cai_cli_provider_approval *);
 
 #endif

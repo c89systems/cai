@@ -1,12 +1,10 @@
 #include "form_ui.h"
 #include "app_internal.h"
-#include "batch.h"
 #include "error.h"
 #include "options.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 typedef struct field_storage {
   char id[16];
@@ -155,71 +153,29 @@ static int build_request(cai_cli_ui_form *form, cai_error *error) {
   return CAI_OK;
 }
 
-typedef struct startup_provider_form {
-  sl_t *editor;
-  int accepted;
-} startup_provider_form;
-
-static int startup_provider_answer(void *context,
-                                   const sl_form_result_t *result) {
-  startup_provider_form *form = context;
-  form->accepted = strcmp(result->action, "accept") == 0;
-  return sl_suspend(form->editor);
+int cai_cli_open_startup_provider_form(
+    const cai_cli_options *options, sl_t *editor, sl_form_callback_t callback,
+    void *context, cai_cli_startup_provider_form *form, cai_error *error) {
+  snprintf(form->message, sizeof(form->message), "Switch from %s to %s?\n\n%s",
+           options->activation_source, options->provider,
+           CAI_CLI_PROVIDER_TRADEOFF);
+  form->request.id = "startup-provider";
+  form->request.source = "Change provider";
+  form->request.message = form->message;
+  confirmation_actions(&form->request);
+  return sl_form_open(editor, &form->request, callback, NULL, context,
+                      &form->native) == SL_OK
+             ? CAI_OK
+             : cai_cli_error(error, CAI_ERR_TRANSPORT,
+                             "show startup provider confirmation");
 }
 
-int cai_cli_confirm_startup_provider(const cai_cli_options *options,
-                                     cai_cli_provider_approval *approval,
-                                     int *proceed, cai_error *error) {
-  startup_provider_form form = {0};
-  sl_form_request_t request = {0};
-  sl_form_t *native = NULL;
-  char message[640], *line;
-  int rc = SL_OK;
-  memset(approval, 0, sizeof(*approval));
-  *proceed = 1;
-  if (!options->activate_provider)
-    return CAI_OK;
-  if (cai_cli_batch_mode(options) || !isatty(STDIN_FILENO) ||
-      !isatty(STDOUT_FILENO)) {
-    if (!options->force)
-      return cai_cli_error(
-          error, CAI_ERR_INVALID,
-          "Provider change requires terminal approval or --yes");
-  } else {
-    snprintf(message, sizeof(message), "Switch from %s to %s?\n\n%s",
-             options->activation_source, options->provider,
-             CAI_CLI_PROVIDER_TRADEOFF);
-    form.editor = sl_create();
-    if (form.editor == NULL)
-      return cai_cli_error(error, CAI_ERR_NOMEM,
-                           "open provider confirmation editor");
-    request.id = "startup-provider";
-    request.source = "Change provider";
-    request.message = message;
-    confirmation_actions(&request);
-    rc = sl_form_open(form.editor, &request, startup_provider_answer, NULL,
-                      &form, &native);
-    if (rc == SL_OK) {
-      line = sl_readline(form.editor, "Alt+A to review provider change");
-      sl_free_string(form.editor, line);
-      if (sl_last_readline_status(form.editor) == SL_READLINE_ERROR)
-        rc = SL_ERROR_IO;
-    }
-    sl_form_close(native);
-    sl_destroy(form.editor);
-    if (rc != SL_OK)
-      return cai_cli_error(error, CAI_ERR_TRANSPORT,
-                           "show startup provider confirmation");
-    if (!form.accepted) {
-      *proceed = 0;
-      return CAI_OK;
-    }
-  }
+void cai_cli_record_provider_approval(const cai_cli_options *options,
+                                      cai_cli_provider_approval *approval) {
   strcpy(approval->session, options->activation_session);
   snprintf(approval->source, sizeof(approval->source), "%s",
            options->activation_source);
   snprintf(approval->target, sizeof(approval->target), "%s", options->provider);
-  return CAI_OK;
 }
 
 static lonejson_status write_option(lonejson_writer *writer,

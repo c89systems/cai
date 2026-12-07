@@ -107,9 +107,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                                        arguments='{"path":"retained.txt"}'))
                 else:
                     output.append(dict(type="reasoning", id="rs_switch_fixture",
-                                       encrypted_content="private-reasoning-marker", summary=[]))
+                                       encrypted_content="private-reasoning-marker" * 8192,
+                                       summary=[]))
                     output.append(dict(type="message", role="assistant", id="msg_switch_fixture",
-                                       content=[dict(type="output_text", text="Original backend reply")]))
+                                       content=[dict(type="output_text", text="Original backend reply")],
+                                       provider_state={"nested": ["opaque-attachment" * 8192,
+                                                                  {"flag": True, "count": 42, "none": None}]}))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()

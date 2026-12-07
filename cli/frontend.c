@@ -98,6 +98,8 @@ typedef struct frontend {
   cai_app_client_config target;
   cai_app_client *client;
   cai_cli_forms forms;
+  cai_cli_startup_provider_form startup_provider_form;
+  int startup_provider_answer;
   cai_cli_input_socket *queue;
   cai_app_client_state state;
   cai_cli_presenter *ui;
@@ -637,7 +639,10 @@ static int status(frontend *f) {
   else if (f->handoff_notice[0] != '\0') {
     snprintf(message, sizeof(message), "Restoring input queue...");
     busy = 1;
-  } else if (!f->ready)
+  } else if (f->startup_provider_form.native != NULL)
+    snprintf(message, sizeof(message),
+             "Alt+A to review provider change before replay.");
+  else if (!f->ready)
     snprintf(message, sizeof(message), "Connecting to workspace server...");
   else if (f->state.transport.controller != f->state.transport.attachment)
     snprintf(message, sizeof(message),
@@ -1607,6 +1612,14 @@ static void form_wakeup(void *context) {
   char byte = 'f';
   (void)write(f->wake[1], &byte, 1U);
 }
+static int startup_provider_answer(void *context,
+                                   const sl_form_result_t *result) {
+  frontend *f = context;
+  f->startup_provider_answer = strcmp(result->action, "accept") == 0 ? 1 : -1;
+  form_wakeup(f);
+  return SL_OK;
+}
+
 static int startup_input(frontend *f) {
   char *text = NULL;
   int rc, control;
@@ -1690,10 +1703,31 @@ static int service(frontend *f) {
     return -1;
   if (f->boot != NULL) {
     cai_app_client_config target = f->target;
+    if (f->startup_provider_answer != 0) {
+      int accepted = f->startup_provider_answer > 0;
+      f->startup_provider_answer = 0;
+      sl_form_close(f->startup_provider_form.native);
+      f->startup_provider_form.native = NULL;
+      rc = f->boot->provider_answer(f->boot->context, accepted, &f->error);
+      if (rc != CAI_OK)
+        return -1;
+      if (!accepted) {
+        f->expected_close = f->quit = 1;
+        return goodbye(f);
+      }
+    }
     rc =
         f->boot->pump(f->boot->context, clock_ms(), &target, &ready, &f->error);
     if (rc != CAI_OK)
       return -1;
+    if (ready == CAI_CLI_FRONTEND_CONFIRM_PROVIDER) {
+      if (f->startup_provider_form.native == NULL &&
+          cai_cli_open_startup_provider_form(
+              f->options, f->ui->sl, startup_provider_answer, f,
+              &f->startup_provider_form, &f->error) != CAI_OK)
+        return -1;
+      return status(f) == 0 ? interests(f) : -1;
+    }
     if (ready == CAI_CLI_FRONTEND_DETACH) {
       f->expected_close = f->quit = 1;
       return 0;
@@ -3291,6 +3325,7 @@ done:
           break;
       }
     }
+    sl_form_close(f->startup_provider_form.native);
     cai_cli_forms_clear(&f->forms);
     cai_app_client_close(f->client);
     cai_workspace_endpoint_close(f->shutdown_endpoint);

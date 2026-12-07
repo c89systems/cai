@@ -21,9 +21,10 @@ Use `cai --use default -N` to start a new session with the stored default agent.
 
 To set the provider permanently, run `cai --edit-agent default` and set an
 active `provider` line under `[client]`. Use `--provider` to select a provider
-at startup. On resume, confirm an explicit provider change with Alt+A in the
-terminal. The default is No and exits without changing the session. Use
-`--yes` for a provider change without a terminal. An approved change carries
+at startup. On resume, CAI shows the normal startup screen and pauses before
+replay. Open the provider confirmation with Alt+A. The default is No and
+exits with the saved session intact. Use `--yes` for a provider change
+without a terminal. An approved change carries
 portable history and saves the new selection for the session. Use `-N` to
 start a fresh session. In an already running workspace, change providers
 with `/provider`. The bootstrap `config.ini` seeds the stored default agent

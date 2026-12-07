@@ -102,7 +102,8 @@ jq -se '
          and contains("Original backend reply")
          and contains("Retained file tool output")
          and contains("call_switch_fixture")
-         and (contains("private-reasoning-marker") or contains("msg_switch_fixture")
+         and (contains("private-reasoning-marker") or contains("opaque-attachment")
+              or contains("msg_switch_fixture")
               or contains("fc_switch_fixture") or contains("rs_switch_fixture") | not))' \
   "$root/responses.jsonl" >/dev/null
 
@@ -157,20 +158,32 @@ contains "$root/stderr" "Agent 'cold-switcher' has no SIWC login"
 login cold-switcher replaced -p siwc
 run -p siwc -ni 'Requires approval'; bad
 contains "$root/stderr" 'Provider change requires terminal approval or --yes'
+
+open_startup_approval() {
+  wait_for has "$term/text" 'Alt+A to review provider change before replay.'
+  absent "$term/feed" 'Cold workspace prompt'
+  send '\033a'
+  expect "$1"
+  expect 'Continuation IDs'
+  absent "$term/feed" 'Cold workspace prompt'
+}
+
+decline_startup() {
+  send 'x'
+  wait_for test -s "$term/status"
+  wait "$terminal_pid"
+  terminal_pid=
+  [[ $(cat "$term/status") == 0 ]]
+  absent "$term/feed" 'Cold workspace prompt'
+  exec 7>&-
+  exec {terminal_event_fd}>&-
+  terminal_events=
+  unset CAI_TEST_TERMINAL_EVENT_FD
+}
+
 terminal_launch -p siwc
-wait_for has "$term/text" 'Alt+A to review provider change'
-send '\033a'
-expect 'Switch from custom to siwc?'
-expect 'Continuation IDs'
-send 'x'
-wait_for test -s "$term/status"
-wait "$terminal_pid"
-terminal_pid=
-[[ $(cat "$term/status") == 0 ]]
-exec 7>&-
-exec {terminal_event_fd}>&-
-terminal_events=
-unset CAI_TEST_TERMINAL_EVENT_FD
+open_startup_approval 'Switch from custom to siwc?'
+decline_startup
 [[ $(current_session_id) == "$cold_id" ]]
 terminal_start
 base[0]=$standalone
@@ -181,11 +194,10 @@ send '/p\r'
 expect 'Provider custom is active.'
 terminal_close
 terminal_launch -p siwc -m fixture-model
-wait_for has "$term/text" 'Alt+A to review provider change'
-send '\033a'
-expect 'Switch from custom to siwc?'
+open_startup_approval 'Switch from custom to siwc?'
 send 'lx'
 wait_for has "$term/text" 'Send /help for usage.'
+contains "$term/feed" 'Cold workspace prompt'
 send '/p\r'
 expect 'Provider siwc is active.'
 prompt 'Cold startup continuation' 'SIWC OK'
@@ -198,7 +210,8 @@ jq -se '
   and (last.body | has("previous_response_id") or has("conversation") | not)
   and (last.body.input | tostring | contains("Cold workspace prompt")
        and contains("Cold workspace tool result") and contains("Original backend reply")
-       and (contains("private-reasoning-marker") or contains("msg_switch_fixture")
+       and (contains("private-reasoning-marker") or contains("opaque-attachment")
+            or contains("msg_switch_fixture")
             or contains("fc_switch_fixture") or contains("rs_switch_fixture") | not))' \
   "$root/responses.jsonl" >/dev/null
 run -R "$cold_id" -ni 'Resume cold conversion'; ok
@@ -214,11 +227,16 @@ jq -se 'last.authorization == "Bearer fixture-berget-key"
 
 base[0]=$standalone
 terminal_launch -p custom
-wait_for has "$term/text" 'Alt+A to review provider change'
-send '\033a'
-expect 'Switch from berget to custom?'
+wait_for has "$term/text" 'Welcome to CAI.'
+open_startup_approval 'Switch from berget to custom?'
+decline_startup
+[[ $(current_session_id) == "$cold_id" ]]
+terminal_launch -p custom
+wait_for has "$term/text" 'Welcome to CAI.'
+open_startup_approval 'Switch from berget to custom?'
 send 'lx'
 wait_for has "$term/text" 'Send /help for usage.'
+contains "$term/feed" 'Cold workspace prompt'
 send '/p\r'
 expect 'Provider custom is active.'
 prompt 'Continue under the configured backend' 'Original backend reply'
