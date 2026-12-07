@@ -4,6 +4,7 @@
 #include "batch.h"
 #include "config.h"
 #include "error.h"
+#include "form_ui.h"
 #include "frontend.h"
 #include "identity.h"
 #include "process.h"
@@ -34,6 +35,7 @@ struct cai_cli_attach_boot {
   int argc;
   const char *const *argv;
   const cai_error *launch_error;
+  cai_cli_provider_approval *provider_approval;
   cai_workspace_discovery *query;
   cai_cli_spawn *child;
   cai_app_client_config target;
@@ -71,12 +73,23 @@ static int discover(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
 }
 static int launch(cai_cli_attach_boot *s, uint64_t now, cai_error *error) {
   const char **arguments;
-  int i, rc;
+  int i, rc, proceed;
   if (s->launch_error != NULL)
     return cai_cli_error(error, s->launch_error->code,
                          s->launch_error->message != NULL
                              ? s->launch_error->message
                              : cai_status_string(s->launch_error->code));
+  if (s->provider_approval != NULL) {
+    rc = cai_cli_confirm_startup_provider(s->options, s->provider_approval,
+                                          &proceed, error);
+    if (rc != CAI_OK)
+      return rc;
+    if (!proceed) {
+      s->resolved = CAI_CLI_FRONTEND_STOPPED;
+      return CAI_OK;
+    }
+    now = now_ms();
+  }
   arguments = calloc((size_t)s->argc + 1U, sizeof(*arguments));
   if (arguments == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM,
@@ -138,6 +151,10 @@ static int pump(void *context, uint64_t now, cai_app_client_config *target,
     if (state.phase == CAI_WORKSPACE_FOUND) {
       const cai_workspace_discovery_result *result =
           cai_workspace_discovery_get_result(s->query);
+      if (s->provider_approval != NULL)
+        return cai_cli_error(
+            error, CAI_ERR_INVALID,
+            "Workspace is already running. Use /provider in that session.");
       if (result == NULL ||
           strlen(result->record.workspace) >= sizeof(s->workspace))
         return cai_cli_error(error, CAI_ERR_PROTOCOL,
@@ -244,6 +261,7 @@ cai_cli_attach_boot_adapter(cai_cli_attach_boot *s) {
 typedef struct owner_launch {
   const cai_app_config *application;
   int terminal_lifetime;
+  cai_cli_provider_approval provider_approval;
 } owner_launch;
 
 /** The child constructs and owns a fresh application instance. */
@@ -254,7 +272,8 @@ static int child_owner(const void *context, int descriptor, int argc,
   int code = 1, rc;
   cai_error_init(&error);
   rc = cai_cli_owner_run(launch->application, descriptor, argc, argv,
-                         launch->terminal_lifetime, &code, &error);
+                         launch->terminal_lifetime, &launch->provider_approval,
+                         &code, &error);
   cai_error_cleanup(&error);
   return rc == CAI_OK ? code : 1;
 }
@@ -313,8 +332,10 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     (void)cai_cli_store_check_workspace_approval(configuration, &options,
                                                  &launch_error);
   if (rc == CAI_OK && launch_error.code == CAI_OK && options.server == NULL &&
-      options.session_provider == NULL && strcmp(options.provider, "siwc") == 0)
+      (options.session_provider == NULL || options.activate_provider) &&
+      strcmp(options.provider, "siwc") == 0)
     (void)cai_cli_siwc_credential(configuration, &options, &launch_error);
+  memset(&launch.provider_approval, 0, sizeof(launch.provider_approval));
   /* A fresh child constructs its own app/client. Never fork with bootstrap
    * liblockdc maintenance or lease-renewal workers still alive. */
   cai_cli_agent_configuration_detach(configuration);
@@ -331,9 +352,17 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     rc = cai_cli_attach_boot_open(&options, child_owner, &launch, argc - 1,
                                   (const char *const *)(argv + 1), &startup,
                                   error);
-  if (rc == CAI_OK && launch_error.code != CAI_OK) {
-    startup->launch_error = &launch_error;
+  if (rc == CAI_OK && (launch_error.code != CAI_OK ||
+                       (options.activate_provider && options.server == NULL))) {
+    if (launch_error.code != CAI_OK)
+      startup->launch_error = &launch_error;
+    if (options.activate_provider && options.server == NULL)
+      startup->provider_approval = &launch.provider_approval;
     rc = await_existing(startup, error);
+    if (rc == CAI_OK && startup->resolved == CAI_CLI_FRONTEND_STOPPED) {
+      *exit_code = 0;
+      goto done;
+    }
   }
   if (rc != CAI_OK)
     goto done;

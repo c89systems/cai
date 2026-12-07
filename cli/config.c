@@ -1367,9 +1367,23 @@ static int cai_cli_configure_at_with_scratch(
   optional_string(cfg, "client", "provider", &scratch->defaults.provider);
   {
     int selected;
-    const char *provider = cai_cli_agent_configuration_provider(cfg, &selected);
-    if (provider != NULL && (selected || !scratch->early.provider_explicit))
+    const char *backend, *session_id;
+    const char *provider = cai_cli_agent_configuration_provider(
+        cfg, &selected, &backend, &session_id);
+    if (provider != NULL && (selected || !scratch->early.provider_explicit ||
+                             strcmp(provider, scratch->early.provider) == 0))
       scratch->defaults.session_provider = provider;
+    if (backend != NULL && !selected && scratch->early.provider_explicit &&
+        !cai_cli_options_utility(&scratch->early)) {
+      if (*backend == '\0')
+        backend = provider != NULL ? provider : scratch->defaults.provider;
+      if (strcmp(backend, scratch->early.provider) != 0) {
+        scratch->defaults.session_provider = scratch->early.provider;
+        scratch->defaults.activation_source = backend;
+        scratch->defaults.activation_session = session_id;
+        scratch->defaults.activate_provider = 1;
+      }
+    }
   }
   scratch->defaults.event_multicast_count = (long)cai_config_get_integer(
       cfg, "server", "event_multicast_count", 254LL);
@@ -1553,8 +1567,23 @@ static int cai_cli_configure_at_with_scratch(
   rc = cai_cli_read_options(argc, argv, &scratch->defaults, options);
   if (rc <= 0)
     return rc;
-  if (options->session_provider != NULL)
+  if (options->session_provider != NULL) {
+    const char *model = options->model;
+    int model_explicit = options->model_explicit;
+    int same_provider =
+        strcmp(options->provider, options->session_provider) == 0;
     cai_cli_session_provider_options(cfg, options->session_provider, options);
+    if (model_explicit) {
+      options->model = model;
+      options->model_explicit = 1;
+    }
+    if (same_provider) {
+      if (scratch->early.endpoint != NULL)
+        options->endpoint = scratch->early.endpoint;
+      if (scratch->early.api_key_env != NULL)
+        options->api_key_env = scratch->early.api_key_env;
+    }
+  }
   if (home_flag ||
       (options->home_dir == NULL && scratch->early.home_dir != NULL)) {
     if (default_string(cfg, options->directory, "paths", "home_dir",
@@ -1588,7 +1617,10 @@ static int cai_cli_configure_at_with_scratch(
    * temporary workspace transition or SDK client construction. */
   if (cai_cli_stores_resolve(cfg, error) != CAI_OK)
     return -1;
-  if (cai_cli_validate_options(options) < 0)
+  /* When loading a stored agent, its endpoint and model are read next. */
+  rc = seed != NULL ? cai_cli_validate_bootstrap_options(options)
+                    : cai_cli_validate_options(options);
+  if (rc < 0)
     return -1;
   {
     cai_cli_status_fields selection;

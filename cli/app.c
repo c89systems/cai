@@ -89,10 +89,13 @@ static cai_app_server *owner(const cai_app *self) {
   return self != NULL ? ((app_impl *)self->impl)->owner : NULL;
 }
 void cai_cli_app_owner_services(cai_app *self, const cai_cli_web_control *web,
-                                int terminal_lifetime) {
+                                int terminal_lifetime,
+                                const cai_cli_provider_approval *approval) {
   cai_app_bridge *bridge = owner(self)->bridge;
   bridge->web = web;
   bridge->terminal_lifetime = terminal_lifetime;
+  if (approval != NULL)
+    bridge->provider_approval = *approval;
 }
 int cai_app_start(cai_app *self, const cai_config_context *context, int argc,
                   const char *const *argv, cai_error *error) {

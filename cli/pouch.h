@@ -22,7 +22,7 @@ typedef struct cai_cli_session {
   char first_prompt[512];
   char history_backend[16];
   char agent_name[65], agent_revision[21];
-  char provider[16];
+  char provider[16], backend_provider[16];
   lonejson_uint64 commit_position;
   lonejson_uint64 commit_ns;
   lonejson_uint64 applied_sequence;
@@ -75,7 +75,7 @@ typedef struct cai_cli_pouch {
   char todo_namespace[129], messages_namespace[129];
   /** Selected definition for subsequent parent commits; never child scope. */
   char active_agent_name[65], active_agent_revision[21];
-  char active_provider[16];
+  char active_provider[16], active_backend_provider[16];
   cai_agent_session_store store;
   pslog_logger *logger;
   /* Borrowed, synchronous replay observer; installed only during CLI open. */

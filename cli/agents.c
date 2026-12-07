@@ -17,7 +17,8 @@ typedef struct agent_configuration {
   char **requirements;
   size_t requirement_count;
   char name[65], revision[21];
-  char provider[16];
+  char provider[16], backend_provider[16];
+  char session_id[CAI_AGENT_SESSION_ID_MAX];
   int select_provider;
 } agent_configuration;
 
@@ -82,14 +83,21 @@ int cai_cli_agent_configuration_identity(cai_config *configuration,
   return 0;
 }
 const char *cai_cli_agent_configuration_provider(const cai_config *config,
-                                                 int *selected) {
+                                                 int *selected,
+                                                 const char **backend,
+                                                 const char **session_id) {
   const agent_configuration *owned = (const agent_configuration *)config;
   *selected = 0;
-  if (config == NULL || config->close != configuration_close ||
-      owned->provider[0] == '\0')
+  *backend = NULL;
+  *session_id = NULL;
+  if (config == NULL || config->close != configuration_close)
     return NULL;
   *selected = owned->select_provider;
-  return owned->provider;
+  if (owned->session_id[0] != '\0') {
+    *backend = owned->backend_provider;
+    *session_id = owned->session_id;
+  }
+  return owned->provider[0] != '\0' ? owned->provider : NULL;
 }
 
 void cai_cli_agent_configuration_select_provider(cai_config *config,
@@ -144,7 +152,7 @@ int cai_cli_agent_configuration_select(cai_config *configuration,
 /** Resolve only the small session header. Context restoration remains the
  * runtime's single read, and registry/session stores may be independent. */
 static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
-                         pslog_logger *logger, char name[65], char provider[16],
+                         pslog_logger *logger, agent_configuration *owned,
                          cai_cli_pouch **retained, cai_error *error) {
   cai_cli_pouch *sessions = NULL;
   cai_cli_session *session = NULL;
@@ -155,9 +163,13 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
       options->export_id != NULL ? options->export_id : options->resume_id;
   int rc, present = 0;
   *retained = NULL;
-  if (options->agent_use != NULL)
-    return cai_cli_agent_name(options->agent_use, name, error);
-  strcpy(name, "default");
+  if (options->agent_use != NULL) {
+    rc = cai_cli_agent_name(options->agent_use, owned->name, error);
+    if (rc != CAI_OK || !options->provider_explicit ||
+        cai_cli_options_login_utility(options))
+      return rc;
+  } else
+    strcpy(owned->name, "default");
   if (options->new_session || options->temporary || options->review ||
       options->review_and_fix ||
       (cai_cli_options_utility(options) && options->export_id == NULL &&
@@ -194,10 +206,16 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
         selector != NULL
             ? cai_cli_pouch_selected_session(sessions, id, session, error)
             : cai_cli_pouch_latest_session(sessions, workspace, session, error);
-  if (rc == CAI_OK && session->agent_name[0] != '\0')
-    rc = cai_cli_agent_name(session->agent_name, name, error);
-  if (rc == CAI_OK)
-    strcpy(provider, session->provider);
+  if (rc == CAI_OK && options->agent_use == NULL &&
+      session->agent_name[0] != '\0')
+    rc = cai_cli_agent_name(session->agent_name, owned->name, error);
+  if (rc == CAI_OK && session->id[0] != '\0' &&
+      (options->agent_use == NULL ||
+       strcmp(session->agent_name, owned->name) == 0)) {
+    strcpy(owned->session_id, session->id);
+    strcpy(owned->provider, session->provider);
+    strcpy(owned->backend_provider, session->backend_provider);
+  }
 done:
   /* Keep a metadata lookup's shared client alive until the owner opens its
    * session store. Separate registry/history roots must not reopen history. */
@@ -697,8 +715,8 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
     rc = cai_cli_pouch_open_options(owned->repository, &selected,
                                     owned->log->logger, error);
   if (rc == CAI_OK)
-    rc = selected_name(bootstrap, options, owned->log->logger, owned->name,
-                       owned->provider, &owned->selection_repository, error);
+    rc = selected_name(bootstrap, options, owned->log->logger, owned,
+                       &owned->selection_repository, error);
   /* Persist declared paths against their source, not incidental startup
    * defaults such as an optional models.json discovered on this invocation. */
   for (i = 0U; rc == CAI_OK && i < cai_config_field_count(seed); ++i) {

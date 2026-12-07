@@ -20,6 +20,10 @@ int cai_cli_form_offer_json(const char *source,
                             cai_cli_form_document *, cai_error *);
 int cai_cli_form_confirm_json(const char *source, const char *message,
                               cai_cli_form_document *, cai_error *);
+#define CAI_CLI_PROVIDER_TRADEOFF                                              \
+  "The new provider will receive portable conversation history, including "    \
+  "messages and tool results. Continuation IDs, encrypted reasoning and "      \
+  "provider-owned compaction do not carry over."
 int cai_cli_form_answer_json(cai_mcp_elicitation_action,
                              const lonejson_spooled *, cai_cli_form_document *,
                              cai_error *);

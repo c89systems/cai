@@ -19,6 +19,9 @@ typedef struct cai_app_frontend_status {
   unsigned char instance[CAI_WORKSPACE_INSTANCE_BYTES];
   char reason[192];
 } cai_app_frontend_status;
+typedef struct cai_cli_provider_approval {
+  char session[CAI_AGENT_SESSION_ID_MAX], source[16], target[16];
+} cai_cli_provider_approval;
 typedef struct cai_app_bridge {
   pthread_mutex_t lock;
   int fd, status_fd, frontend_fd;
@@ -37,6 +40,7 @@ typedef struct cai_app_bridge {
   const cai_app_config *config;
   cai_input_controller *input;
   const cai_cli_web_control *web;
+  cai_cli_provider_approval provider_approval;
   int terminal_lifetime;
   const cai_cli_pty_host_ops *pty;
 } cai_app_bridge;
@@ -110,7 +114,8 @@ int cai_app_start_frontend_owner(cai_app *, const cai_config_context *, int,
                                  const char *const *, cai_error *);
 /** Set the executable's borrowed service before starting the app. */
 void cai_cli_app_owner_services(cai_app *, const cai_cli_web_control *,
-                                int terminal_lifetime);
+                                int terminal_lifetime,
+                                const cai_cli_provider_approval *);
 int cai_cli_app_main(int argc, char **argv, const cai_app_config *application);
 size_t cai_cli_help_count(void);
 const cai_app_option *cai_cli_help_at(size_t index);

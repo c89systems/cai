@@ -1878,7 +1878,8 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
       if (rc == CAI_OK && saved != NULL)
         native_auth = &state->services->agent_auth.storage;
       if (rc == CAI_OK && saved == NULL && codex) {
-        if (state->options.session_provider != NULL)
+        if (state->options.session_provider != NULL &&
+            !state->options.activate_provider)
           deferred = 1;
         else
           rc = cai_cli_error(error, CAI_ERR_INVALID,
@@ -1917,7 +1918,8 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
   }
   if (siwc) {
-    if (state->options.session_provider != NULL) {
+    if (state->options.session_provider != NULL &&
+        !state->options.activate_provider) {
       int present;
       rc = cai_cli_agent_configuration_has_login(
           state->configuration, state->services->agent_auth.name, "siwc",
@@ -2194,6 +2196,9 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
       state->pouch.active_provider, sizeof(state->pouch.active_provider), "%s",
       state->options.session_provider != NULL ? state->options.session_provider
                                               : "");
+  snprintf(state->pouch.active_backend_provider,
+           sizeof(state->pouch.active_backend_provider), "%s",
+           state->options.provider);
   if (!state->suppress_replay)
     state->has_review_metrics = 0;
   cai_agent_runtime_config_init(&config);
@@ -2337,21 +2342,22 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     config.developer_instructions_override = NULL;
     state->options.developer_instructions_override_file = NULL;
   }
-  if (rc == CAI_OK && provider != NULL)
+  if (rc == CAI_OK && current != NULL && provider != NULL)
     rc = cai_agent_runtime_activate_provider(
         current, state->services->client, &config,
         state->pouch.active_agent_name, state->pouch.active_agent_revision,
         provider, &opened, error);
   else if (rc == CAI_OK)
-    rc = current != NULL
-             ? cai_agent_runtime_activate(
-                   current, state->services->client, &config,
-                   state->pouch.active_agent_name,
-                   state->pouch.active_agent_revision, &opened, error)
-             : cai_agent_runtime_open_agent(state->services->client, &config,
-                                            state->pouch.active_agent_name,
-                                            state->pouch.active_agent_revision,
-                                            &opened, error);
+    rc =
+        current != NULL
+            ? cai_agent_runtime_activate(
+                  current, state->services->client, &config,
+                  state->pouch.active_agent_name,
+                  state->pouch.active_agent_revision, &opened, error)
+            : cai_agent_runtime_open_agent_provider(
+                  state->services->client, &config,
+                  state->pouch.active_agent_name,
+                  state->pouch.active_agent_revision, provider, &opened, error);
   if (rc == CAI_OK) {
     state->runtime = opened;
     (void)cai_cli_workspace_host_commands_session(
@@ -4394,10 +4400,6 @@ static int cli_provider_form_answer(void *context, const char *data,
 
 static int cli_provider_command(cli_state *state, const char *line,
                                 cai_error *error) {
-  static const char tradeoff[] =
-      "The new provider will receive portable conversation history, including "
-      "messages and tool results. Continuation IDs, encrypted reasoning and "
-      "provider-owned compaction do not carry over.";
   cai_cli_command_tokens tokens;
   cai_cli_form_document form;
   char message[640];
@@ -4410,7 +4412,7 @@ static int cli_provider_command(cli_state *state, const char *line,
              "Providers are `siwc`, `chatgpt`, `openai`, `openrouter`, "
              "`berget` and `custom`. Use `/provider NAME` to switch.\n\n"
              "**Warning.** %s",
-             state->options.provider, tradeoff);
+             state->options.provider, CAI_CLI_PROVIDER_TRADEOFF);
     return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
   }
   provider = cai_cli_provider_match(tokens.arguments, tokens.arguments_length);
@@ -4429,7 +4431,7 @@ static int cli_provider_command(cli_state *state, const char *line,
         error, CAI_ERR_INVALID,
         "Finish the current operation before changing providers.");
   snprintf(message, sizeof(message), "Switch from %s to %s?\n\n%s",
-           state->options.provider, provider, tradeoff);
+           state->options.provider, provider, CAI_CLI_PROVIDER_TRADEOFF);
   rc = cai_cli_form_confirm_json("Change provider", message, &form, error);
   if (rc == CAI_OK) {
     state->provider_confirmation = 1;
@@ -5350,6 +5352,22 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
                   "must use cai_app_start_server");
     parsed = -1;
   }
+  if (parsed > 0 && state->options.activate_provider) {
+    const cai_cli_provider_approval *approval = &bridge->provider_approval;
+    if (approval->session[0] != '\0') {
+      if (strcmp(approval->session, state->options.activation_session) != 0 ||
+          strcmp(approval->source, state->options.activation_source) != 0 ||
+          strcmp(approval->target, state->options.provider) != 0) {
+        cai_cli_error(&error, CAI_ERR_INVALID,
+                      "Provider change target changed during startup");
+        parsed = -1;
+      }
+    } else if (!state->options.force) {
+      cai_cli_error(&error, CAI_ERR_INVALID,
+                    "Provider change requires terminal approval or --yes");
+      parsed = -1;
+    }
+  }
   if (parsed > 0 &&
       cai_config_environment(state->configuration, &state->environment,
                              &error) != CAI_OK)
@@ -5524,8 +5542,14 @@ static int cli_app_run_state(cli_state *state, int argc, char **argv,
     goto cleanup;
   }
   state->webui_boot = state->options.web;
-  rc = cli_open_runtime(state, state->options.resume_id,
-                        state->options.new_session, &error);
+  rc = cli_prepare_runtime(
+      state,
+      state->options.activate_provider ? state->options.activation_session
+                                       : state->options.resume_id,
+      state->options.new_session, NULL,
+      state->options.activate_provider ? state->options.provider : NULL,
+      &error);
+  state->options.activate_provider = 0;
   if (rc != CAI_OK) {
     cli_print_error(state, "open agent session", &error);
     goto cleanup;

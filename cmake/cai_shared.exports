@@ -84,6 +84,7 @@ cai_agent_runtime_is_quiescent
 cai_agent_runtime_model
 cai_agent_runtime_open
 cai_agent_runtime_open_agent
+cai_agent_runtime_open_agent_provider
 cai_agent_runtime_operator_output
 cai_agent_runtime_pause_goal
 cai_agent_runtime_pending_input

@@ -903,6 +903,16 @@ int cai_agent_runtime_open(cai_client *client,
 int cai_agent_runtime_open_agent(cai_client *, const cai_agent_runtime_config *,
                                  const char *name, const char *revision,
                                  cai_agent_runtime **, cai_error *);
+/** Open a stored definition with an explicitly selected destination provider.
+ * A resumed session that changes providers retains portable history and
+ * drops provider-owned continuation state. A NULL provider uses open_agent
+ * semantics. */
+int cai_agent_runtime_open_agent_provider(cai_client *,
+                                          const cai_agent_runtime_config *,
+                                          const char *name,
+                                          const char *revision,
+                                          const char *provider,
+                                          cai_agent_runtime **, cai_error *);
 /** Durably attribute subsequent work to a stored definition. Requires an idle
  * ordinary runtime. Instruction provenance is recorded once per change, in
  * bounded journal chunks. No credential bytes enter the transcript. */

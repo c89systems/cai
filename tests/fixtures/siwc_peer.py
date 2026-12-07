@@ -114,6 +114,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for index, item in enumerate(output):
+                if item["type"] == "message":
+                    event = dict(type="response.output_text.delta",
+                                 output_index=index, delta=item["content"][0]["text"])
+                    self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
                 event = dict(type="response.output_item.done", output_index=index, item=item)
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
             if bearer != "Bearer fixture-switch-key":

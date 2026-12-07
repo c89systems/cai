@@ -20,4 +20,10 @@ int cai_cli_forms_bind(cai_cli_forms *, cai_app_client *, sl_t *,
 void cai_cli_forms_clear(cai_cli_forms *);
 int cai_cli_forms_browser_answer(cai_cli_forms *, const sl_www_request_t *);
 
+struct cai_cli_options;
+struct cai_cli_provider_approval;
+int cai_cli_confirm_startup_provider(const struct cai_cli_options *,
+                                     struct cai_cli_provider_approval *, int *,
+                                     cai_error *);
+
 #endif

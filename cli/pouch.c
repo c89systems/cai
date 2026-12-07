@@ -191,6 +191,8 @@ static const lonejson_field session_fields[] = {
                                 "agent_revision", LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_FIXED(cai_cli_session, provider, "provider",
                                 LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_STRING_FIXED(cai_cli_session, backend_provider,
+                                "backend_provider", LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_U64(cai_cli_session, commit_position, "commit_position"),
     LONEJSON_FIELD_U64(cai_cli_session, commit_ns, "commit_ns"),
     LONEJSON_FIELD_U64(cai_cli_session, applied_sequence, "applied_sequence"),
@@ -1325,6 +1327,7 @@ commit_mode_with_scratch(void *context, const char *scope, const char *id,
       strcpy(scratch->session.agent_name, pouch->active_agent_name);
       strcpy(scratch->session.agent_revision, pouch->active_agent_revision);
       strcpy(scratch->session.provider, pouch->active_provider);
+      strcpy(scratch->session.backend_provider, pouch->active_backend_provider);
     }
     strcpy(record.agent_name, scratch->session.agent_name);
     strcpy(record.agent_revision, scratch->session.agent_revision);

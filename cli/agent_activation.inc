@@ -102,6 +102,7 @@ static int cli_agent_change_open(cli_state *state, const char *name,
     goto done;
   }
   change->next_options.agent_use = change->next_options.source_agent_name;
+  change->next_options.activate_provider = 0;
   change->next_options.developer_instructions_override_file = NULL;
   change->next_options.review = change->next_options.review_and_fix = 0;
   change->next_options.non_interactive = 0;
@@ -165,6 +166,9 @@ static void cli_agent_change_install(cli_state *state, cli_agent_change *change,
       state->pouch.active_provider, sizeof(state->pouch.active_provider), "%s",
       state->options.session_provider != NULL ? state->options.session_provider
                                               : "");
+  snprintf(state->pouch.active_backend_provider,
+           sizeof(state->pouch.active_backend_provider), "%s",
+           state->options.provider);
 }
 
 static int cli_change_backend(cli_state *state, const char *name,

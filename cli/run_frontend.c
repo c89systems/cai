@@ -5,6 +5,7 @@
 #include "config.h"
 #include "error.h"
 #include "existing_frontend.h"
+#include "form_ui.h"
 #include "frontend.h"
 #include "log.h"
 #include "siwc_path.h"
@@ -196,10 +197,21 @@ int cai_cli_run_frontend(const cai_app_config *application,
     goto done;
   }
   if (strcmp(r->options.provider, "siwc") == 0 &&
-      r->options.session_provider == NULL) {
+      (r->options.session_provider == NULL || r->options.activate_provider)) {
     rc = cai_cli_siwc_credential(r->configuration, &r->options, error);
     if (rc != CAI_OK)
       goto done;
+  }
+  {
+    int proceed;
+    rc = cai_cli_confirm_startup_provider(
+        &r->options, &bridge->provider_approval, &proceed, error);
+    if (rc != CAI_OK)
+      goto done;
+    if (!proceed) {
+      *exit_code = 0;
+      goto done;
+    }
   }
   cai_app_client_config_init(&r->target);
   r->target.runtime_directory = r->options.runtime_dir;

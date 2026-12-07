@@ -167,6 +167,55 @@ static void cai_runtime_exchange_context(cai_agent_runtime *runtime,
 #undef EXCHANGE
 }
 
+static int cai_runtime_convert_provider(cai_agent_runtime *runtime,
+                                        const char *provider,
+                                        cai_runtime_portable_context *history,
+                                        cai_error *error) {
+  cai_session_impl *session = CAI_SESSION_IMPL(runtime->session);
+  int rc =
+      cai_session_portable_history(runtime->session, &history->history,
+                                   &history->blocks, &history->items, error);
+  if (rc == CAI_OK) {
+    history->journal_replace = history->items_known = 1;
+    cai_runtime_exchange_context(runtime, history);
+    session->binding.backend[0] = '\0';
+    session->binding.unclaimed_account = 0;
+    strcpy(session->binding.provider, provider);
+  }
+  return rc;
+}
+
+static void
+cai_runtime_portable_context_clear(cai_runtime_portable_context *history,
+                                   const cai_allocator *allocator) {
+  if (history->history.cleanup != NULL)
+    history->history.cleanup(&history->history);
+  cai_free_mem(NULL, history->blocks.items);
+  cai_free_mem(allocator, history->previous_response_id);
+  cai_free_mem(allocator, history->conversation_id);
+}
+
+static int cai_runtime_convert_resumed_provider(cai_agent_runtime *runtime,
+                                                const char *provider,
+                                                int *converted,
+                                                cai_error *error) {
+  cai_session_binding *binding = &CAI_SESSION_IMPL(runtime->session)->binding;
+  cai_runtime_portable_context history = {0};
+  char backend[65];
+  int rc;
+  if (binding->backend[0] == '\0' || strcmp(binding->provider, provider) == 0)
+    return cai_runtime_validate_backend(runtime, binding, error);
+  rc = cai_runtime_binding_digest(runtime, backend, binding->unclaimed_account,
+                                  NULL, error);
+  if (rc != CAI_OK || strcmp(backend, binding->backend) == 0)
+    return rc;
+  rc = cai_runtime_convert_provider(runtime, provider, &history, error);
+  *converted = rc == CAI_OK;
+  cai_runtime_portable_context_clear(
+      &history, &CAI_CLIENT_IMPL(runtime->client)->allocator);
+  return rc;
+}
+
 static int cai_runtime_activate(cai_agent_runtime *current, cai_client *client,
                                 const cai_agent_runtime_config *config,
                                 const char *name, const char *revision,
@@ -312,17 +361,8 @@ static int cai_runtime_activate(cai_agent_runtime *current, cai_client *client,
                          CAI_SESSION_IMPL(candidate->session)->state_todo_board,
                          1, error);
   if (rc == CAI_OK && provider != NULL) {
-    cai_session_impl *session = CAI_SESSION_IMPL(candidate->session);
-    rc = cai_session_portable_history(candidate->session, &history.history,
-                                      &history.blocks, &history.items, error);
-    if (rc == CAI_OK) {
-      history.journal_replace = history.items_known = 1;
-      cai_runtime_exchange_context(candidate, &history);
-      converted = 1;
-      session->binding.backend[0] = '\0';
-      session->binding.unclaimed_account = 0;
-      strcpy(session->binding.provider, provider);
-    }
+    rc = cai_runtime_convert_provider(candidate, provider, &history, error);
+    converted = rc == CAI_OK;
   }
   if (rc == CAI_OK)
     rc = cai_runtime_bind_value(candidate, name, revision, converted, error);
@@ -365,11 +405,7 @@ done:
     if (next_sequence > current->next_event_sequence)
       current->next_event_sequence = next_sequence;
   }
-  if (history.history.cleanup != NULL)
-    history.history.cleanup(&history.history);
-  cai_free_mem(NULL, history.blocks.items);
-  cai_free_mem(old_allocator, history.previous_response_id);
-  cai_free_mem(old_allocator, history.conversation_id);
+  cai_runtime_portable_context_clear(&history, old_allocator);
   cai_agent_runtime_close(candidate);
   cai_free_mem(NULL, prepared);
   cai_free_mem(old_allocator, model);

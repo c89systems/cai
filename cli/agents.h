@@ -10,7 +10,8 @@
 #include <cai/app_types.h>
 #include <cai/config.h>
 
-const char *cai_cli_agent_configuration_provider(const cai_config *, int *);
+const char *cai_cli_agent_configuration_provider(const cai_config *, int *,
+                                                 const char **, const char **);
 void cai_cli_agent_configuration_select_provider(cai_config *, const char *);
 
 /** Host-owned fields needed before opening a repository. Never stored as

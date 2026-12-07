@@ -1105,7 +1105,7 @@ const char *cai_cli_provider_match(const char *name, size_t length) {
   return NULL;
 }
 
-int cai_cli_validate_options(cai_cli_options *options) {
+static int validate_options(cai_cli_options *options, int provider_resolved) {
   if (cai_cli_options_login_utility(options)) {
     const char *operation = options->export_login   ? "--export-login"
                             : options->import_login ? "--import-login"
@@ -1436,13 +1436,21 @@ int cai_cli_validate_options(cai_cli_options *options) {
     cai_cli_option_error(options, "invalid provider: %s\n", options->provider);
     return -1;
   }
-  if (cai_cli_options_login_utility(options) || options->server != NULL ||
-      options->list || options->list_all || options->resume_list ||
-      options->export_id != NULL || options->import_file != NULL ||
-      options->install_skill != NULL || options->message != NULL ||
-      options->context_export != NULL)
+  if (!provider_resolved || cai_cli_options_login_utility(options) ||
+      options->server != NULL || options->list || options->list_all ||
+      options->resume_list || options->export_id != NULL ||
+      options->import_file != NULL || options->install_skill != NULL ||
+      options->message != NULL || options->context_export != NULL)
     return 1;
   return cai_cli_validate_provider(options);
+}
+
+int cai_cli_validate_options(cai_cli_options *options) {
+  return validate_options(options, 1);
+}
+
+int cai_cli_validate_bootstrap_options(cai_cli_options *options) {
+  return validate_options(options, 0);
 }
 
 int cai_cli_validate_provider(cai_cli_options *options) {

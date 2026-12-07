@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/cli_test_common.sh"
+standalone=$(realpath "$1")
 login_pid=
 finish_switch() {
   local result=$?
@@ -75,11 +76,12 @@ expect 'has no SIWC login'
 jq -se 'length == 2' "$root/responses.jsonl" >/dev/null
 
 login() {
-  local kind=$1 url authorize state nonce
+  local agent=$1 kind=$2 url authorize state nonce
+  shift 2
   # With no --use or --provider, login follows the workspace's active session.
-  "$cli" --login --yes >"$root/login-out" 2>"$root/login-err" & login_pid=$!
+  "$cli" "$@" --login --yes >"$root/login-out" 2>"$root/login-err" & login_pid=$!
   wait_for has "$root/login-out" 'Waiting for OAuth callback'
-  contains "$root/login-out" "Signing in for agent 'switcher' using Sign in with ChatGPT."
+  contains "$root/login-out" "Signing in for agent '$agent' using Sign in with ChatGPT."
   url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/login-out")
   authorize=$(sed -n "s|^$CAI_TEST_SIWC_ISSUER/||p" "$root/login-out")
   state=${authorize#*'&state='}; state=${state%%&*}
@@ -90,7 +92,7 @@ login() {
   login_pid=
 }
 
-login valid
+login switcher valid
 prompt 'Continue under SIWC' 'SIWC OK'
 jq -se '
   length == 3 and last.authorization == "Bearer fixture-access"
@@ -104,7 +106,7 @@ jq -se '
               or contains("fc_switch_fixture") or contains("rs_switch_fixture") | not))' \
   "$root/responses.jsonl" >/dev/null
 
-login replaced
+login switcher replaced
 printf 'Bearer fixture-access' >"$root/reject-bearer"
 prompt 'Use updated login' 'SIWC OK'
 jq -se 'length == 5 and .[3].authorization == "Bearer fixture-access"
@@ -137,3 +139,92 @@ jq -se 'length == 1 and last.authorization == "Bearer fixture-berget-key"
     and contains("Continue under SIWC") and (contains("private-reasoning-marker") | not))' \
   "$root/chat.jsonl" >/dev/null
 terminal_close
+
+# A login for a different provider must work from a closed workspace.
+# The follow-up startup changes the same saved session, without a /provider
+# command or a new conversation, and carries only portable history.
+mkdir "$root/cold-work"
+cd "$root/cold-work"
+"$cli" --build "$root/cold-switcher" --use switcher
+printf '\n[client]\napi_key = "fixture-switch-key"\n' >>"$root/cold-switcher/config.ini"
+"$cli" --make "$root/cold-switcher"
+printf 'Cold workspace tool result\n' >retained.txt
+run --use cold-switcher -Nni 'Cold workspace prompt'; ok
+cold_id=$(current_session_id)
+[[ -n "$cold_id" ]]
+run -p siwc --yes -ni 'Do not convert without a login'; bad
+contains "$root/stderr" "Agent 'cold-switcher' has no SIWC login"
+login cold-switcher replaced -p siwc
+run -p siwc -ni 'Requires approval'; bad
+contains "$root/stderr" 'Provider change requires terminal approval or --yes'
+terminal_launch -p siwc
+wait_for has "$term/text" 'Alt+A to review provider change'
+send '\033a'
+expect 'Switch from custom to siwc?'
+expect 'Continuation IDs'
+send 'x'
+wait_for test -s "$term/status"
+wait "$terminal_pid"
+terminal_pid=
+[[ $(cat "$term/status") == 0 ]]
+exec 7>&-
+exec {terminal_event_fd}>&-
+terminal_events=
+unset CAI_TEST_TERMINAL_EVENT_FD
+[[ $(current_session_id) == "$cold_id" ]]
+terminal_start
+base[0]=$standalone
+run -p berget --yes -ni 'Do not silently attach to the old provider'; bad
+contains "$root/stderr" 'Workspace is already running. Use /provider'
+base[0]=$cli
+send '/p\r'
+expect 'Provider custom is active.'
+terminal_close
+terminal_launch -p siwc -m fixture-model
+wait_for has "$term/text" 'Alt+A to review provider change'
+send '\033a'
+expect 'Switch from custom to siwc?'
+send 'lx'
+wait_for has "$term/text" 'Send /help for usage.'
+send '/p\r'
+expect 'Provider siwc is active.'
+prompt 'Cold startup continuation' 'SIWC OK'
+terminal_close
+[[ $(current_session_id) == "$cold_id" ]]
+
+jq -se '
+  last.authorization == "Bearer replacement-access"
+  and last.body.model == "fixture-model"
+  and (last.body | has("previous_response_id") or has("conversation") | not)
+  and (last.body.input | tostring | contains("Cold workspace prompt")
+       and contains("Cold workspace tool result") and contains("Original backend reply")
+       and (contains("private-reasoning-marker") or contains("msg_switch_fixture")
+            or contains("fc_switch_fixture") or contains("rs_switch_fixture") | not))' \
+  "$root/responses.jsonl" >/dev/null
+run -R "$cold_id" -ni 'Resume cold conversion'; ok
+contains "$root/stdout" 'SIWC OK'
+[[ $(current_session_id) == "$cold_id" ]]
+
+run -R "$cold_id" -p berget --yes -ni 'Approved noninteractive conversion'; ok
+contains "$root/stdout" 'Berget OK'
+jq -se 'last.authorization == "Bearer fixture-berget-key"
+  and (last.body.messages | tostring | contains("Cold startup continuation"))' \
+  "$root/chat.jsonl" >/dev/null
+[[ $(current_session_id) == "$cold_id" ]]
+
+base[0]=$standalone
+terminal_launch -p custom
+wait_for has "$term/text" 'Alt+A to review provider change'
+send '\033a'
+expect 'Switch from berget to custom?'
+send 'lx'
+wait_for has "$term/text" 'Send /help for usage.'
+send '/p\r'
+expect 'Provider custom is active.'
+prompt 'Continue under the configured backend' 'Original backend reply'
+terminal_close
+[[ $(current_session_id) == "$cold_id" ]]
+jq -se 'last.authorization == "Bearer fixture-switch-key"
+  and (last.body.input | tostring | contains("Approved noninteractive conversion"))
+  and (last.body | has("previous_response_id") or has("conversation") | not)' \
+  "$root/responses.jsonl" >/dev/null

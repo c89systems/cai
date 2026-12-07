@@ -4,6 +4,9 @@
  */
 static int cai_runtime_bind_value(cai_agent_runtime *, const char *,
                                   const char *, int, cai_error *);
+static int cai_runtime_convert_resumed_provider(cai_agent_runtime *,
+                                                const char *, int *,
+                                                cai_error *);
 static int cai_runtime_binding_digest(cai_agent_runtime *runtime, char out[65],
                                       int omit_account, int *has_account,
                                       cai_error *error) {

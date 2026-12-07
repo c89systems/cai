@@ -1,8 +1,12 @@
 #include "form_ui.h"
+#include "app_internal.h"
+#include "batch.h"
 #include "error.h"
+#include "options.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct field_storage {
   char id[16];
@@ -58,13 +62,20 @@ static const char *initial_selection(field_storage *storage,
   return offset != 0U ? storage->initial : NULL;
 }
 
+static const sl_form_action_t confirmation_choices[] = {
+    {"decline", "No", SL_FORM_DECLINE}, {"accept", "Yes", SL_FORM_COLLECT}};
+
+static void confirmation_actions(sl_form_request_t *request) {
+  request->actions = confirmation_choices;
+  request->action_count =
+      sizeof(confirmation_choices) / sizeof(*confirmation_choices);
+}
+
 static int build_request(cai_cli_ui_form *form, cai_error *error) {
   static const sl_form_action_t url_choices[] = {
       {"accept", "Continue", SL_FORM_COLLECT},
       {"decline", "Decline", SL_FORM_DECLINE},
       {"cancel", "Cancel", SL_FORM_CANCEL}};
-  static const sl_form_action_t confirmation_choices[] = {
-      {"decline", "No", SL_FORM_DECLINE}, {"accept", "Yes", SL_FORM_COLLECT}};
   cai_cli_form_packet *packet = &form->packet;
   size_t count, i;
   int rc = CAI_OK;
@@ -89,9 +100,7 @@ static int build_request(cai_cli_ui_form *form, cai_error *error) {
     if (count != 0U || packet->url != NULL)
       return cai_cli_error(error, CAI_ERR_PROTOCOL,
                            "invalid workspace confirmation");
-    form->request.actions = confirmation_choices;
-    form->request.action_count =
-        sizeof(confirmation_choices) / sizeof(*confirmation_choices);
+    confirmation_actions(&form->request);
   }
   if (packet->url != NULL) {
     size_t length = strlen(packet->message) + strlen(packet->url_host) +
@@ -143,6 +152,73 @@ static int build_request(cai_cli_ui_form *form, cai_error *error) {
         *field->default_text)
       view->initial = field->default_text;
   }
+  return CAI_OK;
+}
+
+typedef struct startup_provider_form {
+  sl_t *editor;
+  int accepted;
+} startup_provider_form;
+
+static int startup_provider_answer(void *context,
+                                   const sl_form_result_t *result) {
+  startup_provider_form *form = context;
+  form->accepted = strcmp(result->action, "accept") == 0;
+  return sl_suspend(form->editor);
+}
+
+int cai_cli_confirm_startup_provider(const cai_cli_options *options,
+                                     cai_cli_provider_approval *approval,
+                                     int *proceed, cai_error *error) {
+  startup_provider_form form = {0};
+  sl_form_request_t request = {0};
+  sl_form_t *native = NULL;
+  char message[640], *line;
+  int rc = SL_OK;
+  memset(approval, 0, sizeof(*approval));
+  *proceed = 1;
+  if (!options->activate_provider)
+    return CAI_OK;
+  if (cai_cli_batch_mode(options) || !isatty(STDIN_FILENO) ||
+      !isatty(STDOUT_FILENO)) {
+    if (!options->force)
+      return cai_cli_error(
+          error, CAI_ERR_INVALID,
+          "Provider change requires terminal approval or --yes");
+  } else {
+    snprintf(message, sizeof(message), "Switch from %s to %s?\n\n%s",
+             options->activation_source, options->provider,
+             CAI_CLI_PROVIDER_TRADEOFF);
+    form.editor = sl_create();
+    if (form.editor == NULL)
+      return cai_cli_error(error, CAI_ERR_NOMEM,
+                           "open provider confirmation editor");
+    request.id = "startup-provider";
+    request.source = "Change provider";
+    request.message = message;
+    confirmation_actions(&request);
+    rc = sl_form_open(form.editor, &request, startup_provider_answer, NULL,
+                      &form, &native);
+    if (rc == SL_OK) {
+      line = sl_readline(form.editor, "Alt+A to review provider change");
+      sl_free_string(form.editor, line);
+      if (sl_last_readline_status(form.editor) == SL_READLINE_ERROR)
+        rc = SL_ERROR_IO;
+    }
+    sl_form_close(native);
+    sl_destroy(form.editor);
+    if (rc != SL_OK)
+      return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                           "show startup provider confirmation");
+    if (!form.accepted) {
+      *proceed = 0;
+      return CAI_OK;
+    }
+  }
+  strcpy(approval->session, options->activation_session);
+  snprintf(approval->source, sizeof(approval->source), "%s",
+           options->activation_source);
+  snprintf(approval->target, sizeof(approval->target), "%s", options->provider);
   return CAI_OK;
 }
 

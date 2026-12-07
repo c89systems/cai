@@ -7568,7 +7568,7 @@ static int cai_agent_runtime_open_with_scratch(
     cai_client *client, const cai_agent_runtime_config *config,
     cai_agent_runtime **out, cai_error *error,
     cai_agent_runtime_open_scratch *scratch, const char *binding_name,
-    const char *binding_revision) {
+    const char *binding_revision, const char *binding_provider) {
   cai_agent_runtime *runtime;
 
   const cai_agent_preset *preset;
@@ -8027,6 +8027,9 @@ static int cai_agent_runtime_open_with_scratch(
             error);
       }
       if (rc == CAI_OK && state != NULL) {
+        cai_session_binding *binding =
+            &CAI_SESSION_IMPL(runtime->session)->binding;
+        int converted = 0;
         runtime->commit_event_sequence = runtime->applied_event_sequence;
         rc = cai_session_restore_journal_source(runtime->session, state, error);
         if (rc == CAI_OK) {
@@ -8034,9 +8037,12 @@ static int cai_agent_runtime_open_with_scratch(
               CAI_SESSION_IMPL(runtime->session)->journal_applied_sequence;
           runtime->commit_event_sequence = runtime->applied_event_sequence;
         }
-        if (rc == CAI_OK)
-          rc = cai_runtime_validate_backend(
-              runtime, &CAI_SESSION_IMPL(runtime->session)->binding, error);
+        if (rc == CAI_OK && binding_provider != NULL && !review_mode &&
+            strcmp(binding->name, binding_name) == 0)
+          rc = cai_runtime_convert_resumed_provider(runtime, binding_provider,
+                                                    &converted, error);
+        else if (rc == CAI_OK)
+          rc = cai_runtime_validate_backend(runtime, binding, error);
         if (rc == CAI_OK) {
           rc = cai_runtime_validate_resumed_preset(runtime, error);
         }
@@ -8050,9 +8056,10 @@ static int cai_agent_runtime_open_with_scratch(
           cai_shared_text *model_text = NULL;
           size_t model_prefix_length;
           int changed_agent =
-              binding_name != NULL && saved->binding.name[0] != '\0' &&
-              (strcmp(binding_name, saved->binding.name) != 0 ||
-               strcmp(binding_revision, saved->binding.revision) != 0);
+              converted ||
+              (binding_name != NULL && saved->binding.name[0] != '\0' &&
+               (strcmp(binding_name, saved->binding.name) != 0 ||
+                strcmp(binding_revision, saved->binding.revision) != 0));
           if (!changed_agent && config->model == NULL &&
               (saved->state_request_model != NULL ||
                saved->state_model != NULL))
@@ -8139,7 +8146,7 @@ static int cai_agent_runtime_open_with_scratch(
           }
           rc = cai_runtime_copy_string(session_id, &runtime->session_id, error);
           if (rc == CAI_OK) {
-            runtime->history_compaction_pending = 1;
+            runtime->history_compaction_pending = !converted;
             resumed_commit = 1;
           }
         }
@@ -8330,19 +8337,25 @@ int cai_agent_runtime_open(cai_client *client,
     return cai_set_error(error, CAI_ERR_NOMEM,
                          "allocate runtime configuration scratch");
   rc = cai_agent_runtime_open_with_scratch(client, config, out, error, scratch,
-                                           NULL, NULL);
+                                           NULL, NULL, NULL);
   cai_free_mem(NULL, scratch);
   return rc;
 }
-int cai_agent_runtime_open_agent(cai_client *client,
-                                 const cai_agent_runtime_config *config,
-                                 const char *name, const char *revision,
-                                 cai_agent_runtime **out, cai_error *error) {
+int cai_agent_runtime_open_agent_provider(
+    cai_client *client, const cai_agent_runtime_config *config,
+    const char *name, const char *revision, const char *provider,
+    cai_agent_runtime **out, cai_error *error) {
   cai_agent_runtime_open_scratch *scratch;
   cai_agent_runtime *runtime = NULL;
   int rc;
   if (out != NULL)
     *out = NULL;
+  if (provider != NULL &&
+      (*provider == '\0' ||
+       strlen(provider) >= sizeof(((cai_session_binding *)0)->provider) ||
+       strspn(provider, "abcdefghijklmnopqrstuvwxyz0123456789_-") !=
+           strlen(provider)))
+    return cai_set_error(error, CAI_ERR_INVALID, "invalid target provider");
   if (out == NULL || name == NULL || *name == '\0' || strlen(name) > 64U ||
       strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(name) ||
       revision == NULL || strlen(revision) > 128U ||
@@ -8355,7 +8368,7 @@ int cai_agent_runtime_open_agent(cai_client *client,
     return cai_set_error(error, CAI_ERR_NOMEM,
                          "allocate named runtime configuration");
   rc = cai_agent_runtime_open_with_scratch(client, config, &runtime, error,
-                                           scratch, name, revision);
+                                           scratch, name, revision, provider);
   cai_free_mem(NULL, scratch);
   if (rc == CAI_OK) {
     runtime->binding_initializing = 0;
@@ -8373,6 +8386,14 @@ int cai_agent_runtime_open_agent(cai_client *client,
   pthread_mutex_unlock(&runtime->lock);
   *out = runtime;
   return CAI_OK;
+}
+
+int cai_agent_runtime_open_agent(cai_client *client,
+                                 const cai_agent_runtime_config *config,
+                                 const char *name, const char *revision,
+                                 cai_agent_runtime **out, cai_error *error) {
+  return cai_agent_runtime_open_agent_provider(client, config, name, revision,
+                                               NULL, out, error);
 }
 
 /** A previous outcome is not an in-flight turn. All input paths share this

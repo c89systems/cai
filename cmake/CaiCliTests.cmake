@@ -906,7 +906,7 @@
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_siwc_test.sh" "$<TARGET_FILE:cai_cli_mock_fixture>")
     add_test(NAME cai_cli_provider_switch COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_provider_switch_test.sh"
-      "$<TARGET_FILE:cai_cli_mock_fixture>")
+      "$<TARGET_FILE:cai_cli_mock_fixture>" "$<TARGET_FILE:cai_cli>")
     add_test(NAME cai_cli_inference_transport COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_inference_transport_test.sh"
       "$<TARGET_FILE:cai_cli>")
