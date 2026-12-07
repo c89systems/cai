@@ -7,6 +7,7 @@
 #include "existing_frontend.h"
 #include "frontend.h"
 #include "log.h"
+#include "siwc_path.h"
 #include "stores.h"
 #include "theme.h"
 #include <errno.h>
@@ -193,6 +194,14 @@ int cai_cli_run_frontend(const cai_app_config *application,
     rc = cai_cli_existing_frontend(application, bridge, &r->options,
                                    r->configuration, exit_code, error);
     goto done;
+  }
+  if (strcmp(r->options.provider, "siwc") == 0) {
+    char *credential = NULL;
+    rc = cai_cli_siwc_credential(
+        &r->options, r->prepared.normal_options.state_dir, &credential, error);
+    free(credential);
+    if (rc != CAI_OK)
+      goto done;
   }
   cai_app_client_config_init(&r->target);
   r->target.runtime_directory = r->options.runtime_dir;

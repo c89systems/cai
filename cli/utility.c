@@ -56,6 +56,9 @@ static int utility_log(utility_run *u, const cai_app_config *application,
       u->environment != NULL ? u->environment : u->startup.environment;
   cai_environment *masked = NULL;
   cai_environment_change change;
+  pslog_mode mode = !raw && u->options.login && isatty(STDERR_FILENO)
+                        ? PSLOG_MODE_CONSOLE
+                        : PSLOG_MODE_JSON;
   int rc = CAI_OK;
   if (raw) {
     change.name = "LOG_OUTPUT";
@@ -64,8 +67,9 @@ static int utility_log(utility_run *u, const cai_app_config *application,
     environment = masked;
   }
   if (rc == CAI_OK)
-    rc = cai_cli_log_new_at(&u->log, PSLOG_LEVEL_WARN, 0, application->logger,
-                            environment, u->workspace, &u->error);
+    rc = cai_cli_log_new_mode_at(&u->log, PSLOG_LEVEL_WARN, mode, 0,
+                                 application->logger, environment, u->workspace,
+                                 &u->error);
   cai_environment_close(masked);
   return rc;
 }
@@ -312,9 +316,6 @@ static int dispatch(utility_run *u) {
   if (u->options.login && strcmp(u->options.provider, "siwc") == 0) {
     char *credential = NULL, *host = NULL;
     u->operation = "Sign in with ChatGPT";
-    if (u->options.auth_json != NULL)
-      return cai_cli_error(&u->error, CAI_ERR_INVALID,
-                           "--auth-json login requires --provider chatgpt");
     rc = cai_cli_siwc_paths(u->options.state_dir, u->options.source_agent_name,
                             &credential, &host, &u->error);
     if (rc == CAI_OK)
@@ -325,6 +326,9 @@ static int dispatch(utility_run *u) {
     free(host);
     return rc;
   }
+  if (u->options.login && strcmp(u->options.provider, "chatgpt") != 0)
+    return cai_cli_error(&u->error, CAI_ERR_INVALID,
+                         "--login requires the siwc or chatgpt provider");
   store =
       u->options.login             ? u->options.agents_store
       : u->options.message != NULL ? u->options.messaging_store

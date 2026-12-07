@@ -120,6 +120,7 @@ typedef struct cai_cli_options {
   const char *model_metadata;
   const char *directory;
   const char *auth_json;
+  int auth_json_explicit;
   const char *model;
   const char *reasoning_effort;
   int reasoning_tool;

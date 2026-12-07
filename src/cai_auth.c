@@ -1095,7 +1095,7 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
       return rc;
     if (!exists)
       return cai_set_error(error, CAI_ERR_INVALID,
-                           "selected agent has no SIWC login. Run cai --login");
+                           "SIWC credential file is missing");
   }
   rc = auth->has_storage
            ? cai_auth_read_storage(&auth->storage, auth->storage_key, &json,
@@ -2854,9 +2854,13 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
   if (rc == CAI_OK && impl->siwc)
     rc = cai_auth_query_param(request->target, "state", &state, error);
   if (rc == CAI_OK && impl->siwc && !cai_auth_secret_equal(state, impl->state))
-    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
-                       "SIWC OAuth state did not match");
-  if (rc == CAI_OK && oauth_error != NULL) {
+    rc = cai_chatgpt_login_set_response(
+        response, 400,
+        "<!doctype html><title>ChatGPT login callback ignored</title>"
+        "<h1>ChatGPT login callback ignored</h1>"
+        "<p>This callback does not match the current sign-in attempt.</p>",
+        0, error);
+  if (rc == CAI_OK && oauth_error != NULL && response->body == NULL) {
     rc = cai_chatgpt_login_set_response(
         response, 400,
         "<!doctype html><title>ChatGPT login failed</title>"
@@ -2867,7 +2871,7 @@ int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
   if (rc == CAI_OK && oauth_error == NULL && !impl->siwc) {
     rc = cai_auth_query_param(request->target, "state", &state, error);
   }
-  if (rc == CAI_OK && oauth_error == NULL &&
+  if (rc == CAI_OK && oauth_error == NULL && response->body == NULL &&
       (state == NULL || strcmp(state, impl->state) != 0)) {
     rc = cai_chatgpt_login_set_response(
         response, 400,

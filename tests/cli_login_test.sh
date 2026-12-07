@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/cli_test_common.sh"
 mkdir "$root/bin"
-printf '#!/bin/sh\nexit 0\n' >"$root/bin/xdg-open"; chmod 700 "$root/bin/xdg-open"
+printf '#!/bin/sh\nexit 0\n' >"$root/bin/xdg-open"
+chmod 700 "$root/bin/xdg-open"
+cp "$root/bin/xdg-open" "$root/bin/open"
 export PATH="$root/bin:$PATH"
 base=("$cli" --provider chatgpt --login)
 for level in warn debug; do
   export LOG_LEVEL="$level" XDG_STATE_HOME="$root/state-$level"
-  "${base[@]}" >"$root/stdout" 2>"$root/stderr" & login_pid=$!
+  "${base[@]}" >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
   wait_for has "$root/stdout" 'Waiting for OAuth callback'
   url=$(grep -o 'http://localhost:[0-9]*/auth/callback' "$root/stdout")
   contains "$root/stdout" 'Open this URL to authenticate:'
   [[ $(curl -s -o /dev/null -w '%{http_code}' "${url%/auth/callback}/wrong") == 404 ]]
   [[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied") == 400 ]]
-  rc=0; wait "$login_pid" || rc=$?; [[ "$rc" == 1 ]]
+  rc=0; wait "$peer_pid" || rc=$?; [[ "$rc" == 1 ]]
+  peer_pid=
   jq -se 'any(.[]; .lvl == "error")' "$root/stderr" >/dev/null
   if [[ "$level" == warn ]]; then jq -se 'all(.[]; .lvl == "warn" or .lvl == "error" or .lvl == "fatal" or .lvl == "panic")' "$root/stderr" >/dev/null
   else jq -se 'any(.[]; .lvl == "info" and .msg == "Waiting for OAuth callback")' "$root/stderr" >/dev/null; fi
@@ -20,18 +23,82 @@ for level in warn debug; do
 done
 
 export XDG_STATE_HOME="$root/state-siwc" LOG_LEVEL=warn
-"$cli" --login >"$root/stdout" 2>"$root/stderr" & login_pid=$!
-peer_pid=$login_pid
+siwc_login() {
+  local url authorize state rc=0
+  "$cli" "$@" --login >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
+  wait_for has "$root/stdout" 'Waiting for OAuth callback'
+  url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
+  authorize=$(sed -n '/^https:/p' "$root/stdout")
+  [[ "$url" == http://127.0.0.1:*/auth/callback ]]
+  [[ "$authorize" == https://auth.openai.com/api/accounts/authorize\?* ]]
+  [[ "$authorize" == *'client_id=dynamic_agent_client'* ]]
+  state=${authorize#*'&state='}
+  state=${state%%&*}
+  [[ -n "$state" && "$state" != "$authorize" ]]
+  [[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied&state=wrong") == 400 ]]
+  [[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied&state=$state") == 400 ]]
+  wait "$peer_pid" || rc=$?
+  peer_pid=
+  [[ "$rc" == 1 ]]
+  [[ -s "$XDG_STATE_HOME/cai/siwc/host-id" ]]
+  [[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
+}
+cd "$work"
+siwc_login
+
+# Follow the startup diagnostic with the same agent and a retained Codex path.
+export XDG_STATE_HOME="$root/state-siwc-configured"
+mkdir -p "$XDG_CONFIG_HOME/cai"
+printf '[client]\nprovider = chatgpt\n' >"$XDG_CONFIG_HOME/cai/config.ini"
+printf '%s\n' 'existing Codex credential file' >"$root/codex.json"
+cp "$root/codex.json" "$root/codex-before.json"
+"$cli" --build "$root/default"
+printf '[client]\n#provider = "chatgpt"\n[paths]\nauth_json = %s\n' "$root/codex.json" >"$root/default/config.ini"
+"$cli" --make "$root/default" --yes
+
+base=("$cli")
+terminal_launch
+wait_for test -s "$term/status"
+rc=0; wait "$terminal_pid" || rc=$?
+terminal_pid=
+[[ "$rc" != 0 ]]
+contains "$term/stderr" "Agent 'default' has no SIWC login. Run cai --login"
+absent "$term/feed" 'Welcome to CAI'
+exec 7>&-
+exec {terminal_event_fd}>&-
+terminal_events=
+unset CAI_TEST_TERMINAL_EVENT_FD
+
+printf '\n[ui]\ntemporary = true\n' >>"$XDG_CONFIG_HOME/cai/config.ini"
+siwc_login
+cmp "$root/codex-before.json" "$root/codex.json"
+
+base=("$cli" --login)
+run --new; bad
+contains "$root/stderr" '--login cannot be combined with --new'
+run --temp; bad
+contains "$root/stderr" '--login cannot be combined with --temp'
+run --auth-json "$root/codex.json"; bad
+contains "$root/stderr" '--login cannot be combined with --auth-json'
+run --provider openai; bad
+contains "$root/stderr" '--login requires the siwc or chatgpt provider'
+
+# Activating the commented provider in the stored agent changes bare login.
+cat >"$root/bin/enable-chatgpt" <<'SH'
+#!/bin/sh
+set -eu
+sed 's/^# provider = "siwc"$/provider = "chatgpt"/' "$1" >"$1.next"
+grep -Fxq 'provider = "chatgpt"' "$1.next"
+cat "$1.next" >"$1"
+rm "$1.next"
+SH
+chmod 700 "$root/bin/enable-chatgpt"
+VISUAL="$root/bin/enable-chatgpt" "$cli" --edit-agent default --no-temp
+"$cli" --login >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
 wait_for has "$root/stdout" 'Waiting for OAuth callback'
 url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
-authorize=$(sed -n '/^https:/p' "$root/stdout")
-[[ "$url" == http://127.0.0.1:*/auth/callback ]]
-[[ "$authorize" == https://auth.openai.com/api/accounts/authorize\?* ]]
-[[ "$authorize" == *'client_id=dynamic_agent_client'* ]]
-state=${authorize#*'&state='}
-state=${state%%&*}
-[[ -n "$state" && "$state" != "$authorize" ]]
-[[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied&state=$state") == 400 ]]
-rc=0; wait "$login_pid" || rc=$?; [[ "$rc" == 1 ]]
+[[ "$url" == http://localhost:*/auth/callback ]]
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied") == 400 ]]
+rc=0; wait "$peer_pid" || rc=$?; [[ "$rc" == 1 ]]
 peer_pid=
-[[ -s "$XDG_STATE_HOME/cai/siwc/host-id" && ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]
+cmp "$root/codex-before.json" "$root/codex.json"

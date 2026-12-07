@@ -42,7 +42,10 @@ static int login(const cai_chatgpt_login_config *config, const char *host,
   request.method = "GET";
   request.target = target;
   rc = cai_chatgpt_login_handle_callback(flow, &request, &response, error);
-  if (rc == CAI_OK) {
+  if (strcmp(test, "state") == 0) {
+    assert(rc == CAI_OK && response.status == 400 && !response.completed);
+    assert(!cai_chatgpt_login_completed(flow));
+  } else if (rc == CAI_OK) {
     assert(response.status == 200);
     assert(cai_chatgpt_login_completed(flow));
   } else {
@@ -100,7 +103,7 @@ int main(int argc, char **argv) {
   struct stat status;
   char credential[1024], host[1024], *token = NULL;
   size_t i;
-  const char *const invalid[] = {"state", "nonce", "scope", "signature"};
+  const char *const invalid[] = {"nonce", "scope", "signature"};
 
   assert(argc == 3);
   assert(snprintf(credential, sizeof(credential), "%s/siwc.json", argv[2]) <
@@ -112,6 +115,8 @@ int main(int argc, char **argv) {
   config.auth_json_path = credential;
   config.issuer = argv[1];
   config.redirect_uri = "http://127.0.0.1:1455/auth/callback";
+  assert(login(&config, host, "state", 0, &error) == CAI_OK);
+  assert(access(credential, F_OK) != 0);
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
     assert(login(&config, host, invalid[i], 0, &error) != CAI_OK);
     assert(access(credential, F_OK) != 0);

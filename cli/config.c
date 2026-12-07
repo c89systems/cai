@@ -1519,6 +1519,9 @@ static int cai_cli_configure_at_with_scratch(
             CAI_OK)
       return -1;
   }
+  /* Sign-in selects credentials without entering a temporary workspace. */
+  if (scratch->early.login)
+    scratch->defaults.temporary = 0;
   rc = cai_cli_read_options(argc, argv, &scratch->defaults, options);
   if (rc <= 0)
     return rc;
@@ -1629,7 +1632,7 @@ int cai_cli_configure_agent_at(int argc, char *const *argv,
     free(scratch);
     return rc;
   }
-  if (options->server == NULL &&
+  if (options->server == NULL && !options->login &&
       cai_cli_store_options(bootstrap, options, options->sessions_store,
                             &scratch->early, error) != CAI_OK) {
     cai_config_close(seed);

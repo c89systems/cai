@@ -1011,6 +1011,8 @@ static int cli_read_options(int argc, char *const *argv,
       *field = NULL;
     if (field == &options->config_file)
       options->config_explicit = 1;
+    if (field == &options->auth_json)
+      options->auth_json_explicit = 1;
     if (field == &options->todo_layout && strcmp(value, "board") != 0 &&
         strcmp(value, "list") != 0) {
       cai_cli_option_error(options, "--todo-layout must be board or list");
@@ -1082,6 +1084,34 @@ int cai_cli_store_name_valid(const char *name) {
 int cai_cli_validate_options(cai_cli_options *options) {
   static const char *const providers[] = {
       "siwc", "chatgpt", "openai", "openrouter", "berget", "custom", NULL};
+  if (options->login) {
+    const char *conflict = NULL;
+    if (options->review_and_fix)
+      conflict = "--review-and-fix";
+    else if (options->review)
+      conflict = "--review";
+    else if (options->new_session)
+      conflict = "--new";
+    else if (options->resume_id != NULL || options->resume_list)
+      conflict = "--resume";
+    else if (options->temporary)
+      conflict = "--temp";
+    else if (options->non_interactive)
+      conflict = "--non-interactive";
+    else if (options->goal != NULL)
+      conflict = "--goal";
+    else if (options->instruction_count != 0U)
+      conflict = "--instruction";
+    else if (options->auth_json_explicit)
+      conflict = "--auth-json";
+    else if (options->dump_developer_instructions != NULL)
+      conflict = "--dump-developer-instructions";
+    if (conflict != NULL) {
+      cai_cli_option_error(options, "--login cannot be combined with %s",
+                           conflict);
+      return -1;
+    }
+  }
   if ((options->agent_build != NULL) + (options->agent_make != NULL) +
               (options->agent_dump != NULL) +
               (options->agent_dump_all != NULL) +
@@ -1377,17 +1407,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
     cai_cli_option_error(options, "invalid provider: %s\n", options->provider);
     return -1;
   }
-  if (options->login &&
-      (options->new_session || options->resume_id != NULL ||
-       options->non_interactive || options->review || options->review_and_fix ||
-       options->goal != NULL || options->instruction_count != 0U ||
-       options->auth_json != NULL)) {
-    cai_cli_option_error(options, "%s",
-                         "--login cannot be combined with session work\n");
-    return -1;
-  }
-  if (options->server != NULL || options->list || options->list_all ||
-      options->resume_list || options->export_id != NULL ||
+  if (options->login || options->server != NULL || options->list ||
+      options->list_all || options->resume_list || options->export_id != NULL ||
       options->import_file != NULL || options->install_skill != NULL ||
       options->message != NULL || options->context_export != NULL)
     return 1;

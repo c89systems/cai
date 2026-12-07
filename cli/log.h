@@ -37,6 +37,9 @@ int cai_cli_log_new(cai_cli_log **out, pslog_level level, int interactive,
  * socket frontends. No process state is installed. */
 int cai_cli_log_new_at(cai_cli_log **, pslog_level, int, pslog_logger *,
                        cai_environment *, const char *, cai_error *);
+int cai_cli_log_new_mode_at(cai_cli_log **, pslog_level, pslog_mode, int,
+                            pslog_logger *, cai_environment *, const char *,
+                            cai_error *);
 cai_cli_log *cai_cli_log_retain(pslog_logger *logger);
 int cai_cli_log_release(cai_cli_log *log);
 

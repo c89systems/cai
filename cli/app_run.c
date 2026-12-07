@@ -1786,9 +1786,8 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
   }
   if (siwc) {
-    rc = cai_cli_siwc_paths(state->normal_options.state_dir,
-                            state->options.source_agent_name, &siwc_path, NULL,
-                            error);
+    rc = cai_cli_siwc_credential(
+        &state->options, state->normal_options.state_dir, &siwc_path, error);
     if (rc != CAI_OK)
       goto done;
     cai_chatgpt_auth_config_init(&auth_config);

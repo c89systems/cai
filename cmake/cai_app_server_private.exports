@@ -83,6 +83,7 @@ cai_cli_log_file_at
 cai_cli_log_message
 cai_cli_log_new
 cai_cli_log_new_at
+cai_cli_log_new_mode_at
 cai_cli_log_release
 cai_cli_log_session
 cai_cli_manual_review_call
@@ -147,6 +148,8 @@ cai_cli_shell_init
 cai_cli_shell_plain
 cai_cli_shell_pump
 cai_cli_shell_start
+cai_cli_siwc_credential
+cai_cli_siwc_paths
 cai_cli_skills_markdown
 cai_cli_startup_next
 cai_cli_status_build

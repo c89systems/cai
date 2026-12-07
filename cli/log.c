@@ -16,7 +16,7 @@
 static pthread_mutex_t owned_logs_lock = PTHREAD_MUTEX_INITIALIZER;
 static cai_cli_log *owned_logs;
 
-static int log_open(cai_cli_log *, pslog_level, int, pslog_logger *,
+static int log_open(cai_cli_log *, pslog_level, pslog_mode, int, pslog_logger *,
                     cai_environment *, const char *, cai_error *);
 
 int cai_cli_log_new(cai_cli_log **out, pslog_level level, int interactive,
@@ -26,12 +26,20 @@ int cai_cli_log_new(cai_cli_log **out, pslog_level level, int interactive,
 int cai_cli_log_new_at(cai_cli_log **out, pslog_level level, int interactive,
                        pslog_logger *logger, cai_environment *environment,
                        const char *directory, cai_error *error) {
+  return cai_cli_log_new_mode_at(out, level, PSLOG_MODE_JSON, interactive,
+                                 logger, environment, directory, error);
+}
+int cai_cli_log_new_mode_at(cai_cli_log **out, pslog_level level,
+                            pslog_mode mode, int interactive,
+                            pslog_logger *logger, cai_environment *environment,
+                            const char *directory, cai_error *error) {
   cai_cli_log *log = calloc(1U, sizeof(*log));
   int rc;
   *out = NULL;
   if (log == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate logging context");
-  rc = log_open(log, level, interactive, logger, environment, directory, error);
+  rc = log_open(log, level, mode, interactive, logger, environment, directory,
+                error);
   if (rc != CAI_OK) {
     cai_cli_log_close(log);
     free(log);
@@ -430,10 +438,11 @@ int cai_cli_log_open(cai_cli_log *log, pslog_level default_level,
 int cai_cli_log_open_with_logger(cai_cli_log *log, pslog_level default_level,
                                  int interactive, pslog_logger *logger,
                                  cai_error *error) {
-  return log_open(log, default_level, interactive, logger, NULL, NULL, error);
+  return log_open(log, default_level, PSLOG_MODE_JSON, interactive, logger,
+                  NULL, NULL, error);
 }
 static int log_open(cai_cli_log *log, pslog_level default_level,
-                    int interactive, pslog_logger *logger,
+                    pslog_mode mode, int interactive, pslog_logger *logger,
                     cai_environment *environment, const char *directory,
                     cai_error *error) {
   pslog_config config;
@@ -456,7 +465,7 @@ static int log_open(cai_cli_log *log, pslog_level default_level,
     log->environment = environment;
   }
   pslog_default_config(&config);
-  config.mode = PSLOG_MODE_JSON;
+  config.mode = mode;
   config.min_level = default_level;
   config.color = PSLOG_COLOR_AUTO;
   config.output.write = log_write;

@@ -268,8 +268,6 @@ static int cai_cli_login_with_scratch(
     logger->error(logger, "write login instructions", NULL, 0U);
     goto done;
   }
-  field = pslog_str("url", authorize_url);
-  logger->info(logger, "Open this URL to authenticate", &field, 1U);
   cai_chatgpt_login_browser_config_init(&browser);
   browser.environment = environment;
   browser.directory = directory;
@@ -348,10 +346,7 @@ static int cai_cli_login_with_scratch(
     if (response_owned)
       cai_chatgpt_login_response_cleanup(&login_response);
     if (login->completed(login)) {
-      const char *message =
-          siwc_host != NULL
-              ? "Sign in with ChatGPT credentials saved locally"
-              : "ChatGPT auth saved to the selected encrypted store";
+      const char *message = "Signed in. Start CAI again.";
       logger->info(logger, message, NULL, 0U);
       if (puts(message) == EOF || fflush(stdout) != 0) {
         logger->error(logger, "write login result", NULL, 0U);

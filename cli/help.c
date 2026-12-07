@@ -217,7 +217,8 @@ static const cai_app_option options[] = {
      "Explicit ChatGPT auth file for inference/apps; default uses agent "
      "storage",
      0, 0},
-    {"--login", '\0', CAI_APP_FLAG, NULL, "Log in to ChatGPT and exit", 0, 0},
+    {"--login", '\0', CAI_APP_FLAG, NULL,
+     "Sign in to ChatGPT for the selected agent and exit", 0, 0},
     {"--lockd", '\0', CAI_APP_STRING, "ENDPOINT",
      "Storage endpoint (default state_dir/pouch)", 0, 0},
     {"--sessions-store", '\0', CAI_APP_STRING, "NAME",

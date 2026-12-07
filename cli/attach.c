@@ -8,6 +8,7 @@
 #include "identity.h"
 #include "process.h"
 #include "run_frontend.h"
+#include "siwc_path.h"
 #include "spawn.h"
 #include "stores.h"
 #include "theme.h"
@@ -311,6 +312,13 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
   if (rc == CAI_OK && !cai_cli_batch_mode(&options))
     (void)cai_cli_store_check_workspace_approval(configuration, &options,
                                                  &launch_error);
+  if (rc == CAI_OK && launch_error.code == CAI_OK && options.server == NULL &&
+      strcmp(options.provider, "siwc") == 0) {
+    char *credential = NULL;
+    (void)cai_cli_siwc_credential(&options, options.state_dir, &credential,
+                                  &launch_error);
+    free(credential);
+  }
   /* A fresh child constructs its own app/client. Never fork with bootstrap
    * liblockdc maintenance or lease-renewal workers still alive. */
   cai_cli_agent_configuration_detach(configuration);

@@ -90,7 +90,7 @@ if printf '/quit\n' | "$cli" -C "$fixture/work" >"$fixture/out" 2>"$fixture/err"
   echo 'missing auth was accepted' >&2
   exit 1
 fi
-grep -q 'selected agent has no SIWC login' "$fixture/err"
+grep -q "Agent 'default' has no SIWC login. Run cai --login" "$fixture/err"
 help=$("$cli" --help)
 [[ "$help" == $'cai and libcai Copyright (C) 2026 C89 Systems AB https://c89.systems\n\nUsage: cai '* ]]
 [[ "$("$cli" -h)" == "$help" ]]

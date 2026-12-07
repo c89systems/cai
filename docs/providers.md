@@ -1,9 +1,15 @@
 # Providers and authentication
 
-`cai --login` uses Sign in with ChatGPT (SIWC) by default. CAI registers
-its own client, saves credentials locally for the selected agent, and
-refreshes them as needed. Use `--use NAME --login` to sign in for a named
-agent. SIWC uses the Responses API and keeps conversation history in CAI.
+Run `cai --login`, finish signing in in your browser, then start `cai` again.
+Use `cai --use NAME --login` for a named agent. The selected agent's
+`[client] provider` controls which sign-in flow opens. A fresh agent uses
+Sign in with ChatGPT (`siwc`). CAI saves each agent's credentials locally
+and refreshes them as needed.
+
+To set the provider permanently, run `cai --edit-agent default` and set an
+active `provider` line under `[client]`. Use `--provider` to select a
+provider for one invocation. The bootstrap `config.ini` seeds the stored
+default agent on its first publication.
 [SIWC plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
 
 With SIWC, CAI can select an available model from your account when the
@@ -27,8 +33,10 @@ CAI's `chatgpt` provider uses the Codex authentication flow. Reusing Codex
 authentication, including its `auth.json`, in an independent client falls
 outside OpenAI's official support. Continued availability is uncertain,
 and users who choose this provider assume that risk.
-`--auth-json FILE` selects a login file for this provider, and
-`--make DIR --from-auth-json FILE` imports a login into a stored agent.
+`--auth-json FILE` selects an external credential file for a run.
+`--make DIR --from-auth-json FILE` imports an existing Codex login into a
+stored agent. If the stored agent sets `[paths] auth_json`, its `chatgpt`
+sign-in saves credentials to that file. SIWC sign-in uses its own file.
 Resume existing Codex-backed sessions with `--provider chatgpt`. After
 signing into SIWC, use `cai -N` to start a fresh session on the new provider.
 [Stored agents](stored-agents.md)
