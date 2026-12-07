@@ -7,7 +7,7 @@ static int cai_runtime_bind_value(cai_agent_runtime *runtime, const char *name,
   cai_session_binding *binding = &CAI_SESSION_IMPL(runtime->session)->binding;
   cai_session_binding previous = *binding;
   char backend[65];
-  int rc;
+  int rc, has_account;
   if (name == NULL || *name == '\0' || strlen(name) >= sizeof(binding->name) ||
       strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(name) ||
       revision == NULL || strlen(revision) >= sizeof(binding->revision) ||
@@ -15,13 +15,13 @@ static int cai_runtime_bind_value(cai_agent_runtime *runtime, const char *name,
                        "3456789._-") != strlen(revision))
     return cai_set_error(error, CAI_ERR_INVALID,
                          "invalid agent binding name or revision");
-  rc = cai_runtime_binding_hash(runtime, backend, error);
+  rc = cai_runtime_validate_backend(runtime, binding, error);
+  if (rc == CAI_OK)
+    rc = cai_runtime_binding_digest(runtime, backend, 0, &has_account, error);
   if (rc != CAI_OK)
     return rc;
-  if (binding->backend[0] != '\0' && strcmp(binding->backend, backend) != 0)
-    return cai_set_error(error, CAI_ERR_INVALID,
-                         "agent backend/account differs from the saved "
-                         "context; provider conversion is not supported");
+  if (binding->name[0] != '\0' && strcmp(binding->name, name) != 0)
+    binding->provider[0] = '\0';
   if (strcmp(binding->name, name) != 0 ||
       strcmp(binding->revision, revision) != 0) {
     binding->instructions[0] = '\0';
@@ -29,6 +29,10 @@ static int cai_runtime_bind_value(cai_agent_runtime *runtime, const char *name,
   strcpy(binding->name, name);
   strcpy(binding->revision, revision);
   strcpy(binding->backend, backend);
+  if (has_account)
+    binding->unclaimed_account = 0;
+  else if (CAI_CLIENT_IMPL(runtime->client)->deferred_auth)
+    binding->unclaimed_account = 1;
   rc = cai_runtime_record_binding(runtime, error);
   if (rc == CAI_OK &&
       (force || memcmp(&previous, binding, sizeof(previous)) != 0))
@@ -133,17 +137,50 @@ static void cai_runtime_activation_swap(cai_agent_runtime *a,
   cai_runtime_activation_session(b);
 }
 
-int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
-                               const cai_agent_runtime_config *config,
-                               const char *name, const char *revision,
-                               cai_agent_runtime **out, cai_error *error) {
+typedef struct cai_runtime_portable_context {
+  lonejson_spooled history;
+  lonejson_object_array blocks;
+  size_t items, keep_bytes;
+  char *previous_response_id, *conversation_id;
+  int items_known, journal_replace, has_context_usage, compaction_pending;
+} cai_runtime_portable_context;
+
+static void cai_runtime_exchange_context(cai_agent_runtime *runtime,
+                                         cai_runtime_portable_context *next) {
+  cai_session_impl *session = CAI_SESSION_IMPL(runtime->session);
+#define EXCHANGE(type, target, saved)                                          \
+  do {                                                                         \
+    type temporary = (target);                                                 \
+    (target) = next->saved;                                                    \
+    next->saved = temporary;                                                   \
+  } while (0)
+  EXCHANGE(lonejson_spooled, session->history, history);
+  EXCHANGE(lonejson_object_array, session->history_blocks, blocks);
+  EXCHANGE(size_t, session->history_items, items);
+  EXCHANGE(size_t, session->journal_keep_bytes, keep_bytes);
+  EXCHANGE(char *, session->previous_response_id, previous_response_id);
+  EXCHANGE(char *, session->conversation_id, conversation_id);
+  EXCHANGE(int, session->history_items_known, items_known);
+  EXCHANGE(int, session->journal_replace, journal_replace);
+  EXCHANGE(int, session->has_context_usage, has_context_usage);
+  EXCHANGE(int, runtime->history_compaction_pending, compaction_pending);
+#undef EXCHANGE
+}
+
+static int cai_runtime_activate(cai_agent_runtime *current, cai_client *client,
+                                const cai_agent_runtime_config *config,
+                                const char *name, const char *revision,
+                                const char *provider, cai_agent_runtime **out,
+                                cai_error *error) {
   cai_agent_runtime_config *prepared = NULL;
   cai_agent_runtime *candidate = NULL;
   const cai_allocator *old_allocator, *next_allocator;
   cai_session_binding binding;
+  cai_runtime_portable_context history = {0};
   char old_backend[65], next_backend[65];
   char *model = NULL, *hash = NULL, *preset = NULL, *prompt = NULL;
   int rc = cai_runtime_owner(current, error), swapped = 0, rebound = 0;
+  int converted = 0;
   unsigned long long next_sequence = 0U;
   if (out != NULL)
     *out = NULL;
@@ -153,6 +190,15 @@ int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
     return cai_set_error(
         error, CAI_ERR_INVALID,
         "activation requires client, configuration and output");
+  if (provider != NULL &&
+      (*provider == '\0' || strlen(provider) >= sizeof(binding.provider) ||
+       name == NULL ||
+       strcmp(name, CAI_SESSION_IMPL(current->session)->binding.name) != 0 ||
+       strcmp(provider, CAI_CLIENT_IMPL(client)->metadata_provider) != 0 ||
+       strcmp(provider, CAI_CLIENT_IMPL(current->client)->metadata_provider) ==
+           0))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "select a different provider for the current agent");
   pthread_mutex_lock(&current->lock);
   rc = cai_runtime_history_ready(current, error);
   if (rc == CAI_OK &&
@@ -213,17 +259,21 @@ int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
         "activation cannot change workspace, session scope or isolation");
     goto done;
   }
-  rc = cai_runtime_binding_hash(current, old_backend, error);
-  if (rc == CAI_OK)
-    rc = cai_runtime_binding_hash(candidate, next_backend, error);
-  if (rc == CAI_OK && strcmp(old_backend, next_backend) != 0)
-    rc = cai_set_error(error, CAI_ERR_INVALID,
-                       "agent backend/account differs from the saved context; "
-                       "provider conversion is not supported");
-  if (rc == CAI_OK && cai_runtime_model_switch_requires_compaction(
-                          current, candidate->model_compaction_hash,
-                          candidate->model_context_window,
-                          candidate->model_auto_compact_token_limit))
+  if (provider == NULL) {
+    rc = cai_runtime_binding_hash(current, old_backend, error);
+    if (rc == CAI_OK)
+      rc = cai_runtime_binding_hash(candidate, next_backend, error);
+    if (rc == CAI_OK && strcmp(old_backend, next_backend) != 0)
+      rc =
+          cai_set_error(error, CAI_ERR_INVALID,
+                        "agent backend/account differs from the saved context; "
+                        "explicit provider activation required");
+  }
+  if (rc == CAI_OK && provider == NULL &&
+      cai_runtime_model_switch_requires_compaction(
+          current, candidate->model_compaction_hash,
+          candidate->model_context_window,
+          candidate->model_auto_compact_token_limit))
     rc = cai_set_error(error, CAI_ERR_INVALID,
                        "agent model requires context conversion; select its "
                        "model before changing agents");
@@ -261,8 +311,21 @@ int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
     rc = cai_todo_select(candidate->todo,
                          CAI_SESSION_IMPL(candidate->session)->state_todo_board,
                          1, error);
+  if (rc == CAI_OK && provider != NULL) {
+    cai_session_impl *session = CAI_SESSION_IMPL(candidate->session);
+    rc = cai_session_portable_history(candidate->session, &history.history,
+                                      &history.blocks, &history.items, error);
+    if (rc == CAI_OK) {
+      history.journal_replace = history.items_known = 1;
+      cai_runtime_exchange_context(candidate, &history);
+      converted = 1;
+      session->binding.backend[0] = '\0';
+      session->binding.unclaimed_account = 0;
+      strcpy(session->binding.provider, provider);
+    }
+  }
   if (rc == CAI_OK)
-    rc = cai_runtime_bind_value(candidate, name, revision, 0, error);
+    rc = cai_runtime_bind_value(candidate, name, revision, converted, error);
   if (rc == CAI_OK) {
     candidate->event_callback = config->event_callback;
     candidate->event_context = config->event_context;
@@ -278,6 +341,8 @@ int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
 done:
   if (rc != CAI_OK && swapped) {
     cai_session_impl *session = CAI_SESSION_IMPL(candidate->session);
+    if (converted)
+      cai_runtime_exchange_context(candidate, &history);
     cai_free_mem(old_allocator, session->state_model);
     cai_free_mem(old_allocator, session->state_model_compaction_hash);
     cai_free_mem(old_allocator, session->state_preset_name);
@@ -300,6 +365,11 @@ done:
     if (next_sequence > current->next_event_sequence)
       current->next_event_sequence = next_sequence;
   }
+  if (history.history.cleanup != NULL)
+    history.history.cleanup(&history.history);
+  cai_free_mem(NULL, history.blocks.items);
+  cai_free_mem(old_allocator, history.previous_response_id);
+  cai_free_mem(old_allocator, history.conversation_id);
   cai_agent_runtime_close(candidate);
   cai_free_mem(NULL, prepared);
   cai_free_mem(old_allocator, model);
@@ -311,4 +381,28 @@ done:
   pthread_cond_broadcast(&current->condition);
   pthread_mutex_unlock(&current->lock);
   return rc;
+}
+
+int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *client,
+                               const cai_agent_runtime_config *config,
+                               const char *name, const char *revision,
+                               cai_agent_runtime **out, cai_error *error) {
+  return cai_runtime_activate(current, client, config, name, revision, NULL,
+                              out, error);
+}
+
+int cai_agent_runtime_activate_provider(cai_agent_runtime *current,
+                                        cai_client *client,
+                                        const cai_agent_runtime_config *config,
+                                        const char *name, const char *revision,
+                                        const char *provider,
+                                        cai_agent_runtime **out,
+                                        cai_error *error) {
+  if (provider == NULL) {
+    if (out != NULL)
+      *out = NULL;
+    return cai_set_error(error, CAI_ERR_INVALID, "provider is required");
+  }
+  return cai_runtime_activate(current, client, config, name, revision, provider,
+                              out, error);
 }

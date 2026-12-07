@@ -927,6 +927,15 @@ int cai_agent_runtime_activate(cai_agent_runtime *current, cai_client *,
                                const cai_agent_runtime_config *,
                                const char *name, const char *revision,
                                cai_agent_runtime **out, cai_error *);
+/** Explicitly change the current agent's provider at a settled owner boundary.
+ * The session and transcript are retained. The next backend receives portable
+ * messages and tool exchanges, with fresh backend continuation state. */
+int cai_agent_runtime_activate_provider(cai_agent_runtime *current,
+                                        cai_client *,
+                                        const cai_agent_runtime_config *,
+                                        const char *name, const char *revision,
+                                        const char *provider,
+                                        cai_agent_runtime **out, cai_error *);
 /**
  * Select the model for subsequent turns at a stable runtime boundary.
  *

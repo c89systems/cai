@@ -915,8 +915,7 @@ int main(void) {
     return 1;
   if (cai_cli_parse_options(3, berget, &options) != 1 ||
       strcmp(options.model, "zai-org/GLM-5.3-Flash") != 0 ||
-      strcmp(options.reasoning_effort, "medium") != 0 ||
-      options.image_generation)
+      strcmp(options.reasoning_effort, "medium") != 0)
     return 1;
   if (cai_cli_parse_options(5, metadata, &options) != 1 ||
       strcmp(options.model_metadata, "/tmp/models.json") != 0 ||

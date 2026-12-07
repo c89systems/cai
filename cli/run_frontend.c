@@ -195,7 +195,8 @@ int cai_cli_run_frontend(const cai_app_config *application,
                                    r->configuration, exit_code, error);
     goto done;
   }
-  if (strcmp(r->options.provider, "siwc") == 0) {
+  if (strcmp(r->options.provider, "siwc") == 0 &&
+      r->options.session_provider == NULL) {
     rc = cai_cli_siwc_credential(r->configuration, &r->options, error);
     if (rc != CAI_OK)
       goto done;

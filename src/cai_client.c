@@ -126,8 +126,9 @@ static void cai_client_destroy_fields(cai_client_impl *impl) {
   cai_error_cleanup(&impl->model_catalog_refresh_error);
 }
 
-int cai_client_open(const cai_client_config *config, cai_client **out,
-                    cai_error *error) {
+static int cai_client_open_impl(const cai_client_config *config,
+                                int deferred_auth, cai_client **out,
+                                cai_error *error) {
   cai_client_config defaults;
   const cai_client_config *effective;
   cai_client *client;
@@ -240,7 +241,10 @@ int cai_client_open(const cai_client_config *config, cai_client **out,
     cai_free_mem(&effective->allocator, client);
     return rc;
   }
-  if (effective->chatgpt_auth != NULL) {
+  impl->deferred_auth = deferred_auth;
+  if (deferred_auth) {
+    rc = CAI_OK;
+  } else if (effective->chatgpt_auth != NULL) {
     char *access_token;
 
     access_token = NULL;
@@ -370,6 +374,23 @@ int cai_client_open(const cai_client_config *config, cai_client **out,
   *out = client;
   cai_log_client_opened(impl);
   return CAI_OK;
+}
+
+int cai_client_open(const cai_client_config *config, cai_client **out,
+                    cai_error *error) {
+  return cai_client_open_impl(config, 0, out, error);
+}
+
+int cai_client_open_deferred_auth(const cai_client_config *config,
+                                  cai_client **out, cai_error *error) {
+  if (config == NULL || config->chatgpt_auth == NULL ||
+      config->chatgpt_auth->access_token == NULL ||
+      config->chatgpt_auth->refresh == NULL) {
+    if (out != NULL)
+      *out = NULL;
+    return cai_set_error(error, CAI_ERR_INVALID, "OAuth receiver required");
+  }
+  return cai_client_open_impl(config, 1, out, error);
 }
 
 int cai_client_set_usage_limits(cai_client *client,

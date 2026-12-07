@@ -4,8 +4,9 @@
  */
 static int cai_runtime_bind_value(cai_agent_runtime *, const char *,
                                   const char *, int, cai_error *);
-static int cai_runtime_binding_hash(cai_agent_runtime *runtime, char out[65],
-                                    cai_error *error) {
+static int cai_runtime_binding_digest(cai_agent_runtime *runtime, char out[65],
+                                      int omit_account, int *has_account,
+                                      cai_error *error) {
   cai_client_impl *client = CAI_CLIENT_IMPL(runtime->client);
   EVP_MD_CTX *hash = EVP_MD_CTX_new();
   unsigned char digest[EVP_MAX_MD_SIZE];
@@ -14,7 +15,8 @@ static int cai_runtime_binding_hash(cai_agent_runtime *runtime, char out[65],
   char protocol[32], *account = NULL;
   size_t i;
   int rc = CAI_OK;
-  if (client->chatgpt_auth != NULL && client->chatgpt_auth->account_id != NULL)
+  if (!omit_account && client->chatgpt_auth != NULL &&
+      client->chatgpt_auth->account_id != NULL)
     rc =
         client->chatgpt_auth->account_id(client->chatgpt_auth, &account, error);
   snprintf(protocol, sizeof(protocol), "%d", (int)client->api_protocol);
@@ -24,6 +26,8 @@ static int cai_runtime_binding_hash(cai_agent_runtime *runtime, char out[65],
   fields[3] = client->organization_id;
   fields[4] = client->project_id;
   fields[5] = account;
+  if (has_account != NULL)
+    *has_account = account != NULL && account[0] != '\0';
   /* API-key rotation is not evidence of a different account. Explicit
    * organization/project IDs and OAuth account identity define that boundary.
    */
@@ -49,6 +53,27 @@ static int cai_runtime_binding_hash(cai_agent_runtime *runtime, char out[65],
   return rc;
 }
 
+static int cai_runtime_binding_hash(cai_agent_runtime *runtime, char out[65],
+                                    cai_error *error) {
+  return cai_runtime_binding_digest(runtime, out, 0, NULL, error);
+}
+
+static int cai_runtime_validate_backend(cai_agent_runtime *runtime,
+                                        const cai_session_binding *binding,
+                                        cai_error *error) {
+  char backend[65];
+  int rc;
+  if (binding->backend[0] == '\0')
+    return CAI_OK;
+  rc = cai_runtime_binding_digest(runtime, backend, binding->unclaimed_account,
+                                  NULL, error);
+  if (rc == CAI_OK && strcmp(backend, binding->backend) != 0)
+    rc = cai_set_error(error, CAI_ERR_INVALID,
+                       "agent backend/account differs from the saved context; "
+                       "explicit provider activation required");
+  return rc;
+}
+
 static int cai_runtime_record_binding(cai_agent_runtime *runtime,
                                       cai_error *error) {
   cai_session_binding *binding = &CAI_SESSION_IMPL(runtime->session)->binding;
@@ -61,6 +86,16 @@ static int cai_runtime_record_binding(cai_agent_runtime *runtime,
   int rc;
   if (binding->name[0] == '\0' || runtime->session_store == NULL)
     return CAI_OK;
+  if (binding->unclaimed_account) {
+    int has_account;
+    rc = cai_runtime_binding_digest(runtime, hash, 0, &has_account, error);
+    if (rc != CAI_OK)
+      return rc;
+    if (has_account) {
+      strcpy(binding->backend, hash);
+      binding->unclaimed_account = 0;
+    }
+  }
   if (SHA256((const unsigned char *)(text != NULL ? text->data : ""),
              text != NULL ? text->length : 0U, digest) == NULL)
     return cai_set_error(error, CAI_ERR_TRANSPORT,

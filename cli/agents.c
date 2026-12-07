@@ -17,6 +17,8 @@ typedef struct agent_configuration {
   char **requirements;
   size_t requirement_count;
   char name[65], revision[21];
+  char provider[16];
+  int select_provider;
 } agent_configuration;
 
 int cai_cli_agent_bootstrap_field(const char *section, const char *key) {
@@ -79,6 +81,23 @@ int cai_cli_agent_configuration_identity(cai_config *configuration,
   }
   return 0;
 }
+const char *cai_cli_agent_configuration_provider(const cai_config *config,
+                                                 int *selected) {
+  const agent_configuration *owned = (const agent_configuration *)config;
+  *selected = 0;
+  if (config == NULL || config->close != configuration_close ||
+      owned->provider[0] == '\0')
+    return NULL;
+  *selected = owned->select_provider;
+  return owned->provider;
+}
+
+void cai_cli_agent_configuration_select_provider(cai_config *config,
+                                                 const char *provider) {
+  agent_configuration *owned = (agent_configuration *)config;
+  strcpy(owned->provider, provider);
+  owned->select_provider = 1;
+}
 const char *
 cai_cli_agent_configuration_bootstrap_origin(const cai_config *configuration) {
   if (configuration != NULL && configuration->close == configuration_close)
@@ -125,7 +144,7 @@ int cai_cli_agent_configuration_select(cai_config *configuration,
 /** Resolve only the small session header. Context restoration remains the
  * runtime's single read, and registry/session stores may be independent. */
 static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
-                         pslog_logger *logger, char name[65],
+                         pslog_logger *logger, char name[65], char provider[16],
                          cai_cli_pouch **retained, cai_error *error) {
   cai_cli_pouch *sessions = NULL;
   cai_cli_session *session = NULL;
@@ -177,6 +196,8 @@ static int selected_name(cai_config *bootstrap, const cai_cli_options *options,
             : cai_cli_pouch_latest_session(sessions, workspace, session, error);
   if (rc == CAI_OK && session->agent_name[0] != '\0')
     rc = cai_cli_agent_name(session->agent_name, name, error);
+  if (rc == CAI_OK)
+    strcpy(provider, session->provider);
 done:
   /* Keep a metadata lookup's shared client alive until the owner opens its
    * session store. Separate registry/history roots must not reopen history. */
@@ -669,7 +690,7 @@ int cai_cli_agent_configuration(cai_config *bootstrap, cai_config *seed,
                                     owned->log->logger, error);
   if (rc == CAI_OK)
     rc = selected_name(bootstrap, options, owned->log->logger, owned->name,
-                       &owned->selection_repository, error);
+                       owned->provider, &owned->selection_repository, error);
   /* Persist declared paths against their source, not incidental startup
    * defaults such as an optional models.json discovered on this invocation. */
   for (i = 0U; rc == CAI_OK && i < cai_config_field_count(seed); ++i) {

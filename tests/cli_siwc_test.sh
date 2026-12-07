@@ -61,7 +61,24 @@ jq -se 'length == 1 and .[0].authorization == "Bearer fixture-access"
   and .[0].body.model == "fixture-model"' "$root/responses.jsonl" >/dev/null
 
 cd "$root"
-login oaiapp_fixture '' -C "$work"
+run -C "$work" --login </dev/null; ok
+contains "$root/stdout" "Keeping the Sign in with ChatGPT login for agent 'coder'."
+absent "$root/stdout" 'Waiting for OAuth callback'
+jq -se 'length == 1' "$root/grants.jsonl" >/dev/null
+terminal_launch -C "$work" --login
+wait_for has "$term/text" '[y/N]'
+printf '\r' >&7
+wait_for has "$term/text" "Keeping the Sign in with ChatGPT login for agent 'coder'."
+wait_for test -s "$term/status"
+wait "$terminal_pid"
+terminal_pid=
+[[ $(cat "$term/status") == 0 ]]
+exec 7>&-
+exec {terminal_event_fd}>&-
+terminal_events=
+unset CAI_TEST_TERMINAL_EVENT_FD
+jq -se 'length == 1' "$root/grants.jsonl" >/dev/null
+login oaiapp_fixture '' -C "$work" --yes
 cd "$work"
 run -ni 'resume after signing in again'; ok
 contains "$root/stdout" 'SIWC OK'
@@ -79,7 +96,7 @@ base=("$cli" --no-terminal --no-mcp)
 run --use default -Nni 'start with the default agent'; bad
 contains "$root/stderr" 'selected agent has no native credentials'
 jq -se 'length == 2' "$root/responses.jsonl" >/dev/null
-login_code=short-lived login oaiapp_fixture ''
+login_code=short-lived login oaiapp_fixture '' --force
 [[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
 run -ni 'resume after workspace login'; ok
 contains "$root/stdout" 'SIWC OK'

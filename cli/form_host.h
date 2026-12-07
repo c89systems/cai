@@ -21,6 +21,11 @@ void cai_cli_form_host_answer(cai_cli_form_host *, uint64_t attachment,
 int cai_cli_form_host_wait(cai_cli_form_host *, const char *, size_t,
                            long timeout_ms, int (*cancelled)(void),
                            cai_cli_form_validate, void *, cai_error *);
+/** Owner-side confirmation wait. Progress services attachments without
+ * dispatching another command or advancing the agent. */
+int cai_cli_form_host_confirm(cai_cli_form_host *, const char *, size_t, long,
+                              int (*progress)(void *, cai_error *), void *,
+                              cai_cli_form_validate, void *, cai_error *);
 void cai_cli_form_host_stop(cai_cli_form_host *);
 void cai_cli_form_host_cancel(cai_cli_form_host *);
 void cai_cli_form_host_close(cai_cli_form_host *);

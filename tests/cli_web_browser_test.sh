@@ -474,3 +474,16 @@ wait_for satisfied 'return document.getElementById("request-form").hidden &&
 jq -es 'any(.[]; .request.params.inputResponses.approval? ==
   {action:"accept",content:{"user.name":"Ada",approved:false,tags:["beta"]}})' \
   "$root/peer/mcp_requests.jsonl" >/dev/null
+
+send_browser '/p siwc'
+wait_for satisfied 'return [...document.querySelectorAll("#request-list button")].some(
+  b => b.textContent === "Approval · Change provider");'
+evaluate 'document.querySelector("#request-list button").click();' >/dev/null
+wait_for satisfied 'const message = document.getElementById("request-message").textContent;
+  const buttons = [...document.querySelectorAll("#request-actions button")];
+  return message.includes("Switch from custom to siwc?") &&
+    message.includes("Continuation IDs, encrypted reasoning") &&
+    buttons.map(button => button.textContent).join("/") === "No/Yes";'
+evaluate 'document.querySelector("#request-actions button").click();' >/dev/null
+wait_for satisfied 'return document.getElementById("request-form").hidden &&
+  document.getElementById("messages").textContent.includes("Provider kept.");'

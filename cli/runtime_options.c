@@ -1,4 +1,5 @@
 #include "runtime_options.h"
+#include <string.h>
 
 void cai_cli_apply_runtime_options(const cai_cli_options *options,
                                    cai_agent_runtime_config *config,
@@ -53,8 +54,10 @@ void cai_cli_apply_runtime_options(const cai_cli_options *options,
   config->insecure = options->insecure;
   config->shell_context_max_lines = options->shell_context_max_lines;
   config->shell_context_max_bytes = options->shell_context_max_bytes;
-  config->enable_image_generation =
-      !options->review && options->image_generation;
+  config->enable_image_generation = !options->review &&
+                                    options->image_generation &&
+                                    strcmp(options->provider, "siwc") != 0 &&
+                                    strcmp(options->provider, "berget") != 0;
   config->disable_terminal = !options->terminal;
   config->yolo = options->yolo;
   config->disable_review_subagent = !options->review_subagent;

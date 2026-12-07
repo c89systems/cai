@@ -126,7 +126,9 @@ static const char *const help[] = {
     "and assistant text. |\n"
     "| `/new` | Start a fresh session in this directory. |\n"
     "| `/use [NAME]` | Show or activate a stored agent at a turn boundary, "
-    "keeping this session and queued input. |\n"
+    "keeping this session and queued input. |\n",
+    "| `/provider [NAME]`, `/p` | Show or confirm a provider change in "
+    "this session. Portable conversation history carries over. |\n"
     "| `/export [BASENAME]` | Export this session. `.md` or `.jsonl` "
     "selects one format; other names get both suffixes. No name uses the "
     "default export directory. |\n",

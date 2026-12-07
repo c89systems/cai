@@ -78,6 +78,7 @@ typedef struct cai_cli_options {
   const char *dump_config_file;
   const char *dump_developer_instructions;
   const char *provider;
+  const char *session_provider;
   const char *config_file;
   int config_explicit;
   unsigned char owner_explicit[CAI_CLI_OWNER_COUNT];
@@ -203,6 +204,8 @@ int cai_cli_read_options(int argc, char *const *argv,
                          const cai_cli_options *defaults,
                          cai_cli_options *options);
 int cai_cli_validate_options(cai_cli_options *options);
+const char *cai_cli_provider_match(const char *, size_t);
+int cai_cli_validate_provider(cai_cli_options *);
 int cai_cli_store_name_valid(const char *name);
 /** Maintenance selections never open an agent owner or terminal frontend.
  * Help/version/invalid argv and raw Chrome entry points are classified by the

@@ -63,6 +63,8 @@ static int build_request(cai_cli_ui_form *form, cai_error *error) {
       {"accept", "Continue", SL_FORM_COLLECT},
       {"decline", "Decline", SL_FORM_DECLINE},
       {"cancel", "Cancel", SL_FORM_CANCEL}};
+  static const sl_form_action_t confirmation_choices[] = {
+      {"decline", "No", SL_FORM_DECLINE}, {"accept", "Yes", SL_FORM_COLLECT}};
   cai_cli_form_packet *packet = &form->packet;
   size_t count, i;
   int rc = CAI_OK;
@@ -83,6 +85,14 @@ static int build_request(cai_cli_ui_form *form, cai_error *error) {
   form->request.id = form->id;
   form->request.source = packet->source;
   form->request.message = packet->message;
+  if (packet->confirmation) {
+    if (count != 0U || packet->url != NULL)
+      return cai_cli_error(error, CAI_ERR_PROTOCOL,
+                           "invalid workspace confirmation");
+    form->request.actions = confirmation_choices;
+    form->request.action_count =
+        sizeof(confirmation_choices) / sizeof(*confirmation_choices);
+  }
   if (packet->url != NULL) {
     size_t length = strlen(packet->message) + strlen(packet->url_host) +
                     strlen(packet->url) + 128U;
@@ -293,7 +303,10 @@ static int submit(cai_cli_ui_form *form, const sl_form_result_t *result) {
 }
 
 static int native_answer(void *context, const sl_form_result_t *result) {
-  (void)submit(context, result);
+  cai_cli_ui_form *form = context;
+  (void)submit(form, result);
+  if (form->packet.confirmation && form->sending)
+    return SL_OK;
   /* The owner validates before settling. Keep the editor and its values until
    * it sends DISMISS or a field error. */
   return SL_ERROR_NOT_READY;

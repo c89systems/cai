@@ -44,6 +44,7 @@ typedef struct cai_client_impl {
   cai_allocator allocator;
   char *api_key;
   cai_chatgpt_auth *chatgpt_auth;
+  int deferred_auth;
   char *base_url;
   /* Effective origin for catalog lookup when a local transport is substituted.
    */
@@ -201,8 +202,14 @@ typedef struct cai_history_owned_event {
  * published runtime snapshots rather than reading mutable session pointers. */
 typedef struct cai_session_binding {
   char name[65], revision[129], backend[65], instructions[65];
+  char provider[16];
+  int unclaimed_account;
   unsigned long long sequence;
 } cai_session_binding;
+
+int cai_session_portable_history(cai_session *, lonejson_spooled *,
+                                 lonejson_object_array *, size_t *,
+                                 cai_error *);
 
 typedef struct cai_session_impl {
   /** Successful definition selection; instruction bytes live in ordered

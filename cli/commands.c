@@ -29,6 +29,7 @@ static const struct cli_command_definition {
     {"/new", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/resume", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/use", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
+    {"/provider", CLI_COMMAND_FEED, CLI_COMMAND_TURN, 1},
     {"/review", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/review_and_fix", CLI_COMMAND_TURN, CLI_COMMAND_TURN, 0},
     {"/model", CLI_COMMAND_FEED, CLI_COMMAND_REQUEST, 1},
@@ -70,8 +71,10 @@ static int cli_word_is(const char *text, size_t length, const char *word) {
  * the original alias stays in the editor, prompt history and input echo. */
 static const struct {
   const char *alias, *name;
-} cli_command_aliases[] = {
-    {"/m", "/model"}, {"/r", "/reasoning"}, {"/t", "/theme"}};
+} cli_command_aliases[] = {{"/m", "/model"},
+                           {"/p", "/provider"},
+                           {"/r", "/reasoning"},
+                           {"/t", "/theme"}};
 const char *cai_cli_command_name(const char *line, size_t *length) {
   size_t i;
   for (i = 0U; i < sizeof(cli_command_aliases) / sizeof(cli_command_aliases[0]);

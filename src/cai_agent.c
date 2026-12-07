@@ -211,6 +211,10 @@ static const lonejson_field cai_binding_fields[] = {
                                 LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_FIXED(cai_session_binding, backend, "backend",
                                 LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_STRING_FIXED(cai_session_binding, provider, "provider",
+                                LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_BOOL(cai_session_binding, unclaimed_account,
+                        "unclaimed_account"),
     LONEJSON_FIELD_STRING_FIXED(cai_session_binding, instructions,
                                 "instructions", LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_U64(cai_session_binding, sequence, "sequence")};

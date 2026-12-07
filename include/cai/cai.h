@@ -1681,6 +1681,10 @@ void cai_string_destroy(char *value);
 /** Open a cai client. */
 int cai_client_open(const cai_client_config *config, cai_client **out,
                     cai_error *error);
+/** Open with an OAuth receiver that supplies credentials on the first
+ * request. The receiver can report a missing login before any HTTP request. */
+int cai_client_open_deferred_auth(const cai_client_config *, cai_client **,
+                                  cai_error *);
 /** Close and destroy a cai client. */
 void cai_client_close(cai_client *client);
 /**

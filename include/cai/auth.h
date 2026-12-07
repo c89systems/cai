@@ -193,6 +193,11 @@ int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
  * calls that may refresh across consumers of the same stored registration. */
 int cai_siwc_auth_open(const cai_chatgpt_auth_config *config,
                        cai_chatgpt_auth **out, cai_error *error);
+/** Check a loaded login before replacing it. Returns nonzero when both
+ * tokens are present and a locally readable refresh expiry has not passed.
+ * Opaque refresh tokens have unknown expiry. This inspects claims from the
+ * stored credentials and makes no network request or signature check. */
+int cai_chatgpt_auth_may_reuse_offline(cai_chatgpt_auth *auth);
 /** Return the current access token, refreshing first when it is near expiry. */
 int cai_chatgpt_auth_access_token(cai_chatgpt_auth *auth, char **out,
                                   cai_error *error);

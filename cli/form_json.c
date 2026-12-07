@@ -10,6 +10,7 @@ static const lonejson_field fields[] = {
     LONEJSON_FIELD_STRING_ALLOC(cai_cli_form_packet, url_host, "urlHost"),
     LONEJSON_FIELD_U64_PRESENT(cai_cli_form_packet, action, has_action,
                                "action"),
+    LONEJSON_FIELD_BOOL(cai_cli_form_packet, confirmation, "confirmation"),
     LONEJSON_FIELD_JSON_VALUE(cai_cli_form_packet, raw, "data")};
 LONEJSON_MAP_DEFINE(packet_map, cai_cli_form_packet, fields);
 
@@ -58,7 +59,7 @@ static lonejson_status write_string(lonejson_writer *writer, const char *name,
 static int write_packet(const char *source,
                         const cai_mcp_elicitation_request *request,
                         cai_mcp_elicitation_action action,
-                        const lonejson_spooled *data,
+                        const lonejson_spooled *data, int confirmation,
                         cai_cli_form_document *document, cai_error *error) {
   lonejson *runtime;
   lonejson_writer writer;
@@ -79,6 +80,11 @@ static int write_packet(const char *source,
     rc = write_string(&writer, "source", source, &json_error);
   if (rc == LONEJSON_STATUS_OK && request != NULL)
     rc = write_string(&writer, "message", request->message, &json_error);
+  if (rc == LONEJSON_STATUS_OK && confirmation) {
+    rc = writer.key(&writer, "confirmation", 12U, &json_error);
+    if (rc == LONEJSON_STATUS_OK)
+      rc = writer.bool_fn(&writer, 1, &json_error);
+  }
   if (rc == LONEJSON_STATUS_OK && request != NULL && request->url != NULL)
     rc = write_string(&writer, "url", request->url, &json_error);
   if (rc == LONEJSON_STATUS_OK && request != NULL && request->url_host != NULL)
@@ -110,13 +116,21 @@ int cai_cli_form_offer_json(const char *source,
                             const cai_mcp_elicitation_request *request,
                             cai_cli_form_document *out, cai_error *error) {
   return write_packet(source, request, CAI_MCP_ELICITATION_CANCEL,
-                      request->requested_schema, out, error);
+                      request->requested_schema, 0, out, error);
+}
+
+int cai_cli_form_confirm_json(const char *source, const char *message,
+                              cai_cli_form_document *out, cai_error *error) {
+  cai_mcp_elicitation_request request = {0};
+  request.message = message;
+  return write_packet(source, &request, CAI_MCP_ELICITATION_CANCEL, NULL, 1,
+                      out, error);
 }
 
 int cai_cli_form_answer_json(cai_mcp_elicitation_action action,
                              const lonejson_spooled *content,
                              cai_cli_form_document *out, cai_error *error) {
-  return write_packet(NULL, NULL, action, content, out, error);
+  return write_packet(NULL, NULL, action, content, 0, out, error);
 }
 
 int cai_cli_form_packet_open(const char *bytes, size_t length,

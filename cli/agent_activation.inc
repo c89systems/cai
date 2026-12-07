@@ -35,6 +35,7 @@ static void cli_agent_temporary_options(cai_cli_options *next,
 }
 
 static int cli_agent_change_open(cli_state *state, const char *name,
+                                 const char *provider, int provider_only,
                                  cli_agent_change *change, cai_error *error) {
   cai_config *resolved = NULL;
   char canonical[65];
@@ -51,11 +52,28 @@ static int cli_agent_change_open(cli_state *state, const char *name,
   change->previous_messages = state->messages;
   strcpy(change->previous_name, state->pouch.active_agent_name);
   strcpy(change->previous_revision, state->pouch.active_agent_revision);
+  if (provider_only) {
+    /* A provider change keeps the running definition and its operator
+     * settings, even if a different revision has since been published. */
+    change->next_options = state->options;
+    cai_cli_session_provider_options(state->configuration, provider,
+                                     &change->next_options);
+    if (cai_cli_validate_provider(&change->next_options) != 1)
+      return cai_cli_error(error, CAI_ERR_INVALID,
+                           change->next_options.diagnostic);
+    change->next_config = change->previous_config;
+    change->next_environment = change->previous_environment;
+    strcpy(change->next_name, change->previous_name);
+    strcpy(change->next_revision, change->previous_revision);
+    goto services;
+  }
   rc = cai_cli_agent_configuration_select(
       state->bootstrap_configuration, canonical, &state->normal_options,
       state->application, &state->startup, &resolved, error);
   if (rc != CAI_OK)
     goto done;
+  if (provider != NULL)
+    cai_cli_agent_configuration_select_provider(resolved, provider);
   change->arguments =
       calloc((size_t)state->invocation_argc + 3U, sizeof(*change->arguments));
   if (change->arguments == NULL) {
@@ -100,6 +118,7 @@ static int cli_agent_change_open(cli_state *state, const char *name,
   if (rc != CAI_OK)
     goto done;
   change->next_options.environment = change->next_environment;
+services:
   change->next_services = calloc(1U, sizeof(*change->next_services));
   if (change->next_services == NULL) {
     rc =
@@ -115,8 +134,10 @@ static void cli_agent_change_close(cli_state *state, cli_agent_change *change) {
   if (change == NULL)
     return;
   cli_agent_services_close(change->next_services);
-  cai_environment_close(change->next_environment);
-  cai_config_close(change->next_config);
+  if (change->next_environment != change->previous_environment)
+    cai_environment_close(change->next_environment);
+  if (change->next_config != change->previous_config)
+    cai_config_close(change->next_config);
   if (change->arguments != NULL) {
     free(change->arguments[state->invocation_argc]);
     free(change->arguments[state->invocation_argc + 1]);
@@ -127,7 +148,11 @@ static void cli_agent_change_close(cli_state *state, cli_agent_change *change) {
 
 static void cli_agent_change_install(cli_state *state, cli_agent_change *change,
                                      int next) {
-  state->options = next ? change->next_options : change->previous_options;
+  const cai_cli_options *options =
+      next ? &change->next_options : &change->previous_options;
+  state->options = *options;
+  if (options->api_key_env == options->default_api_key_env)
+    state->options.api_key_env = state->options.default_api_key_env;
   state->configuration = next ? change->next_config : change->previous_config;
   state->environment =
       next ? change->next_environment : change->previous_environment;
@@ -136,10 +161,14 @@ static void cli_agent_change_install(cli_state *state, cli_agent_change *change,
          next ? change->next_name : change->previous_name);
   strcpy(state->pouch.active_agent_revision,
          next ? change->next_revision : change->previous_revision);
+  snprintf(
+      state->pouch.active_provider, sizeof(state->pouch.active_provider), "%s",
+      state->options.session_provider != NULL ? state->options.session_provider
+                                              : "");
 }
 
-static int cli_change_agent(cli_state *state, const char *name,
-                            cai_error *error) {
+static int cli_change_backend(cli_state *state, const char *name,
+                              const char *provider, cai_error *error) {
   cli_agent_change *change = calloc(1U, sizeof(*change));
   int rc, installed = 0, detached = 0;
   if (change == NULL)
@@ -149,10 +178,12 @@ static int cli_change_agent(cli_state *state, const char *name,
                        "change agents outside an isolated review");
     goto done;
   }
-  rc = cli_agent_change_open(state, name, change, error);
+  rc = cli_agent_change_open(state, name, provider, provider != NULL, change,
+                             error);
   if (rc != CAI_OK)
     goto done;
-  if (strcmp(change->next_name, state->pouch.active_agent_name) == 0 &&
+  if (provider == NULL &&
+      strcmp(change->next_name, state->pouch.active_agent_name) == 0 &&
       strcmp(change->next_revision, state->pouch.active_agent_revision) == 0 &&
       state->options.developer_instructions_override_file == NULL) {
     rc = CAI_OK;
@@ -168,7 +199,8 @@ static int cli_change_agent(cli_state *state, const char *name,
   installed = 1;
   rc = cli_agent_services_open(state, error);
   if (rc == CAI_OK)
-    rc = cli_prepare_runtime(state, NULL, 0, change->previous_runtime, error);
+    rc = cli_prepare_runtime(state, NULL, 0, change->previous_runtime, provider,
+                             error);
   if (rc != CAI_OK) {
     cli_agent_change_install(state, change, 0);
     state->runtime = change->previous_runtime;
@@ -214,8 +246,10 @@ static int cli_change_agent(cli_state *state, const char *name,
     rc = cli_sync_status(state, error);
   cai_agent_runtime_close(change->previous_runtime);
   cli_agent_services_close(change->previous_services);
-  cai_environment_close(change->previous_environment);
-  if (change->previous_config != state->bootstrap_configuration)
+  if (change->previous_environment != state->environment)
+    cai_environment_close(change->previous_environment);
+  if (change->previous_config != state->bootstrap_configuration &&
+      change->previous_config != state->configuration)
     cai_config_close(change->previous_config);
   if (rc != CAI_OK)
     state->exit_requested =
@@ -225,6 +259,11 @@ done:
     (void)cai_cli_documents_bind(&state->documents, state->runtime, NULL);
   cli_agent_change_close(state, change);
   return rc;
+}
+
+static int cli_change_agent(cli_state *state, const char *name,
+                            cai_error *error) {
+  return cli_change_backend(state, name, NULL, error);
 }
 
 /** Session selection prepares the selected definition before closing the
@@ -237,6 +276,7 @@ static int cli_reopen_agent_session(cli_state *state, const char *id,
   cli_agent_change *change = calloc(1U, sizeof(*change));
   cai_cli_session *saved = NULL;
   const char *name = override != NULL ? override : "default";
+  const char *provider = NULL;
   cai_error recovery;
   int rc, closed = 0;
   if (change == NULL)
@@ -253,8 +293,12 @@ static int cli_reopen_agent_session(cli_state *state, const char *id,
       goto done;
     if (saved->agent_name[0] != '\0')
       name = saved->agent_name;
+    if (saved->provider[0] != '\0')
+      provider = saved->provider;
   }
-  if (override == NULL && strcmp(name, state->pouch.active_agent_name) == 0) {
+  if (override == NULL && strcmp(name, state->pouch.active_agent_name) == 0 &&
+      strcmp(provider != NULL ? provider : "", state->pouch.active_provider) ==
+          0) {
     /* No agent activation was requested. Preserve this owner's operational
      * controls and immutable resolved definition, including /queue changes. */
     change->previous_options = state->options;
@@ -284,7 +328,7 @@ static int cli_reopen_agent_session(cli_state *state, const char *id,
     }
     goto done;
   }
-  rc = cli_agent_change_open(state, name, change, error);
+  rc = cli_agent_change_open(state, name, provider, 0, change, error);
   if (rc != CAI_OK)
     goto done;
   /* Restoring a session uses its saved request controls. Explicit controls

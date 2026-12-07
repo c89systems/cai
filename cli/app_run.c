@@ -16,6 +16,7 @@
 #include "config.h"
 #include "documents.h"
 #include "export_job.h"
+#include "form_json.h"
 #include "identity.h"
 #include "input_wire.h"
 #include "instructions.h"
@@ -93,6 +94,7 @@ typedef struct cli_agent_services {
   pthread_mutex_t auth_lock;
   int has_auth_lock;
   int stored_chatgpt_auth;
+  char missing_login[256];
   cai_client *client;
   cai_client *model_client;
   char *siwc_default_model;
@@ -176,6 +178,7 @@ typedef struct cli_state {
    * runtime owns accepted updates. No command or requested value is copied
    * here. */
   unsigned int settings_notice_fields;
+  int provider_confirmation;
   cai_chatgpt_quota quota;
   int list_line_start;
   cai_cli_shell shell;
@@ -339,16 +342,31 @@ static int cli_auth_store_lock(cli_agent_services *services,
 static int cli_auth_token(cai_chatgpt_auth *auth, char **out,
                           cai_error *error) {
   cli_agent_services *services = auth->impl;
-  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
-                                   ? services->siwc_auth
-                                   : services->auth;
+  int siwc = auth == &services->shared_siwc_auth;
+  cai_chatgpt_auth **receiver = siwc ? &services->siwc_auth : &services->auth;
   int rc;
   lc_lease *lease;
   *out = NULL;
   pthread_mutex_lock(&services->auth_lock);
   rc = cli_auth_store_lock(services, auth, &lease, error);
+  if (rc == CAI_OK && *receiver == NULL) {
+    cai_source *source = NULL;
+    cai_blob_store *storage = &services->agent_auth.storage;
+    rc = storage->load(storage->context, siwc ? "siwc" : "auth.json", &source,
+                       error);
+    if (rc == CAI_OK && source == NULL)
+      rc = cai_cli_error(error, CAI_ERR_INVALID, services->missing_login);
+    cai_source_close(source);
+    if (rc == CAI_OK) {
+      cai_chatgpt_auth_config config;
+      cai_chatgpt_auth_config_init(&config);
+      config.storage = storage;
+      rc = siwc ? cai_siwc_auth_open(&config, receiver, error)
+                : cai_chatgpt_auth_open(&config, receiver, error);
+    }
+  }
   if (rc == CAI_OK)
-    rc = receiver->access_token(receiver, out, error);
+    rc = (*receiver)->access_token(*receiver, out, error);
   rc = cai_cli_pouch_unlock(lease, rc, error);
   if (rc != CAI_OK) {
     cai_string_destroy(*out);
@@ -360,15 +378,17 @@ static int cli_auth_token(cai_chatgpt_auth *auth, char **out,
 
 static int cli_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
   cli_agent_services *services = auth->impl;
-  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
-                                   ? services->siwc_auth
-                                   : services->auth;
+  cai_chatgpt_auth *receiver;
   int rc;
   lc_lease *lease;
   pthread_mutex_lock(&services->auth_lock);
+  receiver = auth == &services->shared_siwc_auth ? services->siwc_auth
+                                                 : services->auth;
   rc = cli_auth_store_lock(services, auth, &lease, error);
   if (rc == CAI_OK)
-    rc = receiver->refresh(receiver, error);
+    rc = receiver != NULL
+             ? receiver->refresh(receiver, error)
+             : cai_cli_error(error, CAI_ERR_INVALID, services->missing_login);
   rc = cai_cli_pouch_unlock(lease, rc, error);
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
@@ -377,14 +397,15 @@ static int cli_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
 static int cli_auth_account(cai_chatgpt_auth *auth, char **out,
                             cai_error *error) {
   cli_agent_services *services = auth->impl;
-  cai_chatgpt_auth *receiver = auth == &services->shared_siwc_auth
-                                   ? services->siwc_auth
-                                   : services->auth;
+  cai_chatgpt_auth *receiver;
   int rc;
   pthread_mutex_lock(&services->auth_lock);
+  receiver = auth == &services->shared_siwc_auth ? services->siwc_auth
+                                                 : services->auth;
   *out = NULL;
-  rc = receiver->account_id != NULL ? receiver->account_id(receiver, out, error)
-                                    : CAI_OK;
+  rc = receiver != NULL && receiver->account_id != NULL
+           ? receiver->account_id(receiver, out, error)
+           : CAI_OK;
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
@@ -852,6 +873,11 @@ static int cli_sync_queue(cli_state *state, int at_boundary, size_t *revert,
 static int cli_remote_cancel(void *context, cai_error *error) {
   cli_state *state = context;
   int rc;
+  if (state->provider_confirmation) {
+    cai_cli_form_host_cancel(
+        cai_cli_workspace_host_forms(state->workspace_host));
+    return CAI_OK;
+  }
   if (cai_cli_export_job_active(state->export_job)) {
     cai_agent_goal_snapshot goal;
     cai_cli_export_job_cancel(state->export_job);
@@ -1747,7 +1773,7 @@ static cai_cli_pouch *cli_named_store(cli_state *state, const char *name,
 /** Construct future clients without changing the active session or queue.
  * Failures are returned to the caller; preparation cannot fail the host. */
 static int cli_agent_services_open(cli_state *state, cai_error *error) {
-  cai_client_config client_config;
+  cai_client_config client_config, provider_config;
   cai_chatgpt_auth_config auth_config;
   const cai_blob_store *native_auth = NULL;
   const char *auth_file;
@@ -1755,7 +1781,15 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   int siwc = strcmp(state->options.provider, "siwc") == 0;
   int codex = strcmp(state->options.provider, "chatgpt") == 0;
   int uses_codex_auth = codex || (!state->options.review && state->options.mcp);
-  int rc = CAI_OK;
+  int deferred = 0, rc = CAI_OK;
+  const char *configured =
+      cai_config_get(state->configuration, "client", "provider");
+  int cross_provider =
+      state->options.session_provider != NULL &&
+      strcmp(state->options.provider,
+             configured != NULL && *configured ? configured : "siwc") != 0 &&
+      strcmp(state->options.provider, "custom") != 0;
+  state->services->missing_login[0] = '\0';
   auth_file = state->options.auth_json;
   if (siwc || (auth_file == NULL && uses_codex_auth)) {
     cai_cli_pouch *repository =
@@ -1779,11 +1813,15 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
           &state->services->agent_auth, "auth.json", &saved, error);
       if (rc == CAI_OK && saved != NULL)
         native_auth = &state->services->agent_auth.storage;
-      if (rc == CAI_OK && saved == NULL && codex)
-        rc = cai_cli_error(error, CAI_ERR_INVALID,
-                           "selected agent has no native credentials. Use "
-                           "--login or supply an external file with "
-                           "--auth-json FILE or [paths] auth_json");
+      if (rc == CAI_OK && saved == NULL && codex) {
+        if (state->options.session_provider != NULL)
+          deferred = 1;
+        else
+          rc = cai_cli_error(error, CAI_ERR_INVALID,
+                             "selected agent has no native credentials. Use "
+                             "--login or supply an external file with "
+                             "--auth-json FILE or [paths] auth_json");
+      }
       cai_source_close(saved);
       if (rc != CAI_OK) {
         goto done;
@@ -1799,8 +1837,7 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     goto done;
   }
   client_config.model_metadata_json = metadata_json;
-  if (native_auth != NULL || auth_file != NULL ||
-      strcmp(state->options.provider, "chatgpt") == 0) {
+  if (!deferred && (native_auth != NULL || auth_file != NULL || codex)) {
     cai_chatgpt_auth_config_init(&auth_config);
     auth_config.logger = state->log->logger;
     auth_config.storage = native_auth;
@@ -1816,17 +1853,37 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
   }
   if (siwc) {
-    rc = cai_cli_siwc_credential(state->configuration, &state->options, error);
+    if (state->options.session_provider != NULL) {
+      int present;
+      rc = cai_cli_agent_configuration_has_login(
+          state->configuration, state->services->agent_auth.name, "siwc",
+          &present, error);
+      deferred = rc == CAI_OK && !present;
+    } else {
+      rc =
+          cai_cli_siwc_credential(state->configuration, &state->options, error);
+    }
     if (rc != CAI_OK)
       goto done;
-    cai_chatgpt_auth_config_init(&auth_config);
-    auth_config.storage = &state->services->agent_auth.storage;
-    rc = cai_siwc_auth_open(&auth_config, &state->services->siwc_auth, error);
-    if (rc != CAI_OK)
-      goto done;
+    if (!deferred) {
+      cai_chatgpt_auth_config_init(&auth_config);
+      auth_config.storage = &state->services->agent_auth.storage;
+      rc = cai_siwc_auth_open(&auth_config, &state->services->siwc_auth, error);
+      if (rc != CAI_OK)
+        goto done;
+    }
   }
-  state->services->stored_chatgpt_auth = native_auth != NULL;
-  if (state->services->auth != NULL || state->services->siwc_auth != NULL) {
+  if (deferred)
+    snprintf(state->services->missing_login,
+             sizeof(state->services->missing_login),
+             "Agent '%s' has no %s login. Open a shell (Alt+S) and run "
+             "cai --use %s --provider %s --login.",
+             state->services->agent_auth.name, siwc ? "SIWC" : "ChatGPT",
+             state->services->agent_auth.name, state->options.provider);
+  state->services->stored_chatgpt_auth =
+      native_auth != NULL || (codex && deferred);
+  if (deferred || state->services->auth != NULL ||
+      state->services->siwc_auth != NULL) {
     if (pthread_mutex_init(&state->services->auth_lock, NULL) != 0) {
       cai_cli_error(error, CAI_ERR_TRANSPORT, "initialize shared auth lock");
       goto done;
@@ -1849,11 +1906,22 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     client_config.api_key_env = state->options.api_key_env;
   }
   client_config.metadata_provider = state->options.provider;
+  provider_config = client_config;
   if (state->configuration != NULL &&
       state->configuration->apply_client(state->configuration, &client_config,
                                          error) != CAI_OK) {
     goto done;
   }
+  if (cross_provider) {
+    client_config.api_key = provider_config.api_key;
+    client_config.api_key_env = provider_config.api_key_env;
+    client_config.base_url = provider_config.base_url;
+    client_config.api_protocol = provider_config.api_protocol;
+    client_config.organization_id = provider_config.organization_id;
+    client_config.project_id = provider_config.project_id;
+  }
+  if (state->options.session_provider != NULL)
+    client_config.metadata_provider = state->options.provider;
   if (state->options.endpoint != NULL)
     client_config.base_url = state->options.endpoint;
   if (state->options.api_key_env != NULL)
@@ -1868,7 +1936,10 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     client_config.organization_id = NULL;
     client_config.project_id = NULL;
   }
-  rc = cai_client_open(&client_config, &state->services->client, error);
+  rc = deferred
+           ? cai_client_open_deferred_auth(&client_config,
+                                           &state->services->client, error)
+           : cai_client_open(&client_config, &state->services->client, error);
   if (rc != CAI_OK) {
     goto done;
   }
@@ -1884,11 +1955,14 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
     client_config.logger = state->services->model_log;
   }
-  rc = cai_client_open(&client_config, &state->services->model_client, error);
+  rc = deferred ? cai_client_open_deferred_auth(
+                      &client_config, &state->services->model_client, error)
+                : cai_client_open(&client_config,
+                                  &state->services->model_client, error);
   if (rc != CAI_OK) {
     goto done;
   }
-  if (siwc && !state->options.model_configured &&
+  if (siwc && !deferred && !state->options.model_configured &&
       !state->options.model_explicit) {
     cai_model_catalog *catalog = NULL;
     cai_error catalog_error;
@@ -2033,7 +2107,7 @@ static int cli_open_plugins(cli_state *state, cai_error *error) {
 
 static int cli_prepare_runtime(cli_state *state, const char *resume_id,
                                int new_session, cai_agent_runtime *current,
-                               cai_error *error) {
+                               const char *provider, cai_error *error) {
   cai_agent_runtime_config config;
   cai_agent_preset preset;
   cai_skill_config skills;
@@ -2054,6 +2128,10 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
   (void)cai_cli_agent_configuration_identity(
       state->configuration, state->pouch.active_agent_name,
       state->pouch.active_agent_revision);
+  snprintf(
+      state->pouch.active_provider, sizeof(state->pouch.active_provider), "%s",
+      state->options.session_provider != NULL ? state->options.session_provider
+                                              : "");
   if (!state->suppress_replay)
     state->has_review_metrics = 0;
   cai_agent_runtime_config_init(&config);
@@ -2074,8 +2152,6 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     config.revgeo.response_spool_dir = state->temporary.private_dir;
   }
   cai_cli_apply_runtime_options(&state->options, &config, &preset, &skills);
-  if (strcmp(state->options.provider, "siwc") == 0)
-    config.enable_image_generation = 0;
   if (state->services->siwc_default_model != NULL)
     preset.default_model = state->services->siwc_default_model;
   config.workspace_approval_directory =
@@ -2199,7 +2275,12 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
     config.developer_instructions_override = NULL;
     state->options.developer_instructions_override_file = NULL;
   }
-  if (rc == CAI_OK)
+  if (rc == CAI_OK && provider != NULL)
+    rc = cai_agent_runtime_activate_provider(
+        current, state->services->client, &config,
+        state->pouch.active_agent_name, state->pouch.active_agent_revision,
+        provider, &opened, error);
+  else if (rc == CAI_OK)
     rc = current != NULL
              ? cai_agent_runtime_activate(
                    current, state->services->client, &config,
@@ -2337,7 +2418,7 @@ static int cli_prepare_runtime(cli_state *state, const char *resume_id,
 
 static int cli_open_runtime(cli_state *state, const char *resume_id,
                             int new_session, cai_error *error) {
-  return cli_prepare_runtime(state, resume_id, new_session, NULL, error);
+  return cli_prepare_runtime(state, resume_id, new_session, NULL, NULL, error);
 }
 
 #include "agent_activation.inc"
@@ -2910,6 +2991,10 @@ static int cli_select_startup(void *context, const char *selector,
   cli_state *state = context;
   char id[CAI_AGENT_SESSION_ID_MAX];
   int rc;
+  if (state->provider_confirmation)
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "finish the provider confirmation before changing sessions");
   if (selector == NULL)
     return cli_switch_session(state, NULL, 1, agent, error);
   rc = cli_session_destination(state, selector, id, error);
@@ -4205,11 +4290,120 @@ static int cli_retention_command(cli_state *state, const char *arg, int history,
   return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
 }
 
+static int cli_provider_form_progress(void *context, cai_error *error) {
+  cli_state *state = context;
+  struct pollfd fds[CAI_CLI_WORKSPACE_HOST_FDS];
+  size_t count = 0U;
+  long timeout = 50L;
+  int rc, stopping;
+  if (cai_app_bridge_stopping(state->bridge))
+    return cai_cli_error(error, CAI_ERR_CANCELLED, "workspace stopped");
+  rc = cai_cli_workspace_host_prepare(state->workspace_host, fds,
+                                      CAI_CLI_WORKSPACE_HOST_FDS, &count,
+                                      &timeout, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (poll(fds, count, (int)timeout) < 0 && errno != EINTR)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "wait for provider confirmation");
+  rc = cai_cli_pouch_ownership_check(&state->pouch, error);
+  if (rc == CAI_OK)
+    rc = cai_cli_workspace_host_pump(state->workspace_host, &stopping, error);
+  if (rc == CAI_OK && stopping)
+    rc = cai_cli_error(error, CAI_ERR_CANCELLED, "workspace stopped");
+  return rc;
+}
+
+static int cli_provider_form_answer(void *context, const char *data,
+                                    size_t length, unsigned int *field,
+                                    cai_error *error) {
+  cai_cli_form_packet packet;
+  int rc = cai_cli_form_packet_open(data, length, &packet, error);
+  (void)field;
+  if (rc == CAI_OK &&
+      (!packet.has_action || packet.action > CAI_MCP_ELICITATION_ACCEPT ||
+       packet.source != NULL || packet.confirmation))
+    rc = cai_cli_error(error, CAI_ERR_INVALID, "Choose Yes or No.");
+  if (rc == CAI_OK)
+    *(int *)context = packet.action == CAI_MCP_ELICITATION_ACCEPT;
+  cai_cli_form_packet_close(&packet);
+  return rc;
+}
+
+static int cli_provider_command(cli_state *state, const char *line,
+                                cai_error *error) {
+  static const char tradeoff[] =
+      "The new provider will receive portable conversation history, including "
+      "messages and tool results. Continuation IDs, encrypted reasoning and "
+      "provider-owned compaction do not carry over.";
+  cai_cli_command_tokens tokens;
+  cai_cli_form_document form;
+  char message[640];
+  const char *provider;
+  int confirmed = 0, rc;
+  cai_cli_command_parse(line, &tokens);
+  if (tokens.arguments_length == 0U) {
+    snprintf(message, sizeof(message),
+             "Provider **%s** is active.\n\n"
+             "Providers are `siwc`, `chatgpt`, `openai`, `openrouter`, "
+             "`berget` and `custom`. Use `/provider NAME` to switch.\n\n"
+             "**Warning.** %s",
+             state->options.provider, tradeoff);
+    return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
+  }
+  provider = cai_cli_provider_match(tokens.arguments, tokens.arguments_length);
+  if (provider == NULL)
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "Use /provider siwc|chatgpt|openai|openrouter|berget|custom.");
+  if (strcmp(provider, state->options.provider) == 0) {
+    snprintf(message, sizeof(message), "Provider **%s** is already active.",
+             state->options.provider);
+    return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
+  }
+  if (state->review_runtime != NULL || state->normal_options.review ||
+      state->shell.pid > 0 || state->webui_call[0] != '\0')
+    return cai_cli_error(
+        error, CAI_ERR_INVALID,
+        "Finish the current operation before changing providers.");
+  snprintf(message, sizeof(message), "Switch from %s to %s?\n\n%s",
+           state->options.provider, provider, tradeoff);
+  rc = cai_cli_form_confirm_json("Change provider", message, &form, error);
+  if (rc == CAI_OK) {
+    state->provider_confirmation = 1;
+    rc = cai_cli_form_host_confirm(
+        cai_cli_workspace_host_forms(state->workspace_host), form.data,
+        form.used, 300000L, cli_provider_form_progress, state,
+        cli_provider_form_answer, &confirmed, error);
+    state->provider_confirmation = 0;
+  }
+  cai_cli_form_document_clear(&form);
+  if (rc == CAI_ERR_CANCELLED) {
+    cai_error_cleanup(error);
+    rc = CAI_OK;
+  }
+  if (rc != CAI_OK)
+    return rc;
+  if (!confirmed)
+    return cli_markdown(state, "Provider kept.") == 0 ? CAI_OK
+                                                      : CAI_ERR_TRANSPORT;
+  rc = cli_change_backend(state, state->pouch.active_agent_name, provider,
+                          error);
+  if (rc != CAI_OK)
+    return rc;
+  snprintf(message, sizeof(message), "Provider **%s** is active.\n\n%s",
+           state->options.provider, state->services->missing_login);
+  return cli_markdown(state, message) == 0 ? CAI_OK : CAI_ERR_TRANSPORT;
+}
+
 static int cli_handle_command(cli_state *state, const char *line,
                               cai_error *error, int *handled) {
   const char *arg;
   int rc;
   *handled = 1;
+  if (strncmp(line, "/provider", 9U) == 0 &&
+      (line[9] == '\0' || line[9] == ' ' || line[9] == '\t'))
+    return cli_provider_command(state, line, error);
   if (strcmp(line, "/use") == 0 || strncmp(line, "/use ", 5U) == 0 ||
       strncmp(line, "/use\t", 5U) == 0) {
     char message[256];

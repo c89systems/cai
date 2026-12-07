@@ -253,11 +253,11 @@ void cai_cli_form_host_answer(cai_cli_form_host *host, uint64_t attachment,
   pthread_mutex_unlock(&host->lock);
 }
 
-int cai_cli_form_host_wait(cai_cli_form_host *host, const char *document,
-                           size_t length, long timeout_ms,
-                           int (*cancelled)(void),
-                           cai_cli_form_validate validate, void *context,
-                           cai_error *error) {
+static int form_wait(cai_cli_form_host *host, const char *document,
+                     size_t length, long timeout_ms, int (*cancelled)(void),
+                     int (*progress)(void *, cai_error *),
+                     void *progress_context, cai_cli_form_validate validate,
+                     void *context, cai_error *error) {
   pending_form *form;
   pending_form **link;
   int rc;
@@ -299,7 +299,23 @@ int cai_cli_form_host_wait(cai_cli_form_host *host, const char *document,
       ++until.tv_sec;
       until.tv_nsec -= 1000000000L;
     }
-    (void)pthread_cond_timedwait(&host->changed, &host->lock, &until);
+    if (progress != NULL) {
+      pthread_mutex_unlock(&host->lock);
+      rc = progress(progress_context, error);
+      pthread_mutex_lock(&host->lock);
+      if (rc != CAI_OK) {
+        if (!form->done) {
+          for (link = &host->next; *link != form; link = &(*link)->next) {
+          }
+          settle(host, link, rc, NULL);
+        }
+        pthread_mutex_unlock(&host->lock);
+        free(form);
+        return rc;
+      }
+    } else {
+      (void)pthread_cond_timedwait(&host->changed, &host->lock, &until);
+    }
     if (!form->done && form->code == CAI_OK &&
         (now_ms() >= form->deadline || (cancelled != NULL && cancelled()))) {
       form->code = CAI_ERR_CANCELLED;
@@ -313,6 +329,25 @@ int cai_cli_form_host_wait(cai_cli_form_host *host, const char *document,
   pthread_mutex_unlock(&host->lock);
   free(form);
   return rc;
+}
+
+int cai_cli_form_host_wait(cai_cli_form_host *host, const char *document,
+                           size_t length, long timeout_ms,
+                           int (*cancelled)(void),
+                           cai_cli_form_validate validate, void *context,
+                           cai_error *error) {
+  return form_wait(host, document, length, timeout_ms, cancelled, NULL, NULL,
+                   validate, context, error);
+}
+
+int cai_cli_form_host_confirm(cai_cli_form_host *host, const char *document,
+                              size_t length, long timeout_ms,
+                              int (*progress)(void *, cai_error *),
+                              void *progress_context,
+                              cai_cli_form_validate validate, void *context,
+                              cai_error *error) {
+  return form_wait(host, document, length, timeout_ms, NULL, progress,
+                   progress_context, validate, context, error);
 }
 
 void cai_cli_form_host_stop(cai_cli_form_host *host) {

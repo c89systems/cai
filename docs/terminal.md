@@ -12,6 +12,7 @@ the workspace owner. [Workspace ownership](workspace-server.md)
 | `/help`, `/status`, `/log` | Find commands, inspect active state and locate the log. |
 | `/new`, `/resume`, `/export` | Manage sessions and exports. |
 | `/model`, `/reasoning`, `/tier list` | Inspect model, reasoning and routing options. |
+| `/provider [NAME]`, `/p` | Show the current provider or confirm a change for this session. |
 | `/tools`, `/mcp`, `/skills` | Inspect available capabilities. |
 | `/goal`, `/review`, `/review_and_fix` | Inspect a goal, run a review, or start review-and-fix pursuit. |
 | `/theme`, `/output` | Adjust terminal presentation. |

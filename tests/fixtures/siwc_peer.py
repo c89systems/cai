@@ -90,15 +90,43 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/accounts/oauth/token":
             self.token(raw)
         elif self.path == "/v1/responses":
+            body = json.loads(raw)
+            bearer = self.headers.get("Authorization")
             with (root / "responses.jsonl").open("a") as out:
-                print(json.dumps({"body": json.loads(raw),
-                                  "authorization": self.headers.get("Authorization"),
+                print(json.dumps({"body": body, "authorization": bearer,
                                   "originator": self.headers.get("originator")}), file=out)
+            if (root / "reject-bearer").exists() and bearer == (root / "reject-bearer").read_text():
+                self.reply({"error": {"message": "expired session bearer"}}, 401)
+                return
+            output = []
+            if bearer == "Bearer fixture-switch-key":
+                items = body.get("input", [])
+                if not any(item.get("type") == "function_call_output" for item in items):
+                    output.append(dict(type="function_call", id="fc_switch_fixture",
+                                       call_id="call_switch_fixture", name="read_file",
+                                       arguments='{"path":"retained.txt"}'))
+                else:
+                    output.append(dict(type="reasoning", id="rs_switch_fixture",
+                                       encrypted_content="private-reasoning-marker", summary=[]))
+                    output.append(dict(type="message", role="assistant", id="msg_switch_fixture",
+                                       content=[dict(type="output_text", text="Original backend reply")]))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"SIWC OK"}\n\n')
+            for index, item in enumerate(output):
+                event = dict(type="response.output_item.done", output_index=index, item=item)
+                self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            if bearer != "Bearer fixture-switch-key":
+                self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"SIWC OK"}\n\n')
             self.wfile.write(b'data: {"type":"response.completed","response":{"id":"resp_siwc","status":"completed","output":[]}}\n\n')
+        elif self.path == "/v1/chat/completions":
+            with (root / "chat.jsonl").open("a") as out:
+                print(json.dumps({"body": json.loads(raw),
+                                  "authorization": self.headers.get("Authorization")}), file=out)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"id":"chat_switch","choices":[{"index":0,"delta":{"role":"assistant","content":"Berget OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
         else:
             self.reply({}, 404)
 
@@ -117,6 +145,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             token["id_token"] = jwt(nonce, kind)
             if kind == "short-lived":
                 token["expires_in"] = 1
+            if kind == "replaced":
+                token.update(access_token="replacement-access",
+                             refresh_token="replacement-refresh")
             if kind == "scope":
                 token["scope"] = "openid chatgpt.tokens.use.direct.example"
         elif form.get("grant_type") == "refresh_token" and form.get("refresh_token") == "fixture-refresh":

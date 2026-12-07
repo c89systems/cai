@@ -385,14 +385,65 @@ done:
   return exit_code;
 }
 
+static int login_has_credentials(cai_cli_agent_auth *stored,
+                                 const char *auth_json, int siwc) {
+  cai_chatgpt_auth_config config;
+  cai_chatgpt_auth *auth = NULL;
+  cai_error error;
+  int rc, may_reuse;
+  cai_error_init(&error);
+  cai_chatgpt_auth_config_init(&config);
+  config.auth_json_path = auth_json;
+  config.storage = stored != NULL ? &stored->storage : NULL;
+  config.logger_disabled = 1;
+  rc = siwc ? cai_siwc_auth_open(&config, &auth, &error)
+            : cai_chatgpt_auth_open(&config, &auth, &error);
+  may_reuse = rc == CAI_OK && cai_chatgpt_auth_may_reuse_offline(auth);
+  cai_chatgpt_auth_close(auth);
+  cai_error_cleanup(&error);
+  return may_reuse;
+}
+
+static int login_confirm_replacement(const char *agent, const char *provider,
+                                     int stop_fd, cai_cli_login_stop_fn stop,
+                                     void *context) {
+  char answer[4], ch;
+  size_t used = 0U;
+  if (!isatty(STDIN_FILENO))
+    return 0;
+  if (printf("Agent '%s' already has a %s login. Sign in again? [y/N] ", agent,
+             provider) < 0 ||
+      fflush(stdout) != 0)
+    return 0;
+  while (wait_readable(STDIN_FILENO, stop_fd, stop, context) == 0 &&
+         read(STDIN_FILENO, &ch, 1U) == 1) {
+    if (ch == '\n' || ch == '\r') {
+      answer[used] = '\0';
+      return strcmp(answer, "y") == 0 || strcmp(answer, "yes") == 0;
+    }
+    if (used == sizeof(answer) - 1U)
+      break;
+    answer[used++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + ('a' - 'A')) : ch;
+  }
+  return 0;
+}
+
 int cai_cli_login(cai_cli_agent_auth *stored, const char *auth_json,
-                  const char *siwc_host, const char *agent,
+                  const char *siwc_host, const char *agent, int force,
                   pslog_logger *logger, int stop_fd, cai_cli_login_stop_fn stop,
                   void *context, cai_environment *environment,
                   const char *directory) {
-  cai_cli_login_scratch *scratch =
-      (cai_cli_login_scratch *)calloc(1U, sizeof(*scratch));
+  const char *provider =
+      siwc_host != NULL ? "Sign in with ChatGPT" : "Codex-compatible ChatGPT";
+  cai_cli_login_scratch *scratch;
   int rc;
+  if (!force && login_has_credentials(stored, auth_json, siwc_host != NULL) &&
+      !login_confirm_replacement(agent, provider, stop_fd, stop, context)) {
+    if (stop == NULL || !stop(context))
+      printf("Keeping the %s login for agent '%s'.\n", provider, agent);
+    return 0;
+  }
+  scratch = calloc(1U, sizeof(*scratch));
   if (scratch == NULL) {
     cai_error failure;
     cai_error_init(&failure);

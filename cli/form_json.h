@@ -9,6 +9,7 @@ typedef struct cai_cli_form_packet {
   char *source, *message, *url, *url_host;
   lonejson_uint64 action;
   int has_action;
+  int confirmation;
   lonejson_json_value raw;
   lonejson_spooled data;
   lonejson *runtime;
@@ -17,6 +18,8 @@ typedef struct cai_cli_form_packet {
 int cai_cli_form_offer_json(const char *source,
                             const cai_mcp_elicitation_request *,
                             cai_cli_form_document *, cai_error *);
+int cai_cli_form_confirm_json(const char *source, const char *message,
+                              cai_cli_form_document *, cai_error *);
 int cai_cli_form_answer_json(cai_mcp_elicitation_action,
                              const lonejson_spooled *, cai_cli_form_document *,
                              cai_error *);

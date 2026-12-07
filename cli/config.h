@@ -32,6 +32,9 @@ int cai_cli_configure_stored_at(int, char *const *, cai_config *,
                                 cai_cli_options *, cai_config **,
                                 const cai_app_config *,
                                 const cai_config_context *, cai_error *);
+/** Apply a confirmed session provider to an already resolved agent. */
+void cai_cli_session_provider_options(cai_config *, const char *,
+                                      cai_cli_options *);
 /** Host/attachment configuration only: no repository or session store opens,
  * no automatic INI creation, and seed values do not constrain a live owner. */
 int cai_cli_configure_bootstrap_at(int argc, char *const *, cai_cli_options *,

@@ -45,6 +45,7 @@ typedef struct utility_run {
   cai_error error;
   cai_app_bridge *bridge;
   char workspace[PATH_MAX], paths[3][PATH_MAX];
+  char login_operation[160];
   const char *operation;
 } utility_run;
 
@@ -56,7 +57,8 @@ static int utility_log(utility_run *u, const cai_app_config *application,
       u->environment != NULL ? u->environment : u->startup.environment;
   cai_environment *masked = NULL;
   cai_environment_change change;
-  pslog_mode mode = !raw && u->options.login && isatty(STDERR_FILENO)
+  pslog_mode mode = !raw && cai_cli_options_login_utility(&u->options) &&
+                            isatty(STDERR_FILENO)
                         ? PSLOG_MODE_CONSOLE
                         : PSLOG_MODE_JSON;
   int rc = CAI_OK;
@@ -296,11 +298,18 @@ static int transfer_login(utility_run *u, const char *agent, int siwc) {
   int exporting = u->options.export_login;
   int rc;
 
-  u->operation = exporting ? "export login" : "import login";
+  snprintf(u->login_operation, sizeof(u->login_operation),
+           "%s %s login for agent '%s'", exporting ? "export" : "import",
+           u->options.provider, agent);
+  u->operation = u->login_operation;
+  if (exporting && siwc && u->options.auth_json_explicit)
+    return cai_cli_error(&u->error, CAI_ERR_INVALID,
+                         "--auth-json requires --provider chatgpt for export");
   rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
   if (rc == CAI_OK && !cai_app_bridge_cleanup_stop(u->bridge))
     rc = cai_cli_agent_auth_transfer(&u->agent_auth, siwc, exporting,
-                                     u->options.force, &u->error);
+                                     u->options.force, u->options.auth_json,
+                                     &u->error);
   if (rc == CAI_OK && !cai_app_bridge_stopping(u->bridge))
     printf("%s %s login for agent '%s' %s Pouch store '%s'.\n",
            exporting ? "Exported" : "Imported", u->options.provider,
@@ -365,7 +374,7 @@ static int dispatch(utility_run *u) {
       rc = cai_cli_siwc_host_path(u->options.state_dir, &host, &u->error);
     if (rc == CAI_OK)
       rc = cai_cli_login(file == NULL ? &u->agent_auth : NULL, file, host,
-                         agent, u->log->logger, u->bridge->fd,
+                         agent, u->options.force, u->log->logger, u->bridge->fd,
                          cai_app_bridge_cleanup_stop, u->bridge, u->environment,
                          u->workspace);
     free(host);

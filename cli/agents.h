@@ -6,8 +6,12 @@
 #define CAI_CLI_AGENTS_H
 #include "log.h"
 #include "options.h"
+
 #include <cai/app_types.h>
 #include <cai/config.h>
+
+const char *cai_cli_agent_configuration_provider(const cai_config *, int *);
+void cai_cli_agent_configuration_select_provider(cai_config *, const char *);
 
 /** Host-owned fields needed before opening a repository. Never stored as
  * agent behavior, and never accepted from an agent's configuration attachment.

@@ -104,3 +104,42 @@ url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
 rc=0; wait "$peer_pid" || rc=$?; [[ "$rc" == 1 ]]
 peer_pid=
 cmp "$root/codex-before.json" "$root/codex.json"
+
+# Stored refresh expiry is checked without refreshing or opening a browser.
+base=("$cli" --login --no-temp)
+access="e30.eyJleHAiOjQxMDI0NDQ4MDB9.fixture"
+write_login() {
+  jq -n --arg access "$access" --arg refresh "$1" \
+    '{auth_mode:"chatgpt",tokens:{access_token:$access,refresh_token:$refresh}}' \
+    >"$root/codex.json"
+}
+write_login "$access"
+printf 'yes\n' >"$root/login-input"
+run <"$root/login-input"; ok
+contains "$root/stdout" "Keeping the Codex-compatible ChatGPT login for agent 'default'."
+absent "$root/stdout" 'Waiting for OAuth callback'
+
+terminal_launch
+wait_for has "$term/text" '[y/N]'
+printf 'y\r' >&7
+wait_for has "$term/text" 'Waiting for OAuth callback'
+url=$(grep -o 'http://localhost:[0-9]*/auth/callback' "$term/text" | tail -1)
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied") == 400 ]]
+wait_for test -s "$term/status"
+rc=0; wait "$terminal_pid" || rc=$?
+terminal_pid=
+[[ "$rc" == 1 ]]
+exec 7>&-
+exec {terminal_event_fd}>&-
+terminal_events=
+unset CAI_TEST_TERMINAL_EVENT_FD
+
+write_login "e30.eyJleHAiOjF9.fixture"
+"${base[@]}" >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
+wait_for has "$root/stdout" 'Waiting for OAuth callback'
+url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$url?error=access_denied") == 400 ]]
+rc=0; wait "$peer_pid" || rc=$?
+peer_pid=
+[[ "$rc" == 1 ]]
+absent "$root/stdout" 'Keeping the'

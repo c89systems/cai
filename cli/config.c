@@ -1053,6 +1053,27 @@ typedef struct cai_cli_configure_at_scratch {
   char workspace[PATH_MAX];
   char startup_directory[PATH_MAX];
 } cai_cli_configure_at_scratch;
+
+void cai_cli_session_provider_options(cai_config *cfg, const char *provider,
+                                      cai_cli_options *options) {
+  const char *configured = cai_config_get(cfg, "client", "provider");
+  int custom = strcmp(provider, "custom") == 0;
+  const char *model = NULL;
+  if (configured == NULL || *configured == '\0')
+    configured = "siwc";
+  if (custom || strcmp(configured, provider) == 0)
+    optional_string(cfg, "agent", "model", &model);
+  options->session_provider = options->provider = provider;
+  options->endpoint = options->api_key_env = NULL;
+  if (custom) {
+    optional_string(cfg, "client", "base_url", &options->endpoint);
+    optional_string(cfg, "client", "api_key_env", &options->api_key_env);
+  }
+  options->model = model != NULL ? model : CAI_MODEL_GPT_6_LUNA;
+  options->model_configured = model != NULL;
+  options->model_explicit = 0;
+}
+
 static int cai_cli_configure_at_with_scratch(
     int argc, char *const *argv, cai_cli_options *options,
     cai_config **configuration, const cai_app_config *application,
@@ -1344,6 +1365,12 @@ static int cai_cli_configure_at_with_scratch(
   if (scratch->defaults.shell_context_max_bytes < 4U)
     return fail(error, NULL, "shell_context_max_bytes must be at least 4");
   optional_string(cfg, "client", "provider", &scratch->defaults.provider);
+  {
+    int selected;
+    const char *provider = cai_cli_agent_configuration_provider(cfg, &selected);
+    if (provider != NULL && (selected || !scratch->early.provider_explicit))
+      scratch->defaults.session_provider = provider;
+  }
   scratch->defaults.event_multicast_count = (long)cai_config_get_integer(
       cfg, "server", "event_multicast_count", 254LL);
   scratch->defaults.event_multicast_port = (long)cai_config_get_integer(
@@ -1526,6 +1553,8 @@ static int cai_cli_configure_at_with_scratch(
   rc = cai_cli_read_options(argc, argv, &scratch->defaults, options);
   if (rc <= 0)
     return rc;
+  if (options->session_provider != NULL)
+    cai_cli_session_provider_options(cfg, options->session_provider, options);
   if (home_flag ||
       (options->home_dir == NULL && scratch->early.home_dir != NULL)) {
     if (default_string(cfg, options->directory, "paths", "home_dir",

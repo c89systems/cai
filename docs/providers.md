@@ -4,10 +4,18 @@ Run `cai --login`, finish signing in in your browser, then start `cai` again.
 CAI selects the agent from the latest session in the working directory,
 or uses `default` in a fresh workspace. Use `cai --use NAME --login` to sign
 in for a different agent. CAI prints the selected name before opening the
-browser. The agent's `[client] provider` controls which flow opens. A fresh
+browser. The session's selected provider or the agent's `[client] provider`
+controls which flow opens. A fresh
 agent uses Sign in with ChatGPT (`siwc`). CAI saves managed login credentials
 in the agent's encrypted Pouch store and refreshes them as needed. Sign in
 again after upgrading from an earlier file-backed SIWC build.
+
+When a saved login has an unexpired or opaque refresh token, CAI asks
+whether to sign in again on a terminal. The default is to keep the login.
+With non-terminal stdin CAI keeps it automatically. Use `--login --yes`
+or `--login --force` to replace it. The expiry check is local.
+CAI reads the expiry claim in a saved JWT. Opaque refresh tokens have no
+expiry claim CAI can inspect.
 
 Use `cai --use default -N` to start a new session with the stored default agent.
 
@@ -16,6 +24,16 @@ active `provider` line under `[client]`. Use `--provider` to select a
 provider for one invocation. The bootstrap `config.ini` seeds the stored
 default agent on its first publication.
 [SIWC plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
+
+Use `/provider` or `/p` to see the current provider and `/provider NAME`
+to change it for this session. Open the Softline confirmation with Alt+A
+or select the approval in the Web UI. The confirmation defaults to No. On
+confirmation, CAI keeps the session and transcript and sends portable
+messages and tool exchanges to the new provider. Provider continuation
+IDs, encrypted reasoning and provider-owned compaction do not carry over.
+Custom uses the endpoint and model configured in the agent definition.
+If the new provider needs an OAuth login, CAI shows the command to run.
+The next request can use the new login from Pouch in the same session.
 
 With SIWC, CAI can select an available model from your account when the
 default model is unavailable. Local tools and delegated agents work through
@@ -59,8 +77,8 @@ directly. Set `[paths] auth_json` for a stored agent to use the file across
 runs. A direct Codex login or refresh can update the selected file.
 `--make DIR --from-auth-json FILE` reads an existing Codex login into a local
 Pouch agent for managed use.
-Resume existing Codex-backed sessions with `--provider chatgpt`. After
-signing into SIWC, use `cai -N` to start a fresh session on the new provider.
+To change an existing Codex-backed session to SIWC, open it and use
+`/provider siwc`.
 [Stored agents](stored-agents.md)
 
 ## Transfer a managed login
@@ -81,6 +99,9 @@ The selected agent's provider or an explicit `--provider` chooses the login
 type. Export saves a snapshot in Pouch, with one snapshot per provider in
 that store. Import reads the snapshot into the selected receiving agent.
 Use `--yes` to replace an existing snapshot or receiving login.
+For `chatgpt`, a configured `[paths] auth_json` or explicit
+`--auth-json FILE` can supply the export. CAI reads the selected file and
+saves its snapshot in the configured Pouch.
 
 On another host, configure CAI to use a protected copy of the store and its
 key. That copy contains everything stored in that Pouch. The receiving agent

@@ -436,12 +436,17 @@ int cai_append_bearer_header(cai_client *client, struct curl_slist **headers,
   char *fresh_token = NULL;
   int rc;
 
-  if (cai_client_uses_siwc(client) &&
+  if ((key == NULL || cai_client_uses_siwc(client)) &&
       CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL) {
     cai_chatgpt_auth *auth = CAI_CLIENT_IMPL(client)->chatgpt_auth;
     rc = auth->access_token(auth, &fresh_token, error);
     if (rc != CAI_OK)
       return rc;
+    if (fresh_token == NULL || *fresh_token == '\0') {
+      cai_free_mem(NULL, fresh_token);
+      return cai_set_error(error, CAI_ERR_INVALID,
+                           "OAuth access token is missing");
+    }
     key = fresh_token;
   }
   prefix_len = sizeof(prefix) - 1U;

@@ -27,7 +27,8 @@ typedef struct cai_cli_agent_auth {
 int cai_cli_agent_auth_init(cai_cli_agent_auth *, cai_cli_pouch *,
                             const char *name, cai_error *);
 int cai_cli_agent_auth_transfer(cai_cli_agent_auth *, int siwc, int exporting,
-                                int replace, cai_error *);
+                                int replace, const char *auth_json,
+                                cai_error *);
 /** Materialize a committed definition into a revision-specific cache and
  * return its config source. The caller owns the returned cache directory. */
 int cai_cli_agent_package_load(cai_cli_pouch *, const char *name,

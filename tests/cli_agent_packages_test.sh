@@ -322,3 +322,24 @@ contains "$root/stdout" CHATGPT_IMPORTED_LOGIN
 jq -se --slurpfile auth "$root/chatgpt-auth.json" \
   'last.Authorization == ("Bearer " + $auth[0].tokens.access_token)' \
   "$root/peer/headers.jsonl" >/dev/null
+
+# Read the configured external Codex login when it is the active source.
+write_chatgpt_auth acct_external acct_external
+cp "$root/chatgpt-auth.json" "$root/unchanged-auth.json"
+cat >>"$root/chatgpt-agent/config.ini" <<INI
+[paths]
+auth_json = "$root/chatgpt-auth.json"
+INI
+run --make "$root/chatgpt-agent" --yes; ok
+run --use chatgpt-agent --export-login --yes; ok
+contains "$root/stdout" "Exported chatgpt login for agent 'chatgpt-agent'"
+run --use chatgpt-receiver --import-login --yes; ok
+plan '{"plan":["EXTERNAL_CHATGPT_EXPORTED"]}'
+run --use chatgpt-receiver -Nni 'use the exported external login'; ok
+contains "$root/stdout" EXTERNAL_CHATGPT_EXPORTED
+jq -se --slurpfile auth "$root/chatgpt-auth.json" \
+  'last.Authorization == ("Bearer " + $auth[0].tokens.access_token)' \
+  "$root/peer/headers.jsonl" >/dev/null
+cmp "$root/unchanged-auth.json" "$root/chatgpt-auth.json"
+run --use chatgpt-agent --export-login --auth-json "$root/missing.json" --yes; bad
+contains "$root/stderr" "agent 'chatgpt-agent'"

@@ -1093,9 +1093,18 @@ int cai_cli_store_name_valid(const char *name) {
                       "456789_-") == strlen(name);
 }
 
+const char *cai_cli_provider_match(const char *name, size_t length) {
+  static const char *const providers[] = {"siwc",       "chatgpt", "openai",
+                                          "openrouter", "berget",  "custom"};
+  size_t i;
+  for (i = 0U; i < sizeof(providers) / sizeof(*providers); ++i)
+    if (strlen(providers[i]) == length &&
+        memcmp(providers[i], name, length) == 0)
+      return providers[i];
+  return NULL;
+}
+
 int cai_cli_validate_options(cai_cli_options *options) {
-  static const char *const providers[] = {
-      "siwc", "chatgpt", "openai", "openrouter", "berget", "custom", NULL};
   if (cai_cli_options_login_utility(options)) {
     const char *operation = options->export_login   ? "--export-login"
                             : options->import_login ? "--import-login"
@@ -1117,7 +1126,7 @@ int cai_cli_validate_options(cai_cli_options *options) {
       conflict = "--goal";
     else if (options->instruction_count != 0U)
       conflict = "--instruction";
-    else if (options->auth_json_explicit)
+    else if (options->auth_json_explicit && !options->export_login)
       conflict = "--auth-json";
     else if (options->dump_developer_instructions != NULL)
       conflict = "--dump-developer-instructions";
@@ -1421,7 +1430,8 @@ int cai_cli_validate_options(cai_cli_options *options) {
         "--non-interactive requires -i, --goal, or a review mode\n");
     return -1;
   }
-  if (!cai_cli_one_of(options->provider, providers)) {
+  if (cai_cli_provider_match(options->provider, strlen(options->provider)) ==
+      NULL) {
     cai_cli_option_error(options, "invalid provider: %s\n", options->provider);
     return -1;
   }
@@ -1431,6 +1441,10 @@ int cai_cli_validate_options(cai_cli_options *options) {
       options->install_skill != NULL || options->message != NULL ||
       options->context_export != NULL)
     return 1;
+  return cai_cli_validate_provider(options);
+}
+
+int cai_cli_validate_provider(cai_cli_options *options) {
   if (strcmp(options->provider, "custom") == 0) {
     if (options->endpoint == NULL ||
         (!options->model_explicit && !options->model_configured)) {
@@ -1455,11 +1469,9 @@ int cai_cli_validate_options(cai_cli_options *options) {
   if (strcmp(options->provider, "openrouter") == 0 &&
       !options->model_explicit && !options->model_configured)
     options->model = CAI_OPENROUTER_MODEL_DEFAULT_RESPONSES;
-  if (strcmp(options->provider, "berget") == 0) {
-    if (!options->model_explicit && !options->model_configured)
-      options->model = "zai-org/GLM-5.3-Flash";
-    options->image_generation = 0;
-  }
+  if (strcmp(options->provider, "berget") == 0 && !options->model_explicit &&
+      !options->model_configured)
+    options->model = "zai-org/GLM-5.3-Flash";
   return 1;
 }
 

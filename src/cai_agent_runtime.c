@@ -8034,17 +8034,9 @@ static int cai_agent_runtime_open_with_scratch(
               CAI_SESSION_IMPL(runtime->session)->journal_applied_sequence;
           runtime->commit_event_sequence = runtime->applied_event_sequence;
         }
-        if (rc == CAI_OK &&
-            CAI_SESSION_IMPL(runtime->session)->binding.backend[0] != '\0') {
-          char backend[65];
-          rc = cai_runtime_binding_hash(runtime, backend, error);
-          if (rc == CAI_OK &&
-              strcmp(backend,
-                     CAI_SESSION_IMPL(runtime->session)->binding.backend) != 0)
-            rc = cai_set_error(error, CAI_ERR_INVALID,
-                               "agent backend/account differs from the saved "
-                               "context; provider conversion is not supported");
-        }
+        if (rc == CAI_OK)
+          rc = cai_runtime_validate_backend(
+              runtime, &CAI_SESSION_IMPL(runtime->session)->binding, error);
         if (rc == CAI_OK) {
           rc = cai_runtime_validate_resumed_preset(runtime, error);
         }

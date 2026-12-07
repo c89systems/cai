@@ -189,6 +189,8 @@ static const lonejson_field session_fields[] = {
                                 LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_STRING_FIXED(cai_cli_session, agent_revision,
                                 "agent_revision", LONEJSON_OVERFLOW_FAIL),
+    LONEJSON_FIELD_STRING_FIXED(cai_cli_session, provider, "provider",
+                                LONEJSON_OVERFLOW_FAIL),
     LONEJSON_FIELD_U64(cai_cli_session, commit_position, "commit_position"),
     LONEJSON_FIELD_U64(cai_cli_session, commit_ns, "commit_ns"),
     LONEJSON_FIELD_U64(cai_cli_session, applied_sequence, "applied_sequence"),
@@ -250,6 +252,7 @@ LONEJSON_MAP_DEFINE(scope_map, scope_query, scope_fields);
 /** Bounded selection extracted while context/history stream past unchanged. */
 typedef struct journal_binding {
   char name[65], revision[21];
+  char provider[16];
 } journal_binding;
 typedef struct cli_record {
   char record_type[24];
@@ -267,7 +270,7 @@ typedef struct cli_record {
   lonejson_path_value_visitor selection_visitor;
 } cli_record;
 
-/** Match only the binding's two scalar fields. Large instructions, summaries
+/** Match only the binding's selection fields. Large instructions, summaries
  * and history use the JSON visitor's chunk delivery, never mapped strings. */
 static char *selection_destination(journal_binding *binding,
                                    const lonejson_value_path *path,
@@ -284,6 +287,10 @@ static char *selection_destination(journal_binding *binding,
   if (segments[2].len == 8U && memcmp(segments[2].data, "revision", 8U) == 0) {
     *capacity = sizeof(binding->revision);
     return binding->revision;
+  }
+  if (segments[2].len == 8U && memcmp(segments[2].data, "provider", 8U) == 0) {
+    *capacity = sizeof(binding->provider);
+    return binding->provider;
   }
   return NULL;
 }
@@ -360,6 +367,7 @@ static void session_commit_agent(cai_cli_session *session,
          binding->name[0] != '\0' ? binding->name : record->agent_name);
   strcpy(session->agent_revision,
          binding->name[0] != '\0' ? binding->revision : record->agent_revision);
+  strcpy(session->provider, binding->provider);
 }
 
 static const lonejson_field import_fields[] = {
@@ -1316,6 +1324,7 @@ commit_mode_with_scratch(void *context, const char *scope, const char *id,
     if (scope_indexed(scope) && pouch->active_agent_name[0] != '\0') {
       strcpy(scratch->session.agent_name, pouch->active_agent_name);
       strcpy(scratch->session.agent_revision, pouch->active_agent_revision);
+      strcpy(scratch->session.provider, pouch->active_provider);
     }
     strcpy(record.agent_name, scratch->session.agent_name);
     strcpy(record.agent_revision, scratch->session.agent_revision);
@@ -1685,13 +1694,15 @@ static int session_repair(cai_cli_pouch *pouch,
        current->applied_sequence != recovered->applied_sequence ||
        current->commit_ns < recovered->commit_ns ||
        strcmp(current->agent_name, recovered->agent_name) != 0 ||
-       strcmp(current->agent_revision, recovered->agent_revision) != 0)) {
+       strcmp(current->agent_revision, recovered->agent_revision) != 0 ||
+       strcmp(current->provider, recovered->provider) != 0)) {
     current->commit_position = recovered->commit_position;
     current->applied_sequence = recovered->applied_sequence;
     if (current->commit_ns < recovered->commit_ns)
       current->commit_ns = recovered->commit_ns;
     strcpy(current->agent_name, recovered->agent_name);
     strcpy(current->agent_revision, recovered->agent_revision);
+    strcpy(current->provider, recovered->provider);
     rc = update_session(lease, current, error);
   }
   rc = release(lease, rc, error);

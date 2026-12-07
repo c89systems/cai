@@ -313,7 +313,7 @@ int cai_cli_attach_run(const cai_app_config *application, int argc, char **argv,
     (void)cai_cli_store_check_workspace_approval(configuration, &options,
                                                  &launch_error);
   if (rc == CAI_OK && launch_error.code == CAI_OK && options.server == NULL &&
-      strcmp(options.provider, "siwc") == 0)
+      options.session_provider == NULL && strcmp(options.provider, "siwc") == 0)
     (void)cai_cli_siwc_credential(configuration, &options, &launch_error);
   /* A fresh child constructs its own app/client. Never fork with bootstrap
    * liblockdc maintenance or lease-renewal workers still alive. */

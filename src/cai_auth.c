@@ -58,6 +58,7 @@ typedef struct cai_auth_refresh_request_doc {
 
 typedef struct cai_auth_jwt_claims_doc {
   long long exp;
+  int has_exp;
 } cai_auth_jwt_claims_doc;
 
 typedef struct cai_auth_jwt_account_doc {
@@ -194,7 +195,7 @@ LONEJSON_MAP_DEFINE(cai_auth_refresh_request_map, cai_auth_refresh_request_doc,
                     cai_auth_refresh_request_fields);
 
 static const lonejson_field cai_auth_jwt_claims_fields[] = {
-    LONEJSON_FIELD_I64(cai_auth_jwt_claims_doc, exp, "exp")};
+    LONEJSON_FIELD_I64_PRESENT(cai_auth_jwt_claims_doc, exp, has_exp, "exp")};
 LONEJSON_MAP_DEFINE(cai_auth_jwt_claims_map, cai_auth_jwt_claims_doc,
                     cai_auth_jwt_claims_fields);
 
@@ -994,6 +995,10 @@ static int cai_auth_jwt_exp(const char *jwt, long long *out_exp,
                                 "failed to parse JWT claims",
                                 json_error.message);
   }
+  if (!claims.has_exp) {
+    CAI_LJ->cleanup(CAI_LJ, &cai_auth_jwt_claims_map, &claims, NULL);
+    return cai_set_error(error, CAI_ERR_PROTOCOL, "JWT has no expiry claim");
+  }
   *out_exp = claims.exp;
   CAI_LJ->cleanup(CAI_LJ, &cai_auth_jwt_claims_map, &claims, NULL);
   return CAI_OK;
@@ -1323,6 +1328,20 @@ int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
 int cai_siwc_auth_open(const cai_chatgpt_auth_config *config,
                        cai_chatgpt_auth **out, cai_error *error) {
   return cai_auth_open(config, 1, out, error);
+}
+
+int cai_chatgpt_auth_may_reuse_offline(cai_chatgpt_auth *auth) {
+  cai_chatgpt_auth_impl *impl = cai_chatgpt_auth_impl_from_public(auth);
+  long long expiry;
+  time_t now;
+  if (impl == NULL || impl->access_token == NULL ||
+      impl->access_token[0] == '\0' || impl->refresh_token == NULL ||
+      impl->refresh_token[0] == '\0')
+    return 0;
+  if (cai_auth_jwt_exp(impl->refresh_token, &expiry, NULL) != CAI_OK)
+    return 1;
+  now = time(NULL);
+  return now == (time_t)-1 || expiry > (long long)now;
 }
 
 static int cai_chatgpt_auth_should_refresh(cai_chatgpt_auth_impl *auth,

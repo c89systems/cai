@@ -59,7 +59,8 @@
     target_link_options(cai_cli_mock_fixture PRIVATE "-Wl,--wrap=cai_cli_pouch_prompt_save")
     target_link_options(cai_cli_mock_fixture PRIVATE "-Wl,--wrap=cai_cli_journal_view_open")
     target_link_options(cai_cli_mock_fixture PRIVATE "-Wl,--wrap=cai_siwc_login_start"
-      "-Wl,--wrap=cai_siwc_auth_open" "-Wl,--wrap=cai_client_open")
+      "-Wl,--wrap=cai_siwc_auth_open" "-Wl,--wrap=cai_client_open"
+      "-Wl,--wrap=cai_client_open_deferred_auth")
     add_executable(cai_terminal_peer tests/terminal_peer.c)
     add_test(NAME cai_cli_pipe COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_pipe_test.sh" "$<TARGET_FILE:cai_cli>"
@@ -896,7 +897,12 @@
       ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
     add_test(NAME cai_cli_siwc COMMAND bash
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_siwc_test.sh" "$<TARGET_FILE:cai_cli_mock_fixture>")
-    set_tests_properties(cai_cli_siwc PROPERTIES TIMEOUT 40 LABELS "cli;local;offline")
+    add_test(NAME cai_cli_provider_switch COMMAND bash
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_provider_switch_test.sh"
+      "$<TARGET_FILE:cai_cli_mock_fixture>")
+    set_tests_properties(cai_cli_siwc cai_cli_provider_switch PROPERTIES
+      TIMEOUT 60 LABELS "cli;local;offline"
+      ENVIRONMENT "CAI_TERMINAL_PEER=$<TARGET_FILE:cai_terminal_peer>")
     add_executable(cai_cli_login_response_test tests/cli_login_response_test.c)
     target_link_libraries(cai_cli_login_response_test PRIVATE cai_cli_support)
     cai_configure_cli_target(cai_cli_login_response_test)
