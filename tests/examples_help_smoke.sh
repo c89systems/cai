@@ -36,7 +36,7 @@ if [[ -n "$terminal_chat" ]]; then
   fi
   grep -F 'cai_chatgpt_auth_open failed:' "$missing_auth_root/terminal.out" \
     >/dev/null
-  grep -F 'make chatgpt-login' "$missing_auth_root/terminal.out" >/dev/null
+  grep -F 'Set CAI_CHATGPT_AUTH_JSON' "$missing_auth_root/terminal.out" >/dev/null
 fi
 
 if [[ -n "$chatgpt_login" ]]; then

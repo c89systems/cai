@@ -8,6 +8,65 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+typedef struct login_blob {
+  char *bytes;
+  size_t size;
+} login_blob;
+
+typedef struct login_source {
+  const login_blob *blob;
+  size_t offset;
+} login_source;
+
+static size_t read_login(void *context, void *out, size_t count,
+                         cai_error *error) {
+  login_source *input = context;
+  size_t available = input->blob->size - input->offset;
+  (void)error;
+  if (count > available)
+    count = available;
+  memcpy(out, input->blob->bytes + input->offset, count);
+  input->offset += count;
+  return count;
+}
+
+static int load_login(void *context, const char *key, cai_source **out,
+                      cai_error *error) {
+  const login_blob *blob = context;
+  login_source *input;
+  cai_source_callbacks callbacks = {0};
+  assert(strcmp(key, "siwc") == 0 || strcmp(key, "auth.json") == 0);
+  *out = NULL;
+  if (blob->bytes == NULL || strcmp(key, "siwc") != 0)
+    return CAI_OK;
+  input = calloc(1U, sizeof(*input));
+  assert(input != NULL);
+  input->blob = blob;
+  callbacks.context = input;
+  callbacks.read = read_login;
+  callbacks.close = free;
+  return cai_source_from_callbacks(&callbacks, out, error);
+}
+
+static int replace_login(void *context, const char *key, cai_source *input,
+                         cai_error *error) {
+  login_blob *blob = context;
+  size_t size = 0U, count;
+  char *bytes = malloc(8192U);
+  assert(bytes != NULL && strcmp(key, "siwc") == 0);
+  while (size < 8192U) {
+    count = cai_source_read(input, bytes + size, 8192U - size, error);
+    if (count == 0U)
+      break;
+    size += count;
+  }
+  assert(size < 8192U && error->code == CAI_OK);
+  free(blob->bytes);
+  blob->bytes = bytes;
+  blob->size = size;
+  return CAI_OK;
+}
+
 static void query(const char *url, const char *name, char *out, size_t size) {
   const char *start = strstr(url, name);
   size_t length;
@@ -101,6 +160,8 @@ int main(int argc, char **argv) {
   cai_chatgpt_auth *auth = NULL, *second = NULL;
   cai_error error;
   struct stat status;
+  login_blob blob = {0};
+  cai_blob_store storage = {load_login, replace_login, NULL};
   char credential[1024], host[1024], *token = NULL;
   size_t i;
   static const struct {
@@ -119,17 +180,18 @@ int main(int argc, char **argv) {
       {"unknown-key", "SIWC ID token has no matching RSA signing key", NULL}};
 
   assert(argc == 3);
+  storage.context = &blob;
   assert(snprintf(credential, sizeof(credential), "%s/siwc.json", argv[2]) <
          (int)sizeof(credential));
   assert(snprintf(host, sizeof(host), "%s/host-id", argv[2]) <
          (int)sizeof(host));
   cai_error_init(&error);
   cai_chatgpt_login_config_init(&config);
-  config.auth_json_path = credential;
+  config.storage = &storage;
   config.issuer = argv[1];
   config.redirect_uri = "http://127.0.0.1:1455/auth/callback";
   assert(login(&config, host, "state", 0, &error) == CAI_OK);
-  assert(access(credential, F_OK) != 0);
+  assert(blob.bytes == NULL);
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
     assert(login(&config, host, invalid[i].kind, 0, &error) != CAI_OK);
     assert(error.message != NULL &&
@@ -137,11 +199,12 @@ int main(int argc, char **argv) {
     if (invalid[i].detail != NULL)
       assert(error.detail != NULL &&
              strcmp(error.detail, invalid[i].detail) == 0);
-    assert(access(credential, F_OK) != 0);
+    assert(blob.bytes == NULL);
     cai_error_cleanup(&error);
   }
   assert(login(&config, host, "valid", 0, &error) == CAI_OK);
-  assert(stat(credential, &status) == 0 && (status.st_mode & 0777U) == 0600U);
+  assert(blob.bytes != NULL && access(credential, F_OK) != 0);
+  assert(stat(host, &status) == 0 && (status.st_mode & 0777U) == 0600U);
   assert(login(&config, host, "account", 1, &error) != CAI_OK);
   assert(strcmp(error.message, "SIWC sign-in returned a different account") ==
          0);
@@ -149,14 +212,16 @@ int main(int argc, char **argv) {
   assert(login(&config, host, "array", 1, &error) == CAI_OK);
   assert(login(&config, host, "plain-key", 1, &error) == CAI_OK);
   cai_chatgpt_auth_config_init(&auth_config);
-  auth_config.auth_json_path = credential;
+  auth_config.storage = &storage;
   auth_config.issuer = argv[1];
   assert(cai_chatgpt_auth_open(&auth_config, &auth, &error) != CAI_OK);
   cai_error_cleanup(&error);
-  assert(chmod(credential, 0644) == 0);
+  auth_config.storage = NULL;
+  auth_config.auth_json_path = credential;
   assert(cai_siwc_auth_open(&auth_config, &auth, &error) != CAI_OK);
   cai_error_cleanup(&error);
-  assert(chmod(credential, 0600) == 0);
+  auth_config.auth_json_path = NULL;
+  auth_config.storage = &storage;
   assert(cai_siwc_auth_open(&auth_config, &auth, &error) == CAI_OK);
   assert(cai_siwc_auth_open(&auth_config, &second, &error) == CAI_OK);
   assert(cai_chatgpt_auth_account_id(auth, &token, &error) == CAI_OK);
@@ -171,6 +236,7 @@ int main(int argc, char **argv) {
   inference(argv[1], second, &error);
   cai_chatgpt_auth_close(second);
   cai_chatgpt_auth_close(auth);
+  free(blob.bytes);
   cai_error_cleanup(&error);
   return 0;
 }

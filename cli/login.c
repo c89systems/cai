@@ -204,7 +204,7 @@ typedef struct cai_cli_login_scratch {
   char request_buffer[16384];
 } cai_cli_login_scratch;
 static int cai_cli_login_with_scratch(
-    const cai_blob_store *storage, const char *auth_json, const char *siwc_host,
+    cai_cli_agent_auth *stored, const char *auth_json, const char *siwc_host,
     const char *agent, pslog_logger *logger, int stop_fd,
     cai_cli_login_stop_fn stop, void *context, cai_environment *environment,
     const char *directory, cai_cli_login_scratch *scratch) {
@@ -247,7 +247,7 @@ static int cai_cli_login_with_scratch(
            CAI_CHATGPT_AUTH_DEFAULT_CALLBACK_PATH);
   cai_error_init(&error);
   cai_chatgpt_login_config_init(&login_config);
-  login_config.storage = storage;
+  login_config.storage = stored != NULL ? &stored->storage : NULL;
   login_config.auth_json_path = auth_json;
   login_config.logger = logger;
   login_config.redirect_uri = redirect_uri;
@@ -292,6 +292,7 @@ static int cai_cli_login_with_scratch(
   field = pslog_str("redirect_uri", redirect_uri);
   logger->info(logger, "Waiting for OAuth callback", &field, 1U);
   for (;;) {
+    lc_lease *lease = NULL;
     rc = wait_readable(server_fd, stop_fd, stop, context);
     if (rc == 1) {
       exit_code = 0;
@@ -332,10 +333,19 @@ static int cai_cli_login_with_scratch(
     }
     login_request.method = method;
     login_request.target = target;
-    rc = login->handle_callback(login, &login_request, &login_response, &error);
-    response_owned = rc == CAI_OK && login_response.body != NULL;
+    if (stored != NULL)
+      rc = cai_cli_pouch_agent_login_lock(stored->pouch, stored->name, &lease,
+                                          &error);
+    if (rc == CAI_OK)
+      rc = login->handle_callback(login, &login_request, &login_response,
+                                  &error);
+    response_owned = login_response.body != NULL;
+    rc = cai_cli_pouch_unlock(lease, rc, &error);
     if (rc != CAI_OK) {
       cai_cli_log_error(logger, "OAuth callback", &error);
+      if (response_owned)
+        cai_chatgpt_login_response_cleanup(&login_response);
+      response_owned = 0;
       login_response.status = 500;
       login_response.content_type = "text/plain; charset=utf-8";
       login_response.body = callback_failed_body;
@@ -351,7 +361,7 @@ static int cai_cli_login_with_scratch(
     }
     if (response_owned)
       cai_chatgpt_login_response_cleanup(&login_response);
-    if (login->completed(login)) {
+    if (rc == CAI_OK && login->completed(login)) {
       char message[128];
       snprintf(message, sizeof(message),
                "Signed in for agent '%s'. Start CAI again.", agent);
@@ -375,7 +385,7 @@ done:
   return exit_code;
 }
 
-int cai_cli_login(const cai_blob_store *storage, const char *auth_json,
+int cai_cli_login(cai_cli_agent_auth *stored, const char *auth_json,
                   const char *siwc_host, const char *agent,
                   pslog_logger *logger, int stop_fd, cai_cli_login_stop_fn stop,
                   void *context, cai_environment *environment,
@@ -392,7 +402,7 @@ int cai_cli_login(const cai_blob_store *storage, const char *auth_json,
     cai_error_cleanup(&failure);
     return 1;
   }
-  rc = cai_cli_login_with_scratch(storage, auth_json, siwc_host, agent, logger,
+  rc = cai_cli_login_with_scratch(stored, auth_json, siwc_host, agent, logger,
                                   stop_fd, stop, context, environment,
                                   directory, scratch);
   free(scratch);

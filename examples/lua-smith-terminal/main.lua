@@ -60,7 +60,7 @@ while i <= #arg do
     i = i + 2
   elseif arg[i] == "--help" or arg[i] == "-h" then
     io.stderr:write("usage: lua examples/lua-smith-terminal/main.lua [--chatgpt-auth] [--chatgpt-auth-json <path>] [--model <model>] [-v|--verbose] [-vv]\n\n" ..
-      "Smith uses CAI's ChatGPT subscription auth by default. Run make chatgpt-login first.\n\n" ..
+      "Smith uses CAI's ChatGPT subscription auth by default. Set CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n\n" ..
       "  -v, --verbose  Enable debug lifecycle logging on stderr.\n" ..
       "  -vv            Enable trace lifecycle logging on stderr.\n\n" ..
       "Logging defaults to disabled; LOG_LEVEL and other LOG_* pslog settings override these defaults.\n")

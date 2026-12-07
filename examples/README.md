@@ -15,11 +15,9 @@ the returned key to `cai_client_config.api_key`, then release it with
 `cai.load_dotenv_api_key(path, env_name)` and pass the returned string as
 `api_key`.
 
-ChatGPT subscription login is also explicit. Run `make chatgpt-login` (or
-`make -C examples run-chatgpt-login`) to create CAI's own auth file through the
-browser OAuth flow, then run chat examples
-with `CAI_CHATGPT_AUTH=1` to use cai's default auth path or
-`CAI_CHATGPT_AUTH_JSON=/path/auth.json` for an explicit path.
+To use ChatGPT subscription auth in a standalone example, set
+`CAI_CHATGPT_AUTH_JSON` to your Codex `auth.json`. Use `cai --login` for
+a CAI-managed login in Pouch.
 
 The agent-oriented examples use the method-style handle facade (`client->...`,
 `agent->...`, `session->...`). Raw Responses examples still use free functions
@@ -46,20 +44,13 @@ make -C examples run-basic-response
 
 ## ChatGPT Login
 
-Start a local callback listener, open the ChatGPT OAuth URL, and write CAI's
-own Codex-wire-compatible auth file:
+The C and Lua login examples demonstrate a loopback callback and require
+an explicit Codex `auth.json` destination.
 
 ```sh
-make chatgpt-login
-make chatgpt-login CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json
-make -C examples run-lua-chatgpt-login
-make -C examples run-lua-chatgpt-login CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json
+make -C examples run-chatgpt-login CAI_CHATGPT_AUTH_JSON="$HOME/.codex/auth.json"
+make -C examples run-lua-chatgpt-login CAI_CHATGPT_AUTH_JSON="$HOME/.codex/auth.json"
 ```
-
-Without `CAI_CHATGPT_AUTH_JSON`, the login example writes cai's default
-ChatGPT auth state path: `$XDG_STATE_HOME/cai/auth.json`, or
-`$HOME/.local/state/cai/auth.json`. This never reads or modifies Codex's
-credential storage.
 
 Use `CAI_CHATGPT_LOGIN_PORT=1457` or another free local port if the default
 callback port is unavailable. Both login examples print the authorization URL
@@ -152,8 +143,7 @@ make -C examples run-lua-smith-terminal CAI_SMITH_ARGS=-vv
 ```
 
 Both Smith examples use CAI's ChatGPT subscription auth by default and select
-`gpt-5.6-luna`; run `make chatgpt-login` first. Set
-`CAI_CHATGPT_AUTH_JSON=/path/auth.json` to select another CAI auth state or
+`gpt-5.6-luna`. Set `CAI_CHATGPT_AUTH_JSON` to the Codex auth.json path or
 `CAI_SMITH_MODEL=<model>` to override the model. Exit either example with
 Ctrl-D or `/exit`. Set `CAI_SMITH_ARGS=-v` for debug lifecycle logging or
 `CAI_SMITH_ARGS=-vv` for trace logging; the variable passes supported CLI
@@ -300,7 +290,6 @@ Build the local LuaRock into `build/luarocks`, then run a Lua 5.5 example
 against the same C SDK facade:
 
 ```sh
-make -C examples run-lua-chatgpt-login
 OPENAI_API_KEY=... make -C examples run-lua-basic
 ```
 
@@ -323,14 +312,15 @@ that path. `list_files` reports `text_candidate`/`binary_candidate` hints for
 regular files, and `read_file` only returns UTF-8 text without unsafe control
 characters.
 The example uses CAI's ChatGPT subscription auth by default and selects
-`gpt-5.4-mini`; run `make chatgpt-login` first. `gpt-5-nano` is not accepted
+`gpt-5.4-mini`. Set `CAI_CHATGPT_AUTH_JSON` to the Codex auth.json path.
+`gpt-5-nano` is not accepted
 by the ChatGPT/Codex backend. Override the model with
 `CAI_TERMINAL_CHAT_MODEL` or `--model`. API-key mode remains available only
 through the explicit `CAI_TERMINAL_CHAT_API_KEY=1`/`--api-key` opt-in.
 
 ```sh
 make -C examples run-lua-terminal-chat
-make -C examples run-lua-terminal-chat CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json
+make -C examples run-lua-terminal-chat CAI_CHATGPT_AUTH_JSON="$HOME/.codex/auth.json"
 make -C examples run-lua-terminal-chat CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini
 make -C examples run-lua-terminal-chat CAI_EXEC_TOOL_DIR=/tmp/cai-exec-root
 make -C examples run-lua-terminal-chat CAI_READ_TOOL_DIR="$PWD"
@@ -385,7 +375,8 @@ inspection is also opt-in; pass `--read-tool-dir <path>` to register
 `text_candidate`/`binary_candidate` hints for regular files, and `read_file`
 only returns UTF-8 text without unsafe control characters.
 The example uses CAI's ChatGPT subscription auth by default and selects
-`gpt-5.4-mini`; run `make chatgpt-login` first. `gpt-5-nano` is not accepted
+`gpt-5.4-mini`. Set `CAI_CHATGPT_AUTH_JSON` to the Codex auth.json path.
+`gpt-5-nano` is not accepted
 by the ChatGPT/Codex backend. Override the model with
 `CAI_TERMINAL_CHAT_MODEL` or `--model`. API-key mode remains available only
 through the explicit `CAI_TERMINAL_CHAT_API_KEY=1`/`--api-key` opt-in.
@@ -395,7 +386,7 @@ make -C examples run-terminal-chat
 make -C examples run-terminal-chat CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini
 make -C examples run-terminal-chat CAI_EXEC_TOOL_DIR=/tmp/cai-exec-root
 make -C examples run-terminal-chat CAI_READ_TOOL_DIR="$PWD"
-make -C examples run-terminal-chat CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json
+make -C examples run-terminal-chat CAI_CHATGPT_AUTH_JSON="$HOME/.codex/auth.json"
 OPENAI_API_KEY=... make -C examples run-terminal-chat CAI_TERMINAL_CHAT_API_KEY=1
 ```
 

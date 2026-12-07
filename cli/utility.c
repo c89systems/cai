@@ -300,6 +300,7 @@ static int dispatch(utility_run *u) {
   const char *agent = u->options.source_agent_name != NULL
                           ? u->options.source_agent_name
                           : "default";
+  int siwc = strcmp(u->options.provider, "siwc") == 0;
   int rc;
   if (u->options.terminate_headless)
     return terminate_servers(u);
@@ -316,20 +317,7 @@ static int dispatch(utility_run *u) {
         u->configuration->get(u->configuration, "chrome", "socket_directory"),
         u->log->logger, &u->error);
   }
-  if (u->options.login && strcmp(u->options.provider, "siwc") == 0) {
-    char *credential = NULL, *host = NULL;
-    u->operation = "Sign in with ChatGPT";
-    rc = cai_cli_siwc_paths(u->options.state_dir, agent, &credential, &host,
-                            &u->error);
-    if (rc == CAI_OK)
-      rc = cai_cli_login(NULL, credential, host, agent, u->log->logger,
-                         u->bridge->fd, cai_app_bridge_cleanup_stop, u->bridge,
-                         u->environment, u->workspace);
-    free(credential);
-    free(host);
-    return rc;
-  }
-  if (u->options.login && strcmp(u->options.provider, "chatgpt") != 0)
+  if (u->options.login && !siwc && strcmp(u->options.provider, "chatgpt") != 0)
     return cai_cli_error(&u->error, CAI_ERR_INVALID,
                          "--login requires the siwc or chatgpt provider");
   store =
@@ -347,14 +335,20 @@ static int dispatch(utility_run *u) {
   if (rc != CAI_OK || cai_app_bridge_cleanup_stop(u->bridge))
     return rc;
   if (u->options.login) {
+    const char *file = siwc ? NULL : u->options.auth_json;
+    char *host = NULL;
     u->operation = "login";
-    rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
-    if (rc != CAI_OK)
-      return rc;
-    return cai_cli_login(
-        u->options.auth_json != NULL ? NULL : &u->agent_auth.storage,
-        u->options.auth_json, NULL, agent, u->log->logger, u->bridge->fd,
-        cai_app_bridge_cleanup_stop, u->bridge, u->environment, u->workspace);
+    if (file == NULL)
+      rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
+    if (rc == CAI_OK && siwc)
+      rc = cai_cli_siwc_host_path(u->options.state_dir, &host, &u->error);
+    if (rc == CAI_OK)
+      rc = cai_cli_login(file == NULL ? &u->agent_auth : NULL, file, host,
+                         agent, u->log->logger, u->bridge->fd,
+                         cai_app_bridge_cleanup_stop, u->bridge, u->environment,
+                         u->workspace);
+    free(host);
+    return rc;
   }
   if (u->options.context_export != NULL) {
     cai_context_config config;

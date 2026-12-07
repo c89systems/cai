@@ -575,7 +575,7 @@ if(CAI_BUILD_TESTS)
     chatgpt_auth_stream_refresh_retry
     chatgpt_auth_default_path
     chatgpt_auth_blob_store
-    chatgpt_auth_open_default_path
+    chatgpt_auth_requires_explicit_source
     chatgpt_auth_client_defaults_to_codex_backend
     chatgpt_auth_client_custom_allocator_owns_token
     chatgpt_auth_agent_uses_client_history
@@ -584,7 +584,7 @@ if(CAI_BUILD_TESTS)
     chatgpt_login_callback_validation
     chatgpt_login_callback_exchange
     chatgpt_login_exchange_http_timeout
-    chatgpt_login_default_path_write
+    chatgpt_login_requires_explicit_storage
     chatgpt_auth_rejects_partial_allocator
     http_retrieve_response
     http_cancel_response

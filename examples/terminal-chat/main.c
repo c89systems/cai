@@ -130,15 +130,15 @@ static void print_help(const char *program) {
           "[--api-key] "
           "[--model <model>] [--exec-tool-dir <path>] "
           "[--read-tool-dir <path>] [usage-limit flags]\n\n"
-          "  Uses CAI's ChatGPT subscription auth by default. Run make "
-          "chatgpt-login first.\n\n"
-          "  --chatgpt-auth       Compatibility alias for CAI's default "
-          "ChatGPT auth path.\n",
+          "  Uses CAI's ChatGPT subscription auth by default. Set "
+          "CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n\n"
+          "  --chatgpt-auth       Select ChatGPT auth with "
+          "CAI_CHATGPT_AUTH_JSON.\n",
           program != NULL ? program : "cai_example_terminal_chat");
   fprintf(stderr,
           "  --chatgpt-auth-json <path>\n"
           "                          Use ChatGPT subscription auth from a "
-          "specific CAI auth.json file.\n"
+          "specific Codex auth.json file.\n"
           "  --api-key                Explicitly use OPENAI_API_KEY or .env "
           "instead of ChatGPT auth.\n"
           "  --model <model>         Override the model. Defaults to "
@@ -416,7 +416,6 @@ int main(int argc, char **argv) {
   double context_percent;
   double total_spent_usd;
   char *dotenv_api_key;
-  char *chatgpt_auth_path_display;
   char *developer_instructions;
   const char *exec_tool_dir;
   const char *read_tool_dir;
@@ -520,7 +519,6 @@ int main(int argc, char **argv) {
   tool_trace.fp = stdout;
   tool_trace.sink = NULL;
   dotenv_api_key = NULL;
-  chatgpt_auth_path_display = NULL;
   exit_code = 1;
   total_spent_usd = 0.0;
 
@@ -545,23 +543,11 @@ int main(int argc, char **argv) {
     if (rc != CAI_OK) {
       exit_code = print_error("cai_chatgpt_auth_open", rc, &error);
       fprintf(stderr,
-              "Run `make chatgpt-login` or set CAI_CHATGPT_AUTH_JSON to a "
-              "CAI auth.json path.\n");
+              "Set CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n");
       goto done;
     }
     client_config.chatgpt_auth = chatgpt_auth;
-    if (chatgpt_auth_json != NULL) {
-      fprintf(stderr, "ChatGPT subscription auth enabled: %s\n",
-              chatgpt_auth_json);
-    } else if (cai_chatgpt_auth_default_path(&chatgpt_auth_path_display,
-                                             &error) == CAI_OK) {
-      fprintf(stderr, "ChatGPT subscription auth enabled: %s\n",
-              chatgpt_auth_path_display);
-    } else {
-      cai_error_cleanup(&error);
-      cai_error_init(&error);
-      fprintf(stderr, "ChatGPT subscription auth enabled with default path\n");
-    }
+    fprintf(stderr, "ChatGPT subscription auth: %s\n", chatgpt_auth_json);
   } else {
     rc = cai_example_load_dotenv_api_key(&client_config, &dotenv_api_key,
                                          &error);
@@ -699,7 +685,6 @@ done:
   if (chatgpt_auth != NULL) {
     chatgpt_auth->close(chatgpt_auth);
   }
-  cai_string_destroy(chatgpt_auth_path_display);
   cai_string_destroy(dotenv_api_key);
   free(developer_instructions);
   cai_error_cleanup(&error);

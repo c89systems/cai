@@ -27,6 +27,19 @@ int cai_cli_pouch_agent_private(lc_lease *lease, cai_source **out,
   return download_private(lease, NULL, out, error);
 }
 
+int cai_cli_pouch_agent_login_lock(cai_cli_pouch *pouch, const char *name,
+                                   lc_lease **out, cai_error *error) {
+  char key[72];
+  int rc = agent_key(name, key, error);
+  *out = NULL;
+  if (rc != CAI_OK)
+    return rc;
+  /* Use a separate key so the provider can commit credential metadata
+   * while holding its serial refresh lock. */
+  memcpy(key, "login.", 6U);
+  return acquire_wait(pouch, pouch->agents_namespace, key, 30L, out, error);
+}
+
 int cai_cli_pouch_agent_publish(cai_cli_pouch *pouch, const char *name,
                                 int replace, cai_cli_agent_publish_fn publish,
                                 void *context, cai_error *error) {

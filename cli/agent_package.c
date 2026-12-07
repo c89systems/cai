@@ -42,7 +42,8 @@ typedef struct agent_file {
 typedef struct agent_record {
   char kind[16], name[65], revision[21];
   lonejson_object_array files;
-  lonejson_json_value authentication;
+  lonejson_json_value authentication, siwc_authentication;
+  const lonejson_json_value *credential;
   char *edit_schema;
   lonejson *runtime;
 } agent_record;
@@ -63,11 +64,15 @@ static const lonejson_field record_fields[] = {
     LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(agent_record, authentication,
                                         "authentication"),
     LONEJSON_FIELD_STRING_ALLOC_OMIT_EMPTY(agent_record, edit_schema,
-                                           "edit_schema")};
+                                           "edit_schema"),
+    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(agent_record, siwc_authentication,
+                                        "siwc_authentication")};
 LONEJSON_MAP_DEFINE(record_map, agent_record, record_fields);
 static const lonejson_field auth_fields[] = {
     LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(agent_record, authentication,
-                                        "authentication")};
+                                        "authentication"),
+    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(agent_record, siwc_authentication,
+                                        "siwc_authentication")};
 LONEJSON_MAP_DEFINE(auth_map, agent_record, auth_fields);
 
 /** Metadata is bounded independently of attachment sizes. File bytes never
@@ -174,6 +179,16 @@ done:
   return opened;
 }
 
+static lonejson_status capture_login(agent_record *record,
+                                     lonejson_error *error) {
+  lonejson_status rc =
+      lonejson_json_value_enable_parse_capture(&record->authentication, error);
+  if (rc == LONEJSON_STATUS_OK)
+    rc = lonejson_json_value_enable_parse_capture(&record->siwc_authentication,
+                                                  error);
+  return rc;
+}
+
 static int record_open(agent_record *record, cai_error *error) {
   lonejson_error local;
   lonejson_config config = lonejson_default_config();
@@ -191,8 +206,7 @@ static int record_open(agent_record *record, cai_error *error) {
     return cai_cli_lj_error(error, &local);
   }
   record->runtime = json;
-  if (lonejson_json_value_enable_parse_capture(&record->authentication,
-                                               &local) != LONEJSON_STATUS_OK) {
+  if (capture_login(record, &local) != LONEJSON_STATUS_OK) {
     json->cleanup(json, &record_map, record, NULL);
     lonejson_free(json);
     record->runtime = NULL;
@@ -220,9 +234,7 @@ static int read_record(cai_cli_pouch *pouch, const char *name,
            ? CAI_OK
            : cai_cli_lj_error(error, &local);
   record->runtime = json;
-  if (rc == CAI_OK &&
-      lonejson_json_value_enable_parse_capture(&record->authentication,
-                                               &local) != LONEJSON_STATUS_OK)
+  if (rc == CAI_OK && capture_login(record, &local) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &local);
   if (rc == CAI_OK)
     rc = cai_cli_pouch_agent_read(pouch, name, NULL, &source, error);
@@ -332,11 +344,21 @@ static int authentication_write(void *context, cai_sink *sink,
                                 cai_error *error) {
   agent_record *record = context;
   lonejson_error local;
-  return lonejson_json_value_write_to_sink(&record->authentication,
+  return lonejson_json_value_write_to_sink(record->credential,
                                            cai_cli_json_write, sink,
                                            &local) == LONEJSON_STATUS_OK
              ? CAI_OK
              : cai_cli_lj_error(error, &local);
+}
+
+static int authentication_key(const char *key) {
+  return strcmp(key, "auth.json") == 0 || strcmp(key, "siwc") == 0;
+}
+
+static lonejson_json_value *authentication_value(agent_record *record,
+                                                 const char *key) {
+  return strcmp(key, "siwc") == 0 ? &record->siwc_authentication
+                                  : &record->authentication;
 }
 
 static void authentication_close(void *context) {
@@ -352,12 +374,13 @@ static int authentication_load(void *context, const char *key, cai_source **out,
   *out = NULL;
   if (record == NULL)
     return cai_cli_error(error, CAI_ERR_NOMEM, "allocate agent credentials");
-  rc = strcmp(key, "auth.json") == 0
+  rc = authentication_key(key)
            ? record_open(record, error)
-           : invalid(error, "agent credentials support only auth.json");
+           : invalid(error, "unknown agent credential slot");
   if (rc == CAI_OK)
     rc = read_record(auth->pouch, auth->name, record, error);
-  if (rc == CAI_OK && record->authentication.kind != LONEJSON_JSON_VALUE_NULL) {
+  record->credential = authentication_value(record, key);
+  if (rc == CAI_OK && record->credential->kind != LONEJSON_JSON_VALUE_NULL) {
     rc = cai_cli_stream_source(authentication_write, record,
                                authentication_close, out, error);
     if (rc == CAI_OK)
@@ -368,6 +391,7 @@ static int authentication_load(void *context, const char *key, cai_source **out,
 }
 typedef struct authentication_update {
   cai_cli_agent_auth *auth;
+  const char *key;
   cai_source *value;
 } authentication_update;
 static int authentication_publish(void *context, lc_lease *lease,
@@ -389,9 +413,10 @@ static int authentication_publish(void *context, lc_lease *lease,
   if (rc == CAI_OK && (strcmp(record->kind, "agent") != 0 ||
                        strcmp(record->name, update->auth->name) != 0))
     rc = invalid(error, "credential update requires an existing agent");
-  if (rc == CAI_OK && lonejson_json_value_set_reader(
-                          &record->authentication, cai_cli_json_read,
-                          update->value, &local) != LONEJSON_STATUS_OK)
+  if (rc == CAI_OK &&
+      lonejson_json_value_set_reader(authentication_value(record, update->key),
+                                     cai_cli_json_read, update->value,
+                                     &local) != LONEJSON_STATUS_OK)
     rc = cai_cli_lj_error(error, &local);
   if (rc == CAI_OK)
     rc = write_metadata(lease, record, error);
@@ -403,9 +428,10 @@ static int authentication_replace(void *context, const char *key,
                                   cai_source *value, cai_error *error) {
   cai_cli_agent_auth *auth = context;
   authentication_update update;
-  if (strcmp(key, "auth.json") != 0)
-    return invalid(error, "agent credentials support only auth.json");
+  if (!authentication_key(key))
+    return invalid(error, "unknown agent credential slot");
   update.auth = auth;
+  update.key = key;
   update.value = value;
   return cai_cli_pouch_agent_publish(auth->pouch, auth->name, 1,
                                      authentication_publish, &update, error);

@@ -172,7 +172,7 @@ while i <= #arg do
     i = i + 2
   elseif arg[i] == "--help" or arg[i] == "-h" then
     io.stderr:write("usage: lua examples/lua-terminal-chat/main.lua [--chatgpt-auth] [--chatgpt-auth-json <path>] [--api-key] [--model <model>] [--exec-tool-dir <path>] [--read-tool-dir <path>] [usage-limit flags]\n")
-    io.stderr:write("Uses CAI's ChatGPT subscription auth by default. Run make chatgpt-login first. --api-key explicitly uses OPENAI_API_KEY or .env instead.\n")
+    io.stderr:write("Uses CAI's ChatGPT subscription auth by default. Set CAI_CHATGPT_AUTH_JSON to the Codex auth.json path. --api-key explicitly uses OPENAI_API_KEY or .env instead.\n")
     io.stderr:write("usage-limit flags: --max-input-tokens <n> --max-cached-input-tokens <n> --max-output-tokens <n> --max-reasoning-output-tokens <n> --max-total-tokens <n> --max-spend-usd <n>\n")
     os.exit(0)
   else
@@ -194,10 +194,12 @@ if chatgpt_auth then
   reasoning_effort = cai.REASONING_EFFORT_MEDIUM
 end
 
+if chatgpt_auth and (not chatgpt_auth_json or chatgpt_auth_json == "") then
+  io.stderr:write("Set CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n")
+  os.exit(2)
+end
 if chatgpt_auth_json then
   io.stderr:write("ChatGPT subscription auth enabled with: " .. chatgpt_auth_json .. "\n")
-elseif chatgpt_auth then
-  io.stderr:write("ChatGPT subscription auth enabled with default auth path\n")
 end
 if exec_tool_dir then
   io.stderr:write("exec_command enabled with root: " .. exec_tool_dir .. "\n")
@@ -256,7 +258,7 @@ end
 local client, client_err = cai.open(client_config)
 if not client then
   if chatgpt_auth then
-    io.stderr:write("Run `make chatgpt-login` or set CAI_CHATGPT_AUTH_JSON to a CAI auth.json path.\n")
+    io.stderr:write("Set CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n")
   end
   fail("cai.open", client_err)
 end

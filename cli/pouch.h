@@ -257,6 +257,8 @@ int cai_cli_pouch_agent_initialize(cai_cli_pouch *, const char *name,
                                    cai_error *);
 int cai_cli_pouch_agent_publish(cai_cli_pouch *, const char *name, int replace,
                                 cai_cli_agent_publish_fn, void *, cai_error *);
+int cai_cli_pouch_agent_login_lock(cai_cli_pouch *, const char *name,
+                                   lc_lease **, cai_error *);
 /** Public committed metadata (attachment NULL) or attachment bytes. */
 int cai_cli_pouch_agent_read(cai_cli_pouch *, const char *name,
                              const char *attachment, cai_source **,

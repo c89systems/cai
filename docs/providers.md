@@ -5,8 +5,9 @@ CAI selects the agent from the latest session in the working directory,
 or uses `default` in a fresh workspace. Use `cai --use NAME --login` to sign
 in for a different agent. CAI prints the selected name before opening the
 browser. The agent's `[client] provider` controls which flow opens. A fresh
-agent uses Sign in with ChatGPT (`siwc`). CAI saves each agent's credentials locally
-and refreshes them as needed.
+agent uses Sign in with ChatGPT (`siwc`). CAI saves managed login credentials
+in the agent's encrypted Pouch store and refreshes them as needed. Sign in
+again after upgrading from an earlier file-backed SIWC build.
 
 Use `cai --use default -N` to start a new session with the stored default agent.
 
@@ -40,7 +41,8 @@ and users who choose this provider assume that risk.
 `--auth-json FILE` selects an external credential file for a run.
 `--make DIR --from-auth-json FILE` imports an existing Codex login into a
 stored agent. If the stored agent sets `[paths] auth_json`, its `chatgpt`
-sign-in saves credentials to that file. SIWC sign-in uses its own file.
+sign-in uses that external Codex file. Managed ChatGPT and SIWC sign-ins
+use separate credential slots in Pouch.
 Resume existing Codex-backed sessions with `--provider chatgpt`. After
 signing into SIWC, use `cai -N` to start a fresh session on the new provider.
 [Stored agents](stored-agents.md)

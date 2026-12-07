@@ -92,6 +92,7 @@ typedef struct cli_agent_services {
   cai_chatgpt_auth shared_siwc_auth;
   pthread_mutex_t auth_lock;
   int has_auth_lock;
+  int stored_chatgpt_auth;
   cai_client *client;
   cai_client *model_client;
   char *siwc_default_model;
@@ -325,6 +326,16 @@ static void cli_diagnostic(cli_state *state, pslog_level level,
 
 /* Both clients share credentials, while token refresh and token copies are
  * serialized. Network requests use their own client and copied bearer token. */
+static int cli_auth_store_lock(cli_agent_services *services,
+                               const cai_chatgpt_auth *auth, lc_lease **lease,
+                               cai_error *error) {
+  *lease = NULL;
+  if (auth == &services->shared_siwc_auth || services->stored_chatgpt_auth)
+    return cai_cli_pouch_agent_login_lock(
+        services->agent_auth.pouch, services->agent_auth.name, lease, error);
+  return CAI_OK;
+}
+
 static int cli_auth_token(cai_chatgpt_auth *auth, char **out,
                           cai_error *error) {
   cli_agent_services *services = auth->impl;
@@ -332,8 +343,17 @@ static int cli_auth_token(cai_chatgpt_auth *auth, char **out,
                                    ? services->siwc_auth
                                    : services->auth;
   int rc;
+  lc_lease *lease;
+  *out = NULL;
   pthread_mutex_lock(&services->auth_lock);
-  rc = receiver->access_token(receiver, out, error);
+  rc = cli_auth_store_lock(services, auth, &lease, error);
+  if (rc == CAI_OK)
+    rc = receiver->access_token(receiver, out, error);
+  rc = cai_cli_pouch_unlock(lease, rc, error);
+  if (rc != CAI_OK) {
+    cai_string_destroy(*out);
+    *out = NULL;
+  }
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
@@ -344,8 +364,12 @@ static int cli_auth_refresh(cai_chatgpt_auth *auth, cai_error *error) {
                                    ? services->siwc_auth
                                    : services->auth;
   int rc;
+  lc_lease *lease;
   pthread_mutex_lock(&services->auth_lock);
-  rc = receiver->refresh(receiver, error);
+  rc = cli_auth_store_lock(services, auth, &lease, error);
+  if (rc == CAI_OK)
+    rc = receiver->refresh(receiver, error);
+  rc = cai_cli_pouch_unlock(lease, rc, error);
   pthread_mutex_unlock(&services->auth_lock);
   return rc;
 }
@@ -1728,30 +1752,30 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
   const cai_blob_store *native_auth = NULL;
   const char *auth_file;
   char *metadata_json = NULL;
-  char *siwc_path = NULL;
   int siwc = strcmp(state->options.provider, "siwc") == 0;
+  int codex = strcmp(state->options.provider, "chatgpt") == 0;
+  int uses_codex_auth = codex || (!state->options.review && state->options.mcp);
   int rc = CAI_OK;
   auth_file = state->options.auth_json;
-  if (strcmp(state->options.provider, "chatgpt") == 0 ||
-      (!state->options.review && state->options.mcp)) {
-    if (auth_file == NULL) {
+  if (siwc || (auth_file == NULL && uses_codex_auth)) {
+    cai_cli_pouch *repository =
+        cli_named_store(state, state->normal_options.agents_store, error);
+    rc = repository != NULL
+             ? cai_cli_agent_auth_init(&state->services->agent_auth, repository,
+                                       state->options.source_agent_name != NULL
+                                           ? state->options.source_agent_name
+                                           : "default",
+                                       error)
+             : error->code;
+    if (rc != CAI_OK)
+      goto done;
+    if (auth_file == NULL && uses_codex_auth) {
       cai_source *saved = NULL;
-      cai_cli_pouch *repository =
-          cli_named_store(state, state->normal_options.agents_store, error);
-      rc = repository != NULL ? cai_cli_agent_auth_init(
-                                    &state->services->agent_auth, repository,
-                                    state->options.source_agent_name != NULL
-                                        ? state->options.source_agent_name
-                                        : "default",
-                                    error)
-                              : error->code;
-      if (rc == CAI_OK)
-        rc = state->services->agent_auth.storage.load(
-            &state->services->agent_auth, "auth.json", &saved, error);
+      rc = state->services->agent_auth.storage.load(
+          &state->services->agent_auth, "auth.json", &saved, error);
       if (rc == CAI_OK && saved != NULL)
         native_auth = &state->services->agent_auth.storage;
-      if (rc == CAI_OK && saved == NULL &&
-          strcmp(state->options.provider, "chatgpt") == 0)
+      if (rc == CAI_OK && saved == NULL && codex)
         rc = cai_cli_error(error, CAI_ERR_INVALID,
                            "selected agent has no native credentials. Use "
                            "--login or supply an external file with "
@@ -1788,17 +1812,16 @@ static int cli_agent_services_open(cli_state *state, cai_error *error) {
     }
   }
   if (siwc) {
-    rc = cai_cli_siwc_credential(
-        &state->options, state->normal_options.state_dir, &siwc_path, error);
+    rc = cai_cli_siwc_credential(state->configuration, &state->options, error);
     if (rc != CAI_OK)
       goto done;
     cai_chatgpt_auth_config_init(&auth_config);
-    auth_config.auth_json_path = siwc_path;
+    auth_config.storage = &state->services->agent_auth.storage;
     rc = cai_siwc_auth_open(&auth_config, &state->services->siwc_auth, error);
-    free(siwc_path);
     if (rc != CAI_OK)
       goto done;
   }
+  state->services->stored_chatgpt_auth = native_auth != NULL;
   if (state->services->auth != NULL || state->services->siwc_auth != NULL) {
     if (pthread_mutex_init(&state->services->auth_lock, NULL) != 0) {
       cai_cli_error(error, CAI_ERR_TRANSPORT, "initialize shared auth lock");

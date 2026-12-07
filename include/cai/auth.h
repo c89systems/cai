@@ -32,10 +32,7 @@ extern "C" {
 
 /** CAI-owned, Codex-wire-compatible ChatGPT auth session configuration. */
 typedef struct cai_chatgpt_auth_config {
-  /**
-   * Path to CAI auth.json storage. NULL/empty selects cai's default state
-   * path: $XDG_STATE_HOME/cai/auth.json, or $HOME/.local/state/cai/auth.json.
-   */
+  /** Explicit external Codex auth.json path. Required without storage. */
   const char *auth_json_path;
   /**
    * Optional callback-backed auth storage. When set, auth_json_path must be
@@ -106,11 +103,7 @@ typedef struct cai_chatgpt_login_response {
 
 /** Configuration for an interactive ChatGPT OAuth browser login flow. */
 typedef struct cai_chatgpt_login_config {
-  /**
-   * Path where CAI auth.json should be persisted. NULL/empty selects cai's
-   * default state path: $XDG_STATE_HOME/cai/auth.json, or
-   * $HOME/.local/state/cai/auth.json.
-   */
+  /** Explicit Codex auth.json destination. Required without storage. */
   const char *auth_json_path;
   /**
    * Optional callback-backed auth storage. When set, auth_json_path must be
@@ -171,7 +164,7 @@ typedef struct cai_chatgpt_login_browser_config {
 
 /** Interactive ChatGPT OAuth login flow with receiver callback methods. */
 typedef struct cai_chatgpt_login {
-  /** Handle one HTTP callback request and persist auth.json on success. */
+  /** Handle one HTTP callback request and persist credentials on success. */
   int (*handle_callback)(struct cai_chatgpt_login *login,
                          const cai_chatgpt_login_request *request,
                          cai_chatgpt_login_response *response,
@@ -188,15 +181,16 @@ typedef struct cai_chatgpt_login {
 
 /** Initialize ChatGPT auth config defaults. */
 void cai_chatgpt_auth_config_init(cai_chatgpt_auth_config *config);
-/** Return cai's default ChatGPT auth.json path. Free with cai_string_destroy.
- */
+/** Resolve the Codex auth.json path from CODEX_HOME or HOME, without
+ * opening the file. Free with cai_string_destroy. */
 int cai_chatgpt_auth_default_path(char **out, cai_error *error);
 /** Open a CAI-owned, Codex-wire-compatible ChatGPT auth session from storage.
  */
 int cai_chatgpt_auth_open(const cai_chatgpt_auth_config *config,
                           cai_chatgpt_auth **out, cai_error *error);
-/** Open a Sign in with ChatGPT session from its dedicated local credential
- * file. Set auth_json_path to an absolute path. Blob storage is unsupported. */
+/** Open a Sign in with ChatGPT session using callback-backed storage.
+ * Leave auth_json_path unset. The default storage key is "siwc". Serialize
+ * calls that may refresh across consumers of the same stored registration. */
 int cai_siwc_auth_open(const cai_chatgpt_auth_config *config,
                        cai_chatgpt_auth **out, cai_error *error);
 /** Return the current access token, refreshing first when it is near expiry. */
@@ -231,11 +225,14 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
                             cai_chatgpt_login **out, char **out_authorize_url,
                             cai_error *error);
 /** Start Sign in with ChatGPT using a stable identifier saved at host_id_path.
- * The credential file and host identifier must use distinct absolute paths. */
+ * Set storage and leave auth_json_path unset. The default storage key is
+ * "siwc". Serialize callbacks that can persist credentials with refreshes of
+ * the same registration. host_id_path is absolute and holds only the host ID.
+ */
 int cai_siwc_login_start(const cai_chatgpt_login_config *config,
                          const char *host_id_path, cai_chatgpt_login **out,
                          char **out_authorize_url, cai_error *error);
-/** Handle one HTTP callback request and persist auth.json on success. */
+/** Handle one HTTP callback request and persist credentials on success. */
 int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,
                                       const cai_chatgpt_login_request *request,
                                       cai_chatgpt_login_response *response,

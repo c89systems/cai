@@ -30,15 +30,17 @@ login() {
   [[ -n "$state" && "$state" != "$authorize" ]]
   [[ -n "$nonce" && "$nonce" != "$authorize" ]]
   [[ $(curl -s -o /dev/null -w '%{http_code}' \
-    "$url?code=valid:$nonce&state=$state$issued") == 200 ]]
+    "$url?code=${login_code:-valid}:$nonce&state=$state$issued") == 200 ]]
   wait "$terminal_pid"
   terminal_pid=
   contains "$root/stdout" "Signed in for agent 'coder'. Start CAI again."
 }
 
 login dynamic_agent_client '&client_id=oaiapp_fixture' -u coder
-[[ -s "$XDG_STATE_HOME/cai/siwc/coder.json" ]]
-[[ ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]
+[[ -s "$XDG_STATE_HOME/cai/pouch" ]]
+[[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
+# A normal publication preserves the private SIWC slot.
+"$cli" --make "$root/coder" --yes
 run -ni 'first prompt'; ok
 contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 1 and .[0].authorization == "Bearer fixture-access"
@@ -59,15 +61,22 @@ jq -se 'length == 2 and (.[1].body.input | tostring | contains("first prompt")
 "$cli" --build "$root/default"
 printf '[client]\nprovider = chatgpt\n' >"$root/default/config.ini"
 "$cli" --make "$root/default" --yes
-mv "$XDG_STATE_HOME/cai/siwc/coder.json" "$root/coder-login.json"
 base=("$cli" --no-terminal --no-mcp)
-run -ni 'resume without the named agent login'; bad
-contains "$root/stderr" "Agent 'coder' has no SIWC login. Run cai --login"
 run --use default -Nni 'start with the default agent'; bad
 contains "$root/stderr" 'selected agent has no native credentials'
 jq -se 'length == 2' "$root/responses.jsonl" >/dev/null
-login dynamic_agent_client '&client_id=oaiapp_fixture'
-[[ -s "$XDG_STATE_HOME/cai/siwc/coder.json" ]]
-[[ ! -e "$XDG_STATE_HOME/cai/siwc/default.json" ]]
+login_code=short-lived login oaiapp_fixture ''
+[[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
 run -ni 'resume after workspace login'; ok
 contains "$root/stdout" 'SIWC OK'
+run -ni 'resume with refreshed login'; ok
+contains "$root/stdout" 'SIWC OK'
+jq -se 'length == 4 and .[3].grant_type == "refresh_token"
+  and .[3].refresh_token == "fixture-refresh"' "$root/grants.jsonl" >/dev/null
+jq -se 'length == 4 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
+  "$root/responses.jsonl" >/dev/null
+
+"$cli" --include-credentials --dump-agent coder
+absent "$work/coder/config.ini" 'rotated-refresh'
+[[ -z $(grep -arlF -e fixture-refresh -e rotated-refresh -e renewed-access \
+  "$XDG_STATE_HOME/cai" "$work/coder") ]]

@@ -26,15 +26,14 @@ static void print_help(const char *program) {
           "\n\n",
           program != NULL ? program : "cai_example_chatgpt_login");
   fprintf(stderr,
-          "  --auth-json <path>    CAI auth.json path to write; default is "
-          "cai's XDG state path.\n"
+          "  --auth-json <path>    Explicit Codex auth.json destination.\n"
           "  --port <port>         Local callback port, default 1455.\n"
           "  --issuer <url>        OAuth issuer, default "
           "https://auth.openai.com.\n");
   fprintf(stderr,
           "\nThe authorization URL is printed for you to click or copy; "
           "this example never opens a browser.\n"
-          "CAI_CHATGPT_AUTH_JSON can override the default auth-json path.\n");
+          "Set CAI_CHATGPT_AUTH_JSON or pass --auth-json.\n");
 }
 
 static int parse_port(const char *text, int *out) {
@@ -245,7 +244,6 @@ int main(int argc, char **argv) {
   int rc;
   int exit_code;
   char *authorize_url;
-  char *auth_json_display;
   char request_buffer[16384];
   char bad_request_body[] = "Bad Request\n";
   char callback_failed_body[] = "OAuth callback failed\n";
@@ -263,6 +261,10 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (rc == 0) {
+    return 2;
+  }
+  if (auth_json == NULL || auth_json[0] == '\0') {
+    fputs("Set CAI_CHATGPT_AUTH_JSON or pass --auth-json.\n", stderr);
     return 2;
   }
   port = 0;
@@ -286,7 +288,6 @@ int main(int argc, char **argv) {
   login_config.issuer = issuer;
   login = NULL;
   authorize_url = NULL;
-  auth_json_display = NULL;
   exit_code = 1;
   rc = cai_chatgpt_login_start(&login_config, &login, &authorize_url, &error);
   if (rc != CAI_OK) {
@@ -337,16 +338,7 @@ int main(int argc, char **argv) {
       cai_chatgpt_login_response_cleanup(&login_response);
     }
     if (login->completed(login)) {
-      if (auth_json != NULL && auth_json[0] != '\0') {
-        fprintf(stderr, "ChatGPT auth saved to %s\n", auth_json);
-      } else if (cai_chatgpt_auth_default_path(&auth_json_display, &error) ==
-                 CAI_OK) {
-        fprintf(stderr, "ChatGPT auth saved to %s\n", auth_json_display);
-      } else {
-        cai_error_cleanup(&error);
-        cai_error_init(&error);
-        fprintf(stderr, "ChatGPT auth saved to default auth path\n");
-      }
+      fprintf(stderr, "ChatGPT auth saved to %s\n", auth_json);
       exit_code = 0;
       break;
     }
@@ -358,7 +350,6 @@ int main(int argc, char **argv) {
 
 done:
   cai_string_destroy(authorize_url);
-  cai_string_destroy(auth_json_display);
   if (login != NULL) {
     login->close(login);
   }

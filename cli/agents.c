@@ -208,6 +208,27 @@ cai_cli_log *cai_cli_agent_configuration_log(cai_config *configuration,
   return NULL;
 }
 
+int cai_cli_agent_configuration_has_login(cai_config *configuration,
+                                          const char *agent, const char *key,
+                                          int *present, cai_error *error) {
+  agent_configuration *owned = (agent_configuration *)configuration;
+  cai_cli_agent_auth auth;
+  cai_source *source = NULL;
+  int rc;
+  *present = 0;
+  if (configuration == NULL || configuration->close != configuration_close ||
+      owned->repository == NULL)
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "stored agent repository is unavailable");
+  rc = cai_cli_agent_auth_init(&auth, owned->repository, agent, error);
+  if (rc == CAI_OK)
+    rc = auth.storage.load(auth.storage.context, key, &source, error);
+  if (rc == CAI_OK)
+    *present = source != NULL;
+  cai_source_close(source);
+  return rc;
+}
+
 void cai_cli_agent_configuration_detach(cai_config *configuration) {
   if (configuration != NULL && configuration->close == configuration_close) {
     agent_configuration *owned = (agent_configuration *)configuration;

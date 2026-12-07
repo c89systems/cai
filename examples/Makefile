@@ -104,7 +104,7 @@ help:
 	@printf '%s\n' \
 		'cai example runners:' \
 		'  make run-basic-response' \
-		'  make run-chatgpt-login [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json]' \
+		'  make run-chatgpt-login CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json' \
 		'  make run-openrouter-response' \
 		'  make run-conversation-handles' \
 		'  make run-streaming-text' \
@@ -113,17 +113,17 @@ help:
 		'  make run-smhi-weather CAI_SMHI_LOCATION=Gothenburg' \
 		'  make run-mcp-server CAI_MCP_EXAMPLE_PORT=18766' \
 		'  make run-searxng-search CAI_SEARXNG_QUERY="OpenAI Responses API"' \
-		'  make run-terminal-chat [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json] [CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini] [CAI_EXEC_TOOL_DIR=/tmp/root] [CAI_READ_TOOL_DIR=$$PWD] [CAI_TERMINAL_CHAT_MAX_OUTPUT_TOKENS=1000000]' \
+		'  make run-terminal-chat CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json [CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini] [CAI_EXEC_TOOL_DIR=/tmp/root] [CAI_READ_TOOL_DIR=$$PWD] [CAI_TERMINAL_CHAT_MAX_OUTPUT_TOKENS=1000000]' \
 		'    run-terminal-chat uses CAI ChatGPT auth by default; set CAI_TERMINAL_CHAT_API_KEY=1 only for explicit API-key use.' \
 		'    It defaults CAI_EXEC_TOOL_DIR and CAI_READ_TOOL_DIR to the repo root; pass empty values to disable them.' \
-		'  make run-smith-terminal [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json] [CAI_SMITH_MODEL=gpt-5.6-luna] [CAI_SMITH_ARGS=-v]' \
+		'  make run-smith-terminal CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json [CAI_SMITH_MODEL=gpt-5.6-luna] [CAI_SMITH_ARGS=-v]' \
 		'  make run-mike-mind' \
-		'  make run-lua-chatgpt-login [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json]' \
+		'  make run-lua-chatgpt-login CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json' \
 		'  make run-lua-basic' \
-		'  make run-lua-terminal-chat [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json] [CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini] [CAI_EXEC_TOOL_DIR=/tmp/root] [CAI_READ_TOOL_DIR=$$PWD] [CAI_TERMINAL_CHAT_MAX_OUTPUT_TOKENS=1000000]' \
+		'  make run-lua-terminal-chat CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json [CAI_TERMINAL_CHAT_MODEL=gpt-5.4-mini] [CAI_EXEC_TOOL_DIR=/tmp/root] [CAI_READ_TOOL_DIR=$$PWD] [CAI_TERMINAL_CHAT_MAX_OUTPUT_TOKENS=1000000]' \
 		'    run-lua-terminal-chat uses CAI ChatGPT auth by default; set CAI_TERMINAL_CHAT_API_KEY=1 only for explicit API-key use.' \
 		'    It defaults CAI_EXEC_TOOL_DIR and CAI_READ_TOOL_DIR to the repo root; pass empty values to disable them.' \
-		'  make run-lua-smith-terminal [CAI_CHATGPT_AUTH_JSON=/tmp/cai-auth.json] [CAI_SMITH_MODEL=gpt-5.6-luna] [CAI_SMITH_ARGS=-v]' \
+		'  make run-lua-smith-terminal CAI_CHATGPT_AUTH_JSON=$$HOME/.codex/auth.json [CAI_SMITH_MODEL=gpt-5.6-luna] [CAI_SMITH_ARGS=-v]' \
 		'  make run-lua-conversation' \
 		'  make run-lua-session-state CAI_LUA_SESSION_STATE_PATH=/tmp/cai-lua-state.json' \
 		'' \

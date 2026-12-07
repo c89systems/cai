@@ -8,11 +8,11 @@ local function usage()
   io.stderr:write(
     "usage: lua examples/lua-chatgpt-login/main.lua [--auth-json <path>] " ..
     "[--port <port>] [--issuer <url>]\n\n" ..
-    "  --auth-json <path>    CAI auth.json path to write; default is cai's XDG state path.\n" ..
+    "  --auth-json <path>    Explicit Codex auth.json destination.\n" ..
     "  --port <port>         Local callback port, default 1455.\n" ..
     "  --issuer <url>        OAuth issuer, default https://auth.openai.com.\n\n" ..
     "The authorization URL is printed for you to click or copy; this example never opens a browser.\n" ..
-    "CAI_CHATGPT_AUTH_JSON can override the default auth-json path.\n")
+    "Set CAI_CHATGPT_AUTH_JSON or pass --auth-json.\n")
 end
 
 local function parse_port(text)
@@ -72,6 +72,11 @@ local function bind_loopback(port)
   server:settimeout(nil)
   local _, bound_port = server:getsockname()
   return server, bound_port
+end
+
+if not auth_json or auth_json == "" then
+  io.stderr:write("Set CAI_CHATGPT_AUTH_JSON or pass --auth-json.\n")
+  os.exit(2)
 end
 
 local server, port = bind_loopback(requested_port)
@@ -168,11 +173,7 @@ while true do
     write_response(client, response)
     client:close()
     if login:completed() then
-      local path = auth_json
-      if not path or path == "" then
-        path = cai.chatgpt_auth_default_path()
-      end
-      io.stderr:write("ChatGPT auth saved to " .. tostring(path) .. "\n")
+      io.stderr:write("ChatGPT auth saved to " .. auth_json .. "\n")
       exit_code = 0
       break
     end

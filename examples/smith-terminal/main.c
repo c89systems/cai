@@ -111,14 +111,14 @@ static void print_usage(const char *program) {
   fprintf(stderr,
           "usage: %s [--chatgpt-auth] [--chatgpt-auth-json <path>] "
           "[--model <model>] [-v|--verbose] [-vv]\n\n"
-          "Smith uses CAI's ChatGPT subscription auth by default. Run "
-          "make chatgpt-login first.\n\n",
+          "Smith uses CAI's ChatGPT subscription auth by default. Set "
+          "CAI_CHATGPT_AUTH_JSON to the Codex auth.json path.\n\n",
           program != NULL ? program : "cai_example_smith_terminal");
-  fputs("  --chatgpt-auth       Compatibility alias for the default "
-        "ChatGPT auth path.\n"
-        "  --chatgpt-auth-json <path>\n"
-        "                       Use a specific CAI auth.json file.\n",
-        stderr);
+  fputs(
+      "  --chatgpt-auth       Select ChatGPT auth with CAI_CHATGPT_AUTH_JSON.\n"
+      "  --chatgpt-auth-json <path>\n"
+      "                       Use a specific Codex auth.json file.\n",
+      stderr);
   fputs("  --model <model>      Override the model. Defaults to "
         "gpt-5.6-luna.\n"
         "  -v, --verbose        Enable debug lifecycle logging on stderr.\n"
@@ -837,7 +837,6 @@ int main(int argc, char **argv) {
   cai_error error;
   struct pollfd poll_fds[3];
   render_state renderer;
-  char *chatgpt_auth_path_display;
   char workspace[4096];
   char *line;
   char exported_path[8192];
@@ -858,7 +857,6 @@ int main(int argc, char **argv) {
   chatgpt_auth = NULL;
   logger = NULL;
   logger_root = NULL;
-  chatgpt_auth_path_display = NULL;
   line = NULL;
   line_capacity = 0U;
   exit_requested = 0;
@@ -889,17 +887,7 @@ int main(int argc, char **argv) {
   rc = cai_chatgpt_auth_open(&chatgpt_auth_config, &chatgpt_auth, &error);
   if (rc == CAI_OK) {
     client_config.chatgpt_auth = chatgpt_auth;
-    if (auth_json != NULL) {
-      fprintf(stderr, "ChatGPT subscription auth: %s\n", auth_json);
-    } else if (cai_chatgpt_auth_default_path(&chatgpt_auth_path_display,
-                                             &error) == CAI_OK) {
-      fprintf(stderr, "ChatGPT subscription auth: %s\n",
-              chatgpt_auth_path_display);
-    } else {
-      cai_error_cleanup(&error);
-      cai_error_init(&error);
-      fputs("ChatGPT subscription auth: default CAI auth path\n", stderr);
-    }
+    fprintf(stderr, "ChatGPT subscription auth: %s\n", auth_json);
     rc = cai_client_open(&client_config, &client, &error);
   }
   cai_agent_runtime_config_init(&runtime_config);
@@ -1081,7 +1069,6 @@ int main(int argc, char **argv) {
     logger_root->destroy(logger_root);
   }
   free(line);
-  cai_string_destroy(chatgpt_auth_path_display);
   cai_error_cleanup(&error);
   return rc == CAI_OK ? 0 : 1;
 }

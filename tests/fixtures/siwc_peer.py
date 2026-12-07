@@ -115,6 +115,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             kind, nonce = form.get("code", ":").split(":", 1)
             token["scope"] = "openid chatgpt.tokens.use.direct"
             token["id_token"] = jwt(nonce, kind)
+            if kind == "short-lived":
+                token["expires_in"] = 1
             if kind == "scope":
                 token["scope"] = "openid chatgpt.tokens.use.direct.example"
         elif form.get("grant_type") == "refresh_token" and form.get("refresh_token") == "fixture-refresh":

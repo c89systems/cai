@@ -128,6 +128,7 @@ cai_cli_pouch_retention
 cai_cli_pouch_session
 cai_cli_pouch_set_retention
 cai_cli_pouch_todo_callbacks
+cai_cli_pouch_unlock
 cai_cli_pouch_workspace_approval
 cai_cli_private_directory
 cai_cli_quota_close
@@ -149,7 +150,7 @@ cai_cli_shell_plain
 cai_cli_shell_pump
 cai_cli_shell_start
 cai_cli_siwc_credential
-cai_cli_siwc_paths
+cai_cli_siwc_host_path
 cai_cli_skills_markdown
 cai_cli_startup_next
 cai_cli_status_build
@@ -201,7 +202,9 @@ cai_cli_workspace_host_stop
 cai_cli_workspace_path
 cai_cli_agent_package_initialize
 cai_cli_agent_auth_init
+cai_cli_agent_configuration_has_login
 cai_cli_pouch_agent_initialize
+cai_cli_pouch_agent_login_lock
 cai_cli_replay_tools_close
 cai_cli_replay_tools_command_output
 cai_cli_replay_tools_follow
