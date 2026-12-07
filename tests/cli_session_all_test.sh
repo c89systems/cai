@@ -26,7 +26,7 @@ for id in "$first" "$second" "$third"; do
   awk -v id="$id" '$1 == id {found=1} END {exit !found}' "$root/global"
 done
 run -R; ok
-contains "$root/stdout" "1  $second"
+contains "$root/stdout" "1 $second"
 absent "$root/stdout" "$third"
 run -C "$root/empty" -D; ok; contains "$root/stdout" 'No sessions.'
 # --all widens the eligible listing without bypassing the open-use guard or
@@ -49,7 +49,7 @@ exports="$root/data/cai/exports/$first"
 run -C "$root/empty" -D "$first"; ok
 contains "$root/stdout" "Deleted session $first."
 [[ ! -e "$exports" && ! -e "$root/cache/cai/$first.log" ]]
-run -R; ok; contains "$root/stdout" "1  $second"; absent "$root/stdout" "$first"
+run -R; ok; contains "$root/stdout" "1 $second"; absent "$root/stdout" "$first"
 run -C "$root/empty" -D 1; bad
 contains "$root/stderr" 'was not found'
 run -D 1 --all; bad

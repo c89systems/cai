@@ -28,9 +28,9 @@ first=$(printf '/status\n/resume\n/quit\n' | "$cli" -p openai -N --utc -C "$fixt
 table_contains /dev/stdin 1 Model <<<"$first"
 table_contains /dev/stdin 1 'Reasoning effort' <<<"$first"
 [[ "$first" == *"Sessions"* ]]
-first_id=$(printf '%s\n' "$first" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
+first_id=$(printf '%s\n' "$first" | sed -n 's/^[[:space:]]*1 \([^ ]*\).*/\1/p')
 [[ -n "$first_id" ]]
-grep -Eq "^[[:space:]]*1  $first_id  [0-9]{6}Z([A-Z]{3}[0-9]{2})?  " <<<"$first"
+grep -Eq "^[[:space:]]*1 $first_id [0-9]{6}Z([A-Z]{3}[0-9]{2})? /" <<<"$first"
 [[ -f "$fixture/state/cai/pouch.key" && -f "$fixture/state/cai/pouch" ]]
 [[ ! -d "$fixture/state/cai/sessions" && ! -f "$fixture/state/cai/auth.json" ]]
 
@@ -45,36 +45,38 @@ jq -cn --argjson sequence "$sequence" \
 imported_id=$("$cli" --import "$journal" -C "$fixture/work-a")
 [[ -n "$imported_id" && "$imported_id" != "$first_id" ]]
 resumed=$(printf '/resume\n/quit\n' | "$cli" -p openai -C "$fixture/work-a")
-[[ "$resumed" == *"1  $imported_id"* && "$resumed" == *"Saved assistant answer"* ]]
+[[ "$resumed" == *"1 $imported_id"* && "$resumed" == *"Saved assistant answer"* ]]
 
 second=$(printf '/resume\n/quit\n' | "$cli" -p openai --new -C "$fixture/work-a")
-second_id=$(printf '%s\n' "$second" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
+second_id=$(printf '%s\n' "$second" | sed -n 's/^[[:space:]]*1 \([^ ]*\).*/\1/p')
 [[ -n "$second_id" && "$second_id" != "$imported_id" ]]
-[[ "$second" == *"2  $imported_id"* ]]
+[[ "$second" == *"2 $imported_id"* ]]
 selected=$(printf '/resume 2\n/quit\n' | "$cli" -p openai -C "$fixture/work-a")
 [[ "$selected" == *"Saved assistant answer"* ]]
 exact=$(printf '/quit\n' | "$cli" -p openai --resume "$imported_id" -C "$fixture/work-a")
 [[ "$exact" == *"Saved assistant answer"* ]]
 isolated=$(printf '/resume\n/quit\n' | "$cli" -p openai --new -C "$fixture/work-b")
-isolated_id=$(printf '%s\n' "$isolated" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
+isolated_id=$(printf '%s\n' "$isolated" | sed -n 's/^[[:space:]]*1 \([^ ]*\).*/\1/p')
 [[ -n "$isolated_id" ]]
 [[ "$isolated" != *"$first_id"* && "$isolated" != *"$second_id"* && "$isolated" != *"$imported_id"* ]]
 for flag in -l --list; do
   local_rows=$("$cli" "$flag" -C "$fixture/work-b")
   [[ "$local_rows" != *"$first_id"* && "$local_rows" != *"$second_id"* && "$local_rows" != *"$imported_id"* ]]
   [[ "$local_rows" == *"$isolated_id"* ]]
-  grep -Eq "^   1  $isolated_id  [0-9]{6}(Z[A-Z]{3}[0-9]{2})?  " <<<"$local_rows"
+  grep -Eq "^   1 $isolated_id [0-9]{6}(Z[A-Z]{3}[0-9]{2})? /" <<<"$local_rows"
 done
 utc_rows=$("$cli" -l --utc -C "$fixture/work-b")
-grep -Eq "^   1  $isolated_id  [0-9]{6}Z([A-Z]{3}[0-9]{2})?  " <<<"$utc_rows"
+grep -Eq "^   1 $isolated_id [0-9]{6}Z([A-Z]{3}[0-9]{2})? /" <<<"$utc_rows"
 all=$("$cli" -L -C "$fixture/work-b")
 [[ "$all" == *"$first_id"* && "$all" == *"$second_id"* && "$all" == *"$imported_id"* ]]
-grep -Eq "^$isolated_id  [0-9]{6}(Z[A-Z]{3}[0-9]{2})?  " <<<"$all"
+grep -Eq "^$isolated_id [0-9]{6}(Z[A-Z]{3}[0-9]{2})? /" <<<"$all"
+home_rows=$(HOME="$fixture/" "$cli" -L --utc -C "$fixture/work-b")
+grep -Eq "^$isolated_id [0-9]{6}Z([A-Z]{3}[0-9]{2})? ~/work-b$" <<<"$home_rows"
 [[ "$("$cli" --list-all -C "$fixture/work-b")" == "$all" ]]
 [[ "$("$cli" -L --state-dir "$fixture/another-state" -C "$fixture/work-b")" == 'No sessions.' ]]
 numbered=$("$cli" --resume -C "$fixture/work-a")
 [[ "$("$cli" -l -C "$fixture/work-a")" == "$numbered" ]]
-[[ "$numbered" == *"1  $second_id"* && "$numbered" == *"2  $imported_id"* ]]
+[[ "$numbered" == *"1 $second_id"* && "$numbered" == *"2 $imported_id"* ]]
 [[ "$numbered" != *"Sessions"* ]]
 slash_export=$(printf '/export\n/quit\n' | "$cli" -p openai -C "$fixture/work-b")
 [[ "$slash_export" == *".jsonl"* && "$slash_export" == *".md"* && "$slash_export" != *"error"* ]]
@@ -87,7 +89,7 @@ grep -q 'another directory' "$fixture/err"
 
 mkdir "$fixture/work-\`metadata\`-**literal**"
 created=$(printf '/new\n/resume\n/quit\n' | "$cli" -p openai -C "$fixture/work-\`metadata\`-**literal**")
-created_id=$(printf '%s\n' "$created" | sed -n 's/^[[:space:]]*1  \([^ ]*\).*/\1/p')
+created_id=$(printf '%s\n' "$created" | sed -n 's/^[[:space:]]*1 \([^ ]*\).*/\1/p')
 [[ -n "$created_id" ]]
 if [[ "$created" != *"New session"* || "$created" != *"ID: $created_id"* ]]; then
   printf 'Missing confirmation for new session %s\n' "$created_id" >&2

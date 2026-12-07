@@ -50,12 +50,14 @@ static void session_row_columns(void) {
          CAI_DTG_OK);
   for (i = 0U; i < 100U; ++i) {
     strcpy(sessions[i].id, "session-id");
-    strcpy(sessions[i].workspace, "/project");
+    strcpy(sessions[i].workspace, "/home/fixture/project");
     strcpy(sessions[i].first_prompt, "Saved prompt");
     sessions[i].commit_ns = (unsigned long long)now * 1000000000ULL;
   }
   sessions[0].commit_ns = 946684800000000000ULL;
   sessions[1].commit_ns = 0U;
+  strcpy(sessions[0].workspace, "/home/fixture");
+  strcpy(sessions[2].workspace, "/home/fixture-other");
   for (listing = 0U; listing < sizeof(counts) / sizeof(counts[0]); ++listing) {
     char *text = NULL, *line;
     size_t length = 0U;
@@ -63,19 +65,22 @@ static void session_row_columns(void) {
     FILE *file = open_memstream(&text, &length);
     assert(file != NULL && cai_sink_file(file, 0, &sink, NULL) == CAI_OK);
     assert(cai_cli_sessions_print(sink, sessions, counts[listing], 1, 80, 1,
-                                  NULL) == CAI_OK);
+                                  "/home/fixture/", NULL) == CAI_OK);
     cai_sink_close(sink);
     assert(fclose(file) == 0);
     line = text;
     for (i = 0U; i < counts[listing]; ++i) {
       char *end = strchr(line, '\n');
       const char *stamp = i == 0U ? "010000ZJAN00" : i == 1U ? "-" : recent;
+      const char *directory = i == 0U   ? " ~ Saved prompt"
+                              : i == 2U ? " /home/fixture-other Saved prompt"
+                                        : " ~/project Saved prompt";
       assert(end != NULL && end - line <= 80);
       *end = '\0';
       assert(strtoul(line, NULL, 10) == i + 1U);
-      assert(strstr(line, "session-id") == line + 6U);
-      assert(strncmp(line + 18U, stamp, strlen(stamp)) == 0);
-      assert(strstr(line, "/project  Saved prompt") == line + 33U);
+      assert(strstr(line, "session-id") == line + 5U);
+      assert(strncmp(line + 16U, stamp, strlen(stamp)) == 0);
+      assert(strcmp(line + 16U + strlen(stamp), directory) == 0);
       line = end + 1;
     }
     assert(*line == '\0');

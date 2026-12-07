@@ -397,7 +397,9 @@ static int dispatch(utility_run *u) {
                                   !(u->options.list_all || u->options.all ||
                                     u->options.delete_list),
                                   mdf_terminal_width(STDOUT_FILENO, 80),
-                                  u->options.utc, &u->error);
+                                  u->options.utc,
+                                  cai_environment_get(u->environment, "HOME"),
+                                  &u->error);
     if (rc == CAI_OK && (u->options.list || u->options.list_all))
       rc = cai_cli_network_registry_print(
           &u->pouch, &u->options, u->options.list_all ? NULL : u->workspace,

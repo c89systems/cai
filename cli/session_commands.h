@@ -16,7 +16,8 @@ int cai_cli_session_select(cai_cli_pouch *pouch, const char *workspace,
  * Width is measured in terminal cells. */
 int cai_cli_sessions_print(cai_sink *destination,
                            const cai_cli_session *sessions, size_t count,
-                           int numbered, int width, int utc, cai_error *error);
+                           int numbered, int width, int utc, const char *home,
+                           cai_error *error);
 /* One literal history row, clipped by display cells including its number. */
 void cai_cli_history_row(char *out, size_t capacity,
                          const cai_agent_history_entry *entry, int width);

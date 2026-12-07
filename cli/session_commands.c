@@ -182,6 +182,7 @@ void cai_cli_history_row(char *out, size_t capacity,
 
 /** Per-invocation scratch belongs to the heap, including callback reentry. */
 typedef struct cai_cli_sessions_print_scratch {
+  char home_relative[PATH_MAX + 1U];
   char directory[PATH_MAX];
   char prompt[2048];
   char line[PATH_MAX + 2304];
@@ -189,12 +190,11 @@ typedef struct cai_cli_sessions_print_scratch {
 } cai_cli_sessions_print_scratch;
 static int cai_cli_sessions_print_with_scratch(
     cai_sink *destination, const cai_cli_session *sessions, size_t count,
-    int numbered, int width, int utc, cai_error *error,
+    int numbered, int width, int utc, const char *home, cai_error *error,
     cai_cli_sessions_print_scratch *scratch) {
-  /* DDHHMM plus a one- or two-character zone, MMM and YY. */
-  const int stamp_width = 13;
   const time_t now = time(NULL);
-  size_t i;
+  char *canonical_home = NULL;
+  size_t i, home_length = 0U;
   char number[32];
   int number_width = 4;
   int dir_width;
@@ -213,8 +213,18 @@ static int cai_cli_sessions_print_with_scratch(
     if (digits > number_width)
       number_width = digits;
   }
+  if (home != NULL && home[0] == '/') {
+    canonical_home = realpath(home, NULL);
+    if (canonical_home != NULL)
+      home = canonical_home;
+    home_length = strlen(home);
+    while (home_length > 0U && home[home_length - 1U] == '/')
+      --home_length;
+  } else
+    home = NULL;
   locale = row_locale();
   for (i = 0U; i < count; i++) {
+    const char *directory = sessions[i].workspace;
     unsigned long long ns = sessions[i].commit_ns;
     unsigned long long seconds = ns / 1000000000ULL;
     time_t when = (time_t)seconds;
@@ -225,23 +235,33 @@ static int cai_cli_sessions_print_with_scratch(
       previous = uselocale(locale);
     number[0] = '\0';
     if (numbered)
-      snprintf(number, sizeof(number), "%*lu  ", number_width,
+      snprintf(number, sizeof(number), "%*lu ", number_width,
                (unsigned long)(i + 1U));
     prefix_width =
-        (int)(strlen(number) + strlen(sessions[i].id)) + stamp_width + 6;
+        (int)(strlen(number) + strlen(sessions[i].id) + strlen(stamp)) + 3;
+    if (home != NULL && strncmp(directory, home, home_length) == 0 &&
+        (directory[home_length] == '/' || directory[home_length] == '\0')) {
+      const char *suffix = directory + home_length;
+      if (strcmp(suffix, "/") == 0)
+        ++suffix;
+      snprintf(scratch->home_relative, sizeof(scratch->home_relative), "~%s",
+               suffix);
+      directory = scratch->home_relative;
+    }
     dir_width = width > prefix_width ? (width - prefix_width) / 2 : 0;
     if (dir_width > 32)
       dir_width = 32;
-    row_field(scratch->directory, sizeof(scratch->directory),
-              sessions[i].workspace, dir_width);
+    row_field(scratch->directory, sizeof(scratch->directory), directory,
+              dir_width);
     /* A conservative directory allocation keeps a prompt column on every row.
      */
     prompt_width = width - prefix_width - row_cells(scratch->directory);
     row_field(scratch->prompt, sizeof(scratch->prompt),
               sessions[i].first_prompt, prompt_width);
-    snprintf(scratch->line, sizeof(scratch->line), "%s%s  %-*s  %s  %s", number,
-             sessions[i].id, stamp_width, stamp, scratch->directory,
-             scratch->prompt);
+    snprintf(scratch->line, sizeof(scratch->line), "%s%s %s%s%s%s%s", number,
+             sessions[i].id, stamp,
+             scratch->directory[0] != '\0' ? " " : "", scratch->directory,
+             scratch->prompt[0] != '\0' ? " " : "", scratch->prompt);
     row_field(scratch->clipped, sizeof(scratch->clipped), scratch->line, width);
     if (locale != (locale_t)0)
       (void)uselocale(previous);
@@ -254,12 +274,14 @@ static int cai_cli_sessions_print_with_scratch(
   }
   if (locale != (locale_t)0)
     freelocale(locale);
+  free(canonical_home);
   return rc;
 }
 
 int cai_cli_sessions_print(cai_sink *destination,
                            const cai_cli_session *sessions, size_t count,
-                           int numbered, int width, int utc, cai_error *error) {
+                           int numbered, int width, int utc, const char *home,
+                           cai_error *error) {
   cai_cli_sessions_print_scratch *scratch =
       (cai_cli_sessions_print_scratch *)calloc(1U, sizeof(*scratch));
   int rc;
@@ -267,7 +289,7 @@ int cai_cli_sessions_print(cai_sink *destination,
     return cai_cli_error(error, CAI_ERR_NOMEM,
                          "allocate cai_cli_sessions_print scratch");
   rc = cai_cli_sessions_print_with_scratch(
-      destination, sessions, count, numbered, width, utc, error, scratch);
+      destination, sessions, count, numbered, width, utc, home, error, scratch);
   free(scratch);
   return rc;
 }
