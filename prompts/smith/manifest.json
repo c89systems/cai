@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "preset": "smith",
-  "rendered_asset_version": "smith-7",
+  "rendered_asset_version": "smith-8",
   "identity_placeholder": "{{agent_identity}}",
   "upstream": {
     "project": "openai/codex",
@@ -27,7 +27,7 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-5.6-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-5.6-terra.model_messages.instructions_template",
         "sha256": "a91357a1cd2727a0be06d461248d6e3a7274746e38108f548a3adf2cc2430415"
       },
@@ -43,7 +43,7 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-6-luna-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-6-luna.model_messages.instructions_template",
         "sha256": "e52174f354e3970ad8de5935fff8d04ddf2890a35659283d163befb56490198c"
       },
@@ -59,7 +59,7 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-6-sol-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-6-sol.model_messages.instructions_template",
         "sha256": "a8567d97e0fb03f19942650430e0905fd2e092f102e8d98c03fc1b89995619c2"
       },
@@ -75,7 +75,7 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-6.1-sol-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-6.1-sol.model_messages.instructions_template",
         "sha256": "d12e6dbdfd4a4ddb26a1f6048b69a32b8b32f74e4add9791d1dff7f4cac0b032"
       },
@@ -92,7 +92,7 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-6-astra-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-6-astra.model_messages.instructions_template",
         "sha256": "4ddce5803b638f01342f657002289d1307634c677df840eeefdd4bc5b451276d"
       },
@@ -109,13 +109,29 @@
       ],
       "source": {
         "asset": "prompts/smith/gpt-6.2-codex.md",
-        "revision": "3cae922e10d2263c5207a28175768688c7d1fb6e",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
         "selector": "codex-rs/models-manager/models.json#gpt-6.2-sol.model_messages.instructions_template",
         "sha256": "aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623"
       },
       "template": {
         "asset": "prompts/smith/gpt-6.2-codex-smith-template.md",
         "sha256": "50dc94c800079de8d15d0826e0f50701dc629d3b3c2c40703737b721e59a7d68"
+      }
+    },
+    {
+      "name": "gpt-6.3-astra",
+      "models": [
+        "gpt-6.3-astra"
+      ],
+      "source": {
+        "asset": "prompts/smith/gpt-6.3-astra-codex.md",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
+        "selector": "codex-rs/models-manager/models.json#gpt-6.3-astra.model_messages.instructions_template",
+        "sha256": "6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655"
+      },
+      "template": {
+        "asset": "prompts/smith/gpt-6.3-astra-codex-smith-template.md",
+        "sha256": "2d7ea02c17c4df511da907700f29b63c1e0fc646bd1b2e13c343acbd719bf992"
       }
     }
   ],

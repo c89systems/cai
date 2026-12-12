@@ -215,6 +215,7 @@ typedef struct cai_session_impl {
   /** Successful definition selection; instruction bytes live in ordered
    * activation records, rather than being copied into every commit. */
   cai_session_binding binding;
+  time_t persistent_anchor;
   cai_agent *agent;
   char *previous_response_id;
   char *conversation_id;

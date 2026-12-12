@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "cai_input_queue_codec.h"
 #include "cai_internal.h"
 #include "cai_plugins_internal.h"
@@ -6049,6 +6050,7 @@ int cai_session_run(cai_session *session, cai_response **out,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "session has no pending input");
   }
+  CAI_SESSION_IMPL(session)->persistent_anchor = 0;
   params = NULL;
   memset(&pending_items, 0, sizeof(pending_items));
   has_pending_items = 0;
@@ -6195,6 +6197,65 @@ static int cai_capture_tool_error_output(cai_tool_output_capture *capture,
   return rc;
 }
 
+/* Adapt Codex persistent_instructions for Smith. Rebuild from the captured
+ * base so effort changes never leave stale guidance in the next request. */
+static int cai_session_request_instructions(cai_session *session,
+                                            cai_response_create_params *params,
+                                            cai_error *error) {
+  static const char guidance[] =
+      "\n\n<persistent_mode>\n"
+      "Follow all active user "
+      "requests through to verified outcomes. Reassess assumptions, test "
+      "failure cases and act on useful follow-up work within scope. Before "
+      "finishing, consider what you would do if asked to keep going. Do it "
+      "when it would materially improve the result. Avoid unrelated work. "
+      "Follow long-running operations to completion. Report milestones while "
+      "work continues. Respect user deadlines, permissions and stop requests. "
+      "Stop when finished or genuinely blocked.";
+  static const char end[] = "\n</persistent_mode>";
+  cai_agent_impl *agent = CAI_SESSION_AGENT_IMPL(session);
+  const char *base = agent->developer_instructions;
+  char timing[256] = "";
+  char *text;
+  size_t length;
+  if (agent->smith_prompt_prefix_length == 0U || base == NULL ||
+      agent->reasoning_effort == NULL ||
+      strcmp(agent->reasoning_effort, CAI_REASONING_EFFORT_PERSISTENT) != 0)
+    return params->set_instructions(params, base, error);
+
+  /* OpenAI Responses supplies its own deadline. Codex clients supply Astra's
+   * rolling 24-hour guidance, renewed at the next step after 12 hours. */
+  if (cai_client_request_profile(agent->client) == CAI_REQUEST_CODEX &&
+      strcmp(agent->model, "gpt-6.3-astra") == 0) {
+    time_t now = time(NULL);
+    time_t *anchor = &CAI_SESSION_IMPL(session)->persistent_anchor;
+    time_t deadline;
+    struct tm utc;
+    char current[32], cutoff[32];
+    if (now == (time_t)-1 || gmtime_r(&now, &utc) == NULL ||
+        !strftime(current, sizeof(current), "%Y-%m-%dT%H:%M:%SZ", &utc))
+      return cai_set_error(error, CAI_ERR_INVALID, "cannot read current time");
+    if (*anchor == 0 || now < *anchor || difftime(now, *anchor) >= 43200)
+      *anchor = now;
+    deadline = (time_t)((long long)*anchor + 86400LL);
+    if (deadline <= *anchor || gmtime_r(&deadline, &utc) == NULL ||
+        !strftime(cutoff, sizeof(cutoff), "%Y-%m-%dT%H:%M:%SZ", &utc))
+      return cai_set_error(error, CAI_ERR_INVALID, "invalid persistent deadline");
+    snprintf(timing, sizeof(timing),
+             "\nCurrent time is %s. The task deadline is %s. The 24-hour "
+             "window refreshes every 12 hours while work continues. Do not "
+             "wait out unused time.", current, cutoff);
+  }
+  length = strlen(base) + sizeof(guidance) - 1U + strlen(timing) + sizeof(end);
+  text = (char *)cai_alloc(&params->allocator, length);
+  if (text == NULL)
+    return cai_set_error(error, CAI_ERR_NOMEM, "allocate persistent instructions");
+  snprintf(text, length, "%s%s%s%s", base, guidance, timing, end);
+  cai_free_mem(&params->allocator, params->instructions);
+  params->instructions = text;
+  return CAI_OK;
+}
+
 static int
 cai_session_init_response_params_mode(cai_session *session, int diagnostic,
                                       cai_response_create_params **out,
@@ -6222,8 +6283,7 @@ cai_session_init_response_params_mode(cai_session *session, int diagnostic,
   }
   if (rc == CAI_OK && !diagnostic &&
       CAI_SESSION_AGENT_IMPL(session)->developer_instructions != NULL) {
-    rc = params->set_instructions(
-        params, CAI_SESSION_AGENT_IMPL(session)->developer_instructions, error);
+    rc = cai_session_request_instructions(session, params, error);
   }
   if (rc == CAI_OK &&
       CAI_SESSION_AGENT_IMPL(session)->prompt_cache_key != NULL) {
@@ -6376,7 +6436,7 @@ cai_session_refresh_request_settings(cai_session *session,
   if (rc == CAI_OK)
     rc = params->set_model(params, agent->model, error);
   if (rc == CAI_OK)
-    rc = params->set_instructions(params, agent->developer_instructions, error);
+    rc = cai_session_request_instructions(session, params, error);
   if (rc == CAI_OK)
     rc = params->set_reasoning(params, agent->reasoning_effort,
                                agent->reasoning_summary, error);
@@ -6938,6 +6998,7 @@ static int cai_session_stream_once(cai_session *session,
                          "session and at least one stream sink or callback are "
                          "required");
   }
+  CAI_SESSION_IMPL(session)->persistent_anchor = 0;
   effective_sinks = *sinks;
   capture_stream = tool_calls != NULL ||
                    CAI_SESSION_AGENT_IMPL(session)->session_continuity ==
@@ -7388,6 +7449,7 @@ int cai_session_open_text_source(cai_session *session, cai_source **out,
     return cai_set_error(error, CAI_ERR_INVALID,
                          "local history capture is not supported for sources");
   }
+  CAI_SESSION_IMPL(session)->persistent_anchor = 0;
   params = NULL;
   memset(&pending_items, 0, sizeof(pending_items));
   has_pending_items = 0;

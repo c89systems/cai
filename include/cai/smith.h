@@ -22,7 +22,7 @@ extern "C" {
 /** Smith's default visible identity. */
 #define CAI_SMITH_DEFAULT_IDENTITY "Cai Smith"
 /** Version of the developer-instruction asset rendered by this preset. */
-#define CAI_SMITH_PROMPT_VERSION "smith-7"
+#define CAI_SMITH_PROMPT_VERSION "smith-8"
 
 /** Nonzero for a readable agent identity: ASCII alphanumerics, spaces and
  * ._-(), with at least one alphanumeric and single spaces between words

@@ -106,12 +106,22 @@ base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" --no-terminal --no-
 terminal_start -N; send '/model\r'; expect future-account-only-model; expect catalog-model-69; expect gpt-6.1-sol
 absent "$term/text" 'Showing 50'
 catalog='{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"low"},{"effort":"persistent"}]}]}'
-settings_plan '["ASTRA DONE"]'
+settings_plan '[{"tool":"read_file","arguments":{"path":"data.txt"}},"ASTRA DONE","NORMAL DONE"]'
 send '/model gpt-6.3-astra\r'; expect 'Model changed to gpt-6.3-astra'
 send '/reasoning\r'; expect persistent
 send '/reasoning persistent\r'; expect 'Reasoning effort changed to persistent'
 prompt 'Astra request' 'ASTRA DONE'
 tail -1 "$root/peer/requests.jsonl" >"$root/request"
 json "$root/request" '.model == "gpt-6.3-astra" and .reasoning.effort == "disabled" and (.reasoning | has("experimental") | not)'
+tail -2 "$root/peer/requests.jsonl" | jq -se 'length == 2 and
+  all(.[]; .instructions | contains("Avoid invented compound labels") and
+    (split("<persistent_mode>") | length == 2)) and
+  ([.[].instructions | capture("Current time is (?<start>[^.]+). The task deadline is (?<end>[^.]+)")] |
+    length == 2 and (map(.end) | unique | length == 1) and
+    ((.[0].end | fromdateiso8601) - (.[0].start | fromdateiso8601) == 86400))' >/dev/null
+send '/reasoning low\r'; expect 'Reasoning effort changed to low'
+prompt 'Normal request' 'NORMAL DONE'
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+json "$root/request" '.reasoning.effort == "low" and (.instructions | contains("<persistent_mode>") | not)'
 terminal_close
 contains "$root/peer/gets" 'client_version=0.170.0'

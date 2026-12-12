@@ -6,6 +6,9 @@ run --dump-system-prompts "$root/catalog/deep" --identity 'Prompt Tester'; ok
 contains "$root/catalog/deep/gpt-6.1-sol.md" 'You are Prompt Tester'
 contains "$root/catalog/deep/gpt-6.2.md" 'You are Prompt Tester'
 contains "$root/catalog/deep/gpt-6.2.md" 'Frontend Design Guidance'
+contains "$root/catalog/deep/gpt-6.3-astra.md" "You are Prompt Tester"
+contains "$root/catalog/deep/gpt-6.3-astra.md" "Avoid invented compound labels"
+absent "$root/catalog/deep/gpt-6.3-astra.md" "<persistent_mode>"
 contains "$root/catalog/deep/reviewer.md" 'You are Prompt Tester'
 [[ ! -e "$root/catalog/deep/agent-builder.md" ]]
 absent "$root/catalog/deep/gpt-6.1-sol.md" '{{agent_identity}}'
