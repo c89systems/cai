@@ -12,6 +12,12 @@ instructions and enabled capabilities. Model selection and the stored agent can
 change the effective instructions. [Stored agents](stored-agents.md) ·
 [Skills](skills.md) · [Tools](tools.md)
 
+Smith uses pinned Codex instructions for recognized models, including their
+`openai/` aliases. Other models receive a generic coding prompt adapted from
+Codex for CAI. It preserves the configured identity and avoids assuming a model
+family. Inspect it as `generic.md` in the output of `cai --dump-system-prompts`.
+Explicit developer instructions take precedence.
+
 ## Goals and settings
 
 A goal is session state for continuing work across turns. The host or agent can

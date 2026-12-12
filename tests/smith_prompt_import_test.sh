@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/output/scripts" "$scratch/output/prompts/smith" \
   "$scratch/codex/codex-rs/models-manager"
 cp "$source_root/scripts/import_smith_prompts.sh" "$scratch/output/scripts/"
-cp "$source_root/prompts/smith/manifest.json" "$scratch/output/prompts/smith/"
+cp "$source_root/prompts/smith/"{manifest.json,generic-codex.md,generic-smith-template.md} "$scratch/output/prompts/smith/"
 catalog="$scratch/codex/codex-rs/models-manager/models.json"
 printf '%s\n' '{"models":[]}' >"$catalog"
 while IFS= read -r profile; do
@@ -29,7 +29,7 @@ commit_catalog
 importer="$scratch/output/scripts/import_smith_prompts.sh"
 bash "$importer" "$scratch/codex"
 revision=$(git -C "$scratch/codex" rev-parse HEAD)
-jq -e --arg revision "$revision" 'all(.profiles[]; .source.revision == $revision)' \
+jq -e --arg revision "$revision" 'all(.profiles[] | select(.models | length > 0); .source.revision == $revision)' \
   "$scratch/output/prompts/smith/manifest.json" >/dev/null
 while IFS= read -r asset; do
   cmp "$source_root/$asset" "$scratch/output/$asset"

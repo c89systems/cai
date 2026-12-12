@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "preset": "smith",
-  "rendered_asset_version": "smith-8",
+  "rendered_asset_version": "smith-9",
   "identity_placeholder": "{{agent_identity}}",
   "upstream": {
     "project": "openai/codex",
@@ -14,7 +14,8 @@
   },
   "rendering": {
     "identity_replacement": "The identity phrases 'You are Codex' and 'As Codex' become '{{agent_identity}}'.",
-    "overlay": "CAI appends a narrow capability overlay through {{agent_tools}}."
+    "overlay": "CAI appends a narrow capability overlay through {{agent_tools}}.",
+    "fallback": "The generic template adapts the pinned Codex CLI prompt by hand for Smith. Review it separately from model catalog imports."
   },
   "profiles": [
     {
@@ -133,7 +134,21 @@
         "asset": "prompts/smith/gpt-6.3-astra-codex-smith-template.md",
         "sha256": "2d7ea02c17c4df511da907700f29b63c1e0fc646bd1b2e13c343acbd719bf992"
       }
+    },
+    {
+      "name": "generic",
+      "models": [],
+      "source": {
+        "asset": "prompts/smith/generic-codex.md",
+        "sha256": "ac8ae107a0d72fe3476b430afb161ea4e67da2e446d778aefc44828160559807",
+        "revision": "640a5d9e2442628656617620ff45059c2c2aacc2",
+        "selector": "codex-rs/models-manager/prompt.md"
+      },
+      "template": {
+        "asset": "prompts/smith/generic-smith-template.md",
+        "sha256": "660930014a43708cb5af669537c5eae0c1f433aae490f808a46d9553ea72e354"
+      }
     }
   ],
-  "fallback_profile": "gpt-5.6"
+  "fallback_profile": "generic"
 }

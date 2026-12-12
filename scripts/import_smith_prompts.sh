@@ -63,7 +63,8 @@ for group in "${groups[@]}"; do
       template:{asset:("prompts/smith/"+$name+"-codex-smith-template.md"),sha256:$template_hash}}]')
 done
 jq --argjson profiles "$profiles" '
-  del(.template,.equivalent_models,.upstream.base) |
-  .profiles = $profiles | .fallback_profile = "gpt-5.6"' \
+  # The hand-adapted fallback is pinned independently of the model catalog.
+  .fallback_profile as $fallback |
+  .profiles = $profiles + [.profiles[] | select(.name == $fallback)]' \
   "$assets/manifest.json" >"$assets/manifest.json.tmp"
 mv "$assets/manifest.json.tmp" "$assets/manifest.json"

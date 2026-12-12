@@ -88,6 +88,16 @@ selection() {
   send '/model unknown-model\r'; expect 'Model changed to unknown-model'
   send '/reasoning\r'; expect 'Model-specific reasoning choices are unavailable'
   send '/reasoning high\r'; expect 'Reasoning effort changed to high'
+  settings_plan '["GENERIC DONE","KNOWN DONE"]'
+  prompt 'check fallback' 'GENERIC DONE'
+  tail -1 "$root/peer/requests.jsonl" >"$root/request"
+  contains "$root/request" 'a coding agent working with the user'
+  contains "$root/request" 'CAI has no functions.exec orchestration'
+  absent "$root/request" 'an agent based on GPT'
+  send '/model gpt-6-luna medium\r'; expect 'Model changed to gpt-6-luna'
+  prompt 'switch back' 'KNOWN DONE'
+  selection gpt-6-luna medium
+  absent "$root/request" 'a coding agent working with the user'
   terminal_close
   base=("$cli" -p openrouter --no-terminal --no-image-generation -C "$work")
   terminal_start -N

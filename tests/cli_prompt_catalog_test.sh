@@ -9,6 +9,9 @@ contains "$root/catalog/deep/gpt-6.2.md" 'Frontend Design Guidance'
 contains "$root/catalog/deep/gpt-6.3-astra.md" "You are Prompt Tester"
 contains "$root/catalog/deep/gpt-6.3-astra.md" "Avoid invented compound labels"
 absent "$root/catalog/deep/gpt-6.3-astra.md" "<persistent_mode>"
+contains "$root/catalog/deep/generic.md" 'You are Prompt Tester, a coding agent'
+absent "$root/catalog/deep/generic.md" 'GPT-'
+absent "$root/catalog/deep/generic.md" 'Codex CLI'
 contains "$root/catalog/deep/reviewer.md" 'You are Prompt Tester'
 [[ ! -e "$root/catalog/deep/agent-builder.md" ]]
 absent "$root/catalog/deep/gpt-6.1-sol.md" '{{agent_identity}}'

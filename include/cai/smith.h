@@ -22,7 +22,7 @@ extern "C" {
 /** Smith's default visible identity. */
 #define CAI_SMITH_DEFAULT_IDENTITY "Cai Smith"
 /** Version of the developer-instruction asset rendered by this preset. */
-#define CAI_SMITH_PROMPT_VERSION "smith-8"
+#define CAI_SMITH_PROMPT_VERSION "smith-9"
 
 /** Nonzero for a readable agent identity: ASCII alphanumerics, spaces and
  * ._-(), with at least one alphanumeric and single spaces between words
@@ -103,7 +103,7 @@ typedef struct cai_agent_preset {
    * {{agent_identity}} is substituted with the selected identity. NULL is
    * reserved for Smith's built-in model-specific template catalog. Known
    * model identifiers select their pinned Codex instructions; unknown models
-   * use the documented GPT-5.6 fallback. Custom templates remain authoritative.
+   * use the generic Smith instructions. Custom templates remain authoritative.
    */
   const char *developer_instructions;
   /**

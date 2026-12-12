@@ -26463,6 +26463,7 @@ static void test_smith_model_prompts(test_state *state) {
     GPT_6_ASTRA,
     GPT_6_2,
     GPT_6_3_ASTRA,
+    GENERIC,
     PROFILE_COUNT
   };
   static const struct {
@@ -26477,7 +26478,10 @@ static void test_smith_model_prompts(test_state *state) {
       {"openai/gpt-6.3-astra", GPT_6_3_ASTRA},
       {"gpt-6.2-sol", GPT_6_2},           {"gpt-6.2-astra", GPT_6_2},
       {"openai/gpt-6.2-astra", GPT_6_2},  {"openai/gpt-6-luna", GPT_6_LUNA},
-      {"zai-org/GLM-5.3-Flash", GPT_5_6}, {"gpt-6-unrecognized", GPT_5_6}};
+      {"zai-org/GLM-5.3-Flash", GENERIC},
+      {"gpt-6-unrecognized", GENERIC},
+      {"other/gpt-6.3-astra", GENERIC},
+      {"local-model", GENERIC}};
   cai_client_config client_config;
   cai_smith_config config;
   cai_agent_preset preset;
@@ -26529,7 +26533,8 @@ static void test_smith_model_prompts(test_state *state) {
     impl = CAI_AGENT_IMPL(agent);
     expect_instruction_projection(state, &preset, &config, agent);
     expect_substr(state, "smith_model_identity", impl->developer_instructions,
-                  profile == GPT_5_6 ? "Model Agent, an agent based on GPT-5."
+                  profile == GENERIC ? "Model Agent, a coding agent"
+                  : profile == GPT_5_6 ? "Model Agent, an agent based on GPT-5."
                                      : "Model Agent, an agent based on GPT-6.");
     expect_substr(state, "smith_model_policy", impl->developer_instructions,
                   "Repository prompt sentinel.");
