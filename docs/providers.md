@@ -77,8 +77,9 @@ Use `/reasoning` to check the selected model’s advertised levels. Select
 `/reasoning low` or another supported level.
 
 Smith adds follow-through and verification guidance while persistent mode
-is active. On the ChatGPT backend, GPT-6.3 Astra receives a 24-hour deadline
-that refreshes on the next step after 12 hours. OpenAI Responses uses the
+is active. With `chatgpt` and `siwc`, Smith provides a local `curr_time` function
+that returns UTC. GPT-6.3 Astra receives a 24-hour deadline that refreshes on
+the next step after 12 hours. API-key OpenAI Responses requests use the
 [provider’s hosted clock and deadline](https://developers.openai.com/api/docs/guides/persistent-reasoning).
 Provider availability varies. This setting does not create a `/goal`,
 schedule work, or change tool permissions.

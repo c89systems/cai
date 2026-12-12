@@ -3859,10 +3859,10 @@ static int cai_response_create_params_build_tools_json(
   tools = (struct cai_function_tool *)params->tools.items;
   if (add_clock && status == LONEJSON_STATUS_OK) {
     static const char clock_tool[] = "{\"type\":\"clock\"}";
-    for (i = 0U; !siwc && i < params->tools.count; i++)
+    for (i = 0U; i < params->tools.count; i++)
       if (tools[i].is_raw && cai_request_hosted_tool(tools[i].raw_json, 1))
         break;
-    if (siwc || i == params->tools.count)
+    if (i == params->tools.count)
       status = writer.json_value_buffer(&writer, clock_tool,
                                         sizeof(clock_tool) - 1U, &json_error);
   }
@@ -4269,10 +4269,10 @@ static int cai_response_request_state_prepare(
   state->doc.reasoning.effort = params->reasoning_effort;
   if (params->reasoning_effort != NULL &&
       strcmp(params->reasoning_effort, CAI_REASONING_EFFORT_PERSISTENT) == 0) {
-    if (options == CAI_REQUEST_CODEX) {
+    if (options == CAI_REQUEST_CODEX || siwc) {
       /* Codex names the persistent selection "disabled" on the wire. */
       state->doc.reasoning.effort = "disabled";
-    } else if (options == CAI_REQUEST_OPENAI || siwc) {
+    } else if (options == CAI_REQUEST_OPENAI) {
       static const char deadline[] = "{\"persistent\":{\"deadline\":\"24h\"}}";
       lonejson_json_value *experimental = &state->doc.reasoning.experimental;
       lonejson_error_init(&json_error);

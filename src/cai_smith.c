@@ -1176,6 +1176,25 @@ int cai_agent_preset_write_instructions(const cai_agent_preset *preset,
   return rc;
 }
 
+/* ChatGPT and SIWC use ordinary local functions for time queries. */
+static int cai_smith_current_time(void *context, const char *arguments,
+                                  cai_sink *output, cai_error *error) {
+  time_t now;
+  struct tm utc;
+  char json[64];
+  size_t length;
+  (void)context;
+  (void)arguments;
+  now = time(NULL);
+  if (now == (time_t)-1 || gmtime_r(&now, &utc) == NULL)
+    return cai_set_error(error, CAI_ERR_INVALID, "cannot read current time");
+  length = strftime(json, sizeof(json),
+                    "{\"current_time\":\"%Y-%m-%d %H:%M:%S UTC\"}", &utc);
+  if (length == 0U)
+    return cai_set_error(error, CAI_ERR_INVALID, "cannot format current time");
+  return cai_sink_write(output, json, length, error);
+}
+
 int cai_client_new_preset_agent(cai_client *client,
                                 const cai_agent_preset *preset,
                                 const cai_agent_preset_config *config,
@@ -1267,6 +1286,15 @@ int cai_client_new_preset_agent(cai_client *client,
   CAI_AGENT_IMPL(*out)->instruction_status = instruction_status;
   CAI_AGENT_IMPL(*out)->smith_prompt_prefix_length = prompt_prefix_length;
   CAI_AGENT_IMPL(*out)->smith_prompt_capabilities = tool_capabilities;
+  if (strcmp(preset->name, CAI_SMITH_PRESET) == 0 &&
+      cai_client_uses_local_clock(client)) {
+    rc = cai_agent_register_raw_tool(
+        *out, "curr_time", "Return the current time in UTC.",
+        "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}",
+        1, cai_smith_current_time, NULL, error);
+    if (rc != CAI_OK)
+      goto agent_tools_finished;
+  }
   if (!config->disable_terminal &&
       (preset->tool_capabilities & CAI_AGENT_PRESET_TOOL_TERMINAL) != 0UL) {
     memset(&terminal_config, 0, sizeof(terminal_config));

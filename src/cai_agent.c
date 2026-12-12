@@ -6225,7 +6225,7 @@ static int cai_session_request_instructions(cai_session *session,
 
   /* OpenAI Responses supplies its own deadline. Codex clients supply Astra's
    * rolling 24-hour guidance, renewed at the next step after 12 hours. */
-  if (cai_client_request_profile(agent->client) == CAI_REQUEST_CODEX &&
+  if (cai_client_uses_local_clock(agent->client) &&
       strcmp(agent->model, "gpt-6.3-astra") == 0) {
     time_t now = time(NULL);
     time_t *anchor = &CAI_SESSION_IMPL(session)->persistent_anchor;
@@ -6243,7 +6243,7 @@ static int cai_session_request_instructions(cai_session *session,
       return cai_set_error(error, CAI_ERR_INVALID, "invalid persistent deadline");
     snprintf(timing, sizeof(timing),
              "\nCurrent time is %s. The task deadline is %s. The 24-hour "
-             "window refreshes every 12 hours while work continues. Do not "
+             "window refreshes every 12 hours. Use curr_time to check UTC. Do not "
              "wait out unused time.", current, cutoff);
   }
   length = strlen(base) + sizeof(guidance) - 1U + strlen(timing) + sizeof(end);

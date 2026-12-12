@@ -567,6 +567,7 @@ enum {
   CAI_REQUEST_COMPATIBLE
 };
 int cai_client_request_profile(const cai_client *client);
+int cai_client_uses_local_clock(const cai_client *client);
 int cai_response_request_upload_open(
     const cai_response_create_params *params, int stream, int default_has_store,
     int default_store, int options, const char *event_type,

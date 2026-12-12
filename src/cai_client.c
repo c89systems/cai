@@ -471,6 +471,11 @@ int cai_client_request_profile(const cai_client *client) {
                                                        : CAI_REQUEST_COMPATIBLE;
 }
 
+int cai_client_uses_local_clock(const cai_client *client) {
+  int profile = cai_client_request_profile(client);
+  return profile == CAI_REQUEST_CODEX || profile == CAI_REQUEST_SIWC;
+}
+
 int cai_client_uses_siwc(const cai_client *client) {
   const cai_client_impl *impl = client != NULL ? CAI_CLIENT_IMPL(client) : NULL;
   return impl != NULL && impl->metadata_provider != NULL &&

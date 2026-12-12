@@ -227,13 +227,19 @@ CAI_AGENTS_STORE=incoming run --use receiver --import-login - --yes <"$root/siwc
 CAI_AGENTS_STORE=default run --agents-store incoming --use receiver --import-login "$root/siwc.pem" --yes; ok
 run --agents-store incoming --use receiver --provider siwc -Nni 'use imported login'; ok
 contains "$root/stdout" 'SIWC OK'
-run --use coder -r persistent -Nni 'source login remains usable'; ok
+touch "$root/ask-clock"
+run --use coder -m gpt-6.3-astra -r persistent -Nni 'source login remains usable'; ok
+rm "$root/ask-clock"
 contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 4' "$root/grants.jsonl" >/dev/null
-jq -se '.[-1].body | .reasoning.experimental.persistent.deadline == "24h"
-  and (.reasoning | has("effort") | not)
-  and ([.tools[] | select(.type == "clock")] | length) == 1' "$root/responses.jsonl" >/dev/null
-jq -se 'length == 6 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
+jq -se 'length == 7 and all(.[2:][]; .authorization == "Bearer renewed-access")
+  and all(.[-2:][].body;
+    .reasoning.effort == "disabled" and (.reasoning | has("experimental") | not)
+    and (.instructions | contains("The task deadline is "))
+    and ([.tools[] | select(.type == "namespace" and .name == "cai")
+          | .tools[] | select(.type == "function" and .name == "curr_time")] | length == 1))
+  and (.[-1].body.input | any(.type == "function_call_output" and .call_id == "call_clock"
+    and (.output | fromjson | .current_time | strptime("%Y-%m-%d %H:%M:%S UTC") | mktime | now - . | fabs < 60)))' \
   "$root/responses.jsonl" >/dev/null
 
 if grep -raqF -e fixture-access -e fixture-refresh -e rotated-refresh -e renewed-access \

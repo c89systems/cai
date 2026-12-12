@@ -100,6 +100,17 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 self.reply({"error": {"message": "expired session bearer"}}, 401)
                 return
             output = []
+            if any(tool["type"] == "clock" for tool in body.get("tools", [])):
+                self.reply({"detail": "Unsupported tool type: clock"}, 400)
+                return
+            if (root / "ask-clock").exists():
+                calls = [item for item in body.get("input", [])
+                         if item.get("type") == "function_call_output"
+                         and item.get("call_id") == "call_clock"]
+                if not calls:
+                    output.append(dict(type="function_call", id="fc_clock",
+                                       call_id="call_clock", namespace="cai",
+                                       name="curr_time", arguments="{}"))
             if bearer == "Bearer fixture-switch-key":
                 items = body.get("input", [])
                 if not any(item.get("type") == "function_call_output" for item in items):
@@ -124,7 +135,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
                 event = dict(type="response.output_item.done", output_index=index, item=item)
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
-            if bearer != "Bearer fixture-switch-key":
+            if bearer != "Bearer fixture-switch-key" and not output:
                 self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"SIWC OK"}\n\n')
             event = dict(type="response.completed", response=dict(
                 id="resp_siwc", status="completed", output=[],
