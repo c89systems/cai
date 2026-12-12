@@ -24,13 +24,30 @@ case "$mode" in
   fuzz) "$root/scripts/cpkt-aflpp.sh" ensure ;;
   cai) "$root/scripts/cpkt-toolchains.sh" ensure x86_64-linux-musl >/dev/null ;;
   *-linux-*-release) "$root/scripts/cpkt-toolchains.sh" ensure "${mode%-release}" >/dev/null ;;
-  arm64-apple-darwin-release) "$root/scripts/cpkt-toolchains.sh" ensure arm64-apple-darwin >/dev/null ;;
+  arm64-apple-darwin-release)
+    graph="$root/build/$mode"
+    cache="$graph/CMakeCache.txt"
+    if [[ -L "$graph" || -L "$cache" ]] || { [[ -e "$cache" ]] &&
+        ! grep -Fxq "CMAKE_HOME_DIRECTORY:INTERNAL=$root" "$cache"; }; then
+      printf 'build: refusing redirected or foreign Darwin build state in %s\n' "$graph" >&2
+      exit 2
+    fi
+    if [[ -f "$cache" ]]; then
+      host=$(sed -n 's/^CPKT_OSXCROSS_HOST:[^=]*=//p' "$cache")
+      if [[ -n "$host" ]]; then export CPKT_OSXCROSS_HOST="$host"; fi
+    fi
+    "$root/scripts/cpkt-toolchains.sh" ensure arm64-apple-darwin >/dev/null
+    ;;
   asan|release) "$root/scripts/cpkt-toolchains.sh" ensure x86_64-linux-gnu >/dev/null ;;
   *) [[ "$(uname -s)" != Linux ]] || "$root/scripts/cpkt-toolchains.sh" ensure x86_64-linux-gnu >/dev/null ;;
 esac
 # Tool collections and compiler selection stay stable for the workspace. After
 # changing either, explicitly remove the affected owned build directory first.
 cmake --preset "$mode"
+if [[ "$mode" == arm64-apple-darwin-release ]]; then
+  deployment=$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:[^=]*=//p' "$cache")
+  "$root/scripts/cpkt-toolchains.sh" smoke arm64-apple-darwin "$graph" "$deployment"
+fi
 if [[ "$configure_only" == 0 ]]; then
   if [[ $# -gt 0 ]]; then cmake --build --preset "$mode" --target "$@"
   elif [[ "$mode" == debug-cai || "$mode" == cai ]]; then cmake --build --preset "$mode" --target cai_cli_tests

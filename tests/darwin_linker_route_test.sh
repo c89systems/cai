@@ -38,6 +38,10 @@ done
 cat >"$osx_bin/$host-clang" <<'EOF_CLANG'
 #!/usr/bin/env bash
 set -euo pipefail
+case "$1" in
+  -foc-run-prog=osxcross-conf) printf 'export OSXCROSS_SDK="%s/SDK/MacOSX15.sdk"\n' "$OSXCROSS_ROOT"; exit 0 ;;
+  -###) exit 0 ;;
+esac
 linker=
 for arg in "$@"; do
   case "$arg" in
@@ -109,6 +113,9 @@ fi
 [[ ! -s "$tmpdir/missing-env.out" ]]
 
 mkdir -p "$tmpdir/osxcross/SDK/MacOSX15.sdk/usr/include" "$tmpdir/osxcross/SDK/MacOSX15.sdk/usr/lib"
+mkdir "$tmpdir/osxcross/SDK/MacOSX99.sdk"
+printf 'header\n' >"$tmpdir/osxcross/SDK/MacOSX15.sdk/usr/include/stdio.h"
+printf 'library\n' >"$tmpdir/osxcross/SDK/MacOSX15.sdk/usr/lib/libSystem.tbd"
 export CPKT_TOOLCHAIN_CACHE="$tmpdir/cache"
 mig_root="$CPKT_TOOLCHAIN_CACHE/roots/host-mig-puredarwin-88753c478c97b9a08bcdb66cecc68ba5881ff3af-x86_64-linux-gnu"
 mkdir -p "$mig_root/bin" "$mig_root/libexec"
@@ -117,10 +124,16 @@ for path in "$mig_root/bin/mig" "$mig_root/bin/mig-upstream" "$mig_root/libexec/
 done
 touch "$mig_root/TOOLCHAIN"
 
+if OSXCROSS_ROOT="$tmpdir/osxcross" CPKT_OSXCROSS_HOST="$host" \
+  "$repo_root/scripts/osxcross_available.sh" --quiet; then
+  printf 'expected missing install_name_tool to exclude Darwin\n' >&2
+  exit 1
+fi
+cp "$osx_bin/$host-otool" "$osx_bin/$host-install_name_tool"
 if ! OSXCROSS_ROOT="$tmpdir/osxcross" CPKT_OSXCROSS_HOST="$host" \
   cmake -P "$repo_root/cmake/toolchains/arm64-apple-darwin.cmake" \
   >"$tmpdir/verify-only.out" 2>"$tmpdir/verify-only.err"; then
-  printf 'expected complete Darwin collection to load without install_name_tool\n' >&2
+  printf 'expected Darwin toolchain to use the wrapper SDK\n' >&2
   cat "$tmpdir/verify-only.err" >&2
   exit 1
 fi
