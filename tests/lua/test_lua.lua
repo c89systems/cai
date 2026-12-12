@@ -1764,8 +1764,10 @@ dummy_client:close()
 do
   local default_path = assert_ok(cai.chatgpt_auth_default_path(), nil,
     "Lua ChatGPT default auth path")
-  assert(default_path:match("/cai/auth%.json$"),
-    "Lua ChatGPT default auth path suffix")
+  local codex_home = os.getenv("CODEX_HOME") or ""
+  if not codex_home:match("^/") then codex_home = os.getenv("HOME") .. "/.codex" end
+  assert_eq(default_path, codex_home:gsub("/+$", "") .. "/auth.json",
+    "Lua ChatGPT default auth path")
 
   local auth_path = os.tmpname()
   local future_token = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.lua"
