@@ -140,7 +140,7 @@ F("agent", "identity", STR, RUNTIME, agent_identity, 0, NULL,
 F("agent", "model", STR, RUNTIME, model, 0, NULL,
   "New-session model; resume restores saved selection.")
 F("agent", "reasoning_effort", STR, RUNTIME, reasoning_effort, 0,
-  "none|minimal|low|medium|high|xhigh|max|ultra",
+  CAI_EFFORT_CHOICES,
   "New-session reasoning effort.")
 F("agent", "reasoning_summary", STR, RUNTIME, reasoning_summary, 0,
   "none|auto|concise|detailed", "New-session reasoning summary.")
@@ -198,11 +198,11 @@ F("agent", "reasoning_tool", BOOL, RUNTIME, reasoning_tool.enabled, 0, NULL,
   "harmless no-ops.")
 F("agent", "normal_reasoning_effort", STR, RUNTIME,
   reasoning_tool.normal_effort, 0,
-  "none|minimal|low|medium|high|xhigh|max|ultra",
+  CAI_EFFORT_CHOICES,
   "Normal tool mapping; independent of current reasoning_effort. Default "
   "medium.")
 F("agent", "high_reasoning_effort", STR, RUNTIME, reasoning_tool.high_effort, 0,
-  "none|minimal|low|medium|high|xhigh|max|ultra",
+  CAI_EFFORT_CHOICES,
   "High tool mapping. Default high; model should only raise effort unless told "
   "otherwise.")
 F("agent", "skills", NOTBOOL, RUNTIME, disable_skills, 0, NULL,
@@ -279,7 +279,7 @@ F("revgeo", "response_max_bytes", SIZE, RUNTIME, revgeo.response_max_bytes, 0,
 F("review", "model", STR, RUNTIME, review_model, 0, NULL,
   "Reviewer model; empty inherits active agent.")
 F("review", "reasoning_effort", STR, RUNTIME, review_reasoning_effort, 0,
-  "none|minimal|low|medium|high|xhigh|max|ultra",
+  CAI_EFFORT_CHOICES,
   "Reviewer effort; empty inherits.")
 F("review", "reasoning_summary", STR, RUNTIME, review_reasoning_summary, 0,
   "none|auto|concise|detailed", "Reviewer summary; empty inherits.")

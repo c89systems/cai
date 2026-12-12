@@ -1,6 +1,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "cai_reasoning_efforts.h"
 #include "cai_decimal.h"
 #include "cai_internal.h"
 #include <cai/config.h>

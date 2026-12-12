@@ -8,7 +8,7 @@ esac
 peer_start
 export OPENAI_API_KEY=fixture OPENROUTER_API_KEY=fixture CAI_TEST_API_BASE_URL="$endpoint"
 printf 'settings tool output\n' >"$work/data.txt"
-catalog='{"models":[{"slug":"gpt-6-luna","display_name":"Luna","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"max"}]},{"slug":"gpt-6.1-sol","display_name":"Sol","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}]},{"slug":"no-reasoning","supported_reasoning_levels":[]}]}'
+catalog='{"models":[{"slug":"gpt-6-luna","display_name":"Luna","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"max"}]},{"slug":"gpt-6.1-sol","display_name":"Sol","context_window":272000,"supported_in_api":true,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"},{"effort":"persistent"}]},{"slug":"no-reasoning","supported_reasoning_levels":[]}]}'
 settings_plan() { jq -n --argjson cat "$catalog" --argjson items "$1" --argjson chat "$chat" '{catalog:$cat,chat:$chat,plan:$items}' >"$root/plan"; plan "$(cat "$root/plan")"; }
 requests_reached() { [[ $(requests) -ge $1 ]]; }
 selection() {
@@ -32,10 +32,24 @@ selection() {
   settings_plan '["INITIAL settings response"]'; offset=$(wc -c <"$term/text"); send 'original settings session\r'; expect_turn "$offset" 'INITIAL settings response'; selection gpt-6-luna medium
   send '/model gpt-6.1-sol high\r'; expect 'Model changed to gpt-6.1-sol'
   send '/reasoning\r'; expect ultra
+  expect persistent
+  send '/reasoning persistent\r'; expect 'Reasoning effort changed to persistent'
+  settings_plan '[{"tool":"read_file","arguments":{"path":"data.txt"}},"PERSISTENT settings response"]'
+  offset=$(wc -c <"$term/text"); send 'use persistent reasoning\r'; expect_turn "$offset" 'PERSISTENT settings response'
+  tail -1 "$root/peer/requests.jsonl" >"$root/request"
+  if [[ "$chat" == true ]]; then
+    selection gpt-6.1-sol persistent
+  else
+    tail -2 "$root/peer/requests.jsonl" | jq -se 'length == 2 and all(.[];
+      .reasoning.experimental.persistent.deadline == "24h" and
+      (.reasoning | has("effort") | not) and
+      ([.tools[] | select(.type == "clock")] | length) == 1)' >/dev/null
+  fi
   send '/reasoning xhigh\r'; expect 'Reasoning effort changed to xhigh'
   send '/model low\r'; expect 'Reasoning effort changed to low'
   send '/model gpt-6-luna\r'; expect 'Model changed to gpt-6-luna'
   send '/reasoning xhigh\r'; expect 'does not advertise reasoning effort xhigh'
+  send '/reasoning persistent\r'; expect 'does not advertise reasoning effort persistent'
   send '/reasoning invalid\r'; expect 'unknown reasoning effort'
   send '/reasoning high extra\r'; expect 'use /reasoning EFFORT'
   send '/model gpt-6.1-sol high extra\r'; expect 'use /model MODEL'
@@ -67,7 +81,8 @@ selection() {
   absent "$term/feed" '--- session ---'
   send '/model\r'; expect 'Reasoning effort: medium'
   terminal_close
-  terminal_start -N -m gpt-6-luna -r low
+  terminal_start -N -m gpt-6.1-sol -r persistent
+  send '/model\r'; expect 'Reasoning effort: persistent'
   send '/model no-reasoning\r'; expect 'Model changed to no-reasoning'
   send '/reasoning\r'; expect 'no reasoning-effort choices'
   send '/model unknown-model\r'; expect 'Model changed to unknown-model'
@@ -89,5 +104,14 @@ jq -n '{plan:[],catalog:{models:([range(70)|{slug:("catalog-model-"+tostring),co
 plan "$(cat "$root/catalog")"
 base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" --no-terminal --no-image-generation -C "$work")
 terminal_start -N; send '/model\r'; expect future-account-only-model; expect catalog-model-69; expect gpt-6.1-sol
-absent "$term/text" 'Showing 50'; terminal_close
+absent "$term/text" 'Showing 50'
+catalog='{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"low"},{"effort":"persistent"}]}]}'
+settings_plan '["ASTRA DONE"]'
+send '/model gpt-6.3-astra\r'; expect 'Model changed to gpt-6.3-astra'
+send '/reasoning\r'; expect persistent
+send '/reasoning persistent\r'; expect 'Reasoning effort changed to persistent'
+prompt 'Astra request' 'ASTRA DONE'
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+json "$root/request" '.model == "gpt-6.3-astra" and .reasoning.effort == "disabled" and (.reasoning | has("experimental") | not)'
+terminal_close
 contains "$root/peer/gets" 'client_version=0.170.0'

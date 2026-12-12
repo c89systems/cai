@@ -1,3 +1,4 @@
+#include "../src/cai_reasoning_efforts.h"
 #include "app_internal.h"
 #include "options.h"
 #include "typing.h"
@@ -91,7 +92,7 @@ static const cai_app_option model_options[] = {
     {"--service-tier", '\0', CAI_APP_STRING, "NAME",
      "Provider routing tier (see /tier list)", 0, 0},
     {"--reasoning-effort", 'r', CAI_APP_STRING, "LEVEL",
-     "none|minimal|low|medium|high|xhigh|max|ultra", 0, 0},
+     CAI_EFFORT_CHOICES, 0, 0},
     {"--reasoning-summary", '\0', CAI_APP_STRING, "MODE",
      "none|auto|concise|detailed (default concise)", 0, 0},
     {"--reasoning-tool", '\0', CAI_APP_FLAG, NULL,

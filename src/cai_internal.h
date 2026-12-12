@@ -559,10 +559,16 @@ int cai_response_create_params_write_json_sink(
     cai_error *error);
 /** Open the incremental Responses upload producer with explicit wire defaults.
  * Close it after curl stops reading, including failed/cancelled requests. */
-enum { CAI_REQUEST_OMIT_OUTPUT_LIMIT = 1, CAI_REQUEST_SIWC = 2 };
+enum {
+  CAI_REQUEST_OPENAI,
+  CAI_REQUEST_CODEX,
+  CAI_REQUEST_SIWC,
+  CAI_REQUEST_COMPATIBLE
+};
+int cai_client_request_profile(const cai_client *client);
 int cai_response_request_upload_open(
     const cai_response_create_params *params, int stream, int default_has_store,
-    int default_store, int omit_max_output_tokens, const char *event_type,
+    int default_store, int options, const char *event_type,
     cai_response_request_upload **out, cai_error *error);
 /** curl read callback for a live Responses upload; userdata is its owner. */
 size_t cai_response_request_upload_read(char *ptr, size_t size, size_t nmemb,

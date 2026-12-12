@@ -19,8 +19,7 @@ void cai_reasoning_tool_config_init(cai_reasoning_tool_config *config) {
 }
 
 static int cai_reasoning_rank(const char *effort) {
-  static const char *const efforts[] = {"none", "minimal", "low", "medium",
-                                        "high", "xhigh",   "max", "ultra"};
+  static const char *const efforts[] = {CAI_EFFORT_VALUES};
   size_t i;
   for (i = 0U; effort != NULL && i < sizeof(efforts) / sizeof(efforts[0]); i++)
     if (strcmp(effort, efforts[i]) == 0)

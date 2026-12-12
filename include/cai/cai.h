@@ -445,6 +445,8 @@ typedef struct cai_agent_config {
 #define CAI_REASONING_EFFORT_MAX "max"
 /** Provider's ultra reasoning effort, where advertised. */
 #define CAI_REASONING_EFFORT_ULTRA "ultra"
+/** Provider's persistent reasoning effort, where advertised. */
+#define CAI_REASONING_EFFORT_PERSISTENT "persistent"
 
 /** Default GPT-5.6 reasoning execution mode. */
 #define CAI_REASONING_MODE_STANDARD "standard"

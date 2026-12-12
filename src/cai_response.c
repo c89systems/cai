@@ -78,6 +78,7 @@ typedef struct cai_response_request_reasoning_doc {
   const char *effort;
   const char *mode;
   const char *summary;
+  lonejson_json_value experimental;
 } cai_response_request_reasoning_doc;
 
 typedef struct cai_response_request_text_format_doc {
@@ -408,7 +409,9 @@ static const lonejson_field cai_response_request_reasoning_fields[] = {
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_response_request_reasoning_doc,
                                           mode, "mode"),
     LONEJSON_FIELD_STRING_ALLOC_OMIT_NULL(cai_response_request_reasoning_doc,
-                                          summary, "summary")};
+                                          summary, "summary"),
+    LONEJSON_FIELD_JSON_VALUE_OMIT_NULL(cai_response_request_reasoning_doc,
+                                        experimental, "experimental")};
 LONEJSON_MAP_DEFINE(cai_response_request_reasoning_map,
                     cai_response_request_reasoning_doc,
                     cai_response_request_reasoning_fields);
@@ -3811,7 +3814,7 @@ static const lonejson_field cai_request_tool_type_fields[] = {
 LONEJSON_MAP_DEFINE(cai_request_tool_type_map, cai_request_tool_type,
                     cai_request_tool_type_fields);
 
-static int cai_siwc_hosted_tool(const char *json) {
+static int cai_request_hosted_tool(const char *json, int clock_only) {
   cai_request_tool_type tool = {0};
   int supported = 0;
   if (CAI_LJ->init(CAI_LJ, &cai_request_tool_type_map, &tool, NULL) ==
@@ -3819,8 +3822,9 @@ static int cai_siwc_hosted_tool(const char *json) {
       CAI_LJ->parse_cstr(CAI_LJ, &cai_request_tool_type_map, &tool, json,
                          NULL) == LONEJSON_STATUS_OK &&
       tool.type != NULL)
-    supported = strcmp(tool.type, "web_search") == 0 ||
-                strcmp(tool.type, "web_search_preview") == 0;
+    supported = clock_only ? strcmp(tool.type, "clock") == 0
+                           : strcmp(tool.type, "web_search") == 0 ||
+                                 strcmp(tool.type, "web_search_preview") == 0;
   CAI_LJ->cleanup(CAI_LJ, &cai_request_tool_type_map, &tool, NULL);
   return supported;
 }
@@ -3828,7 +3832,7 @@ static int cai_siwc_hosted_tool(const char *json) {
 static int cai_response_create_params_build_tools_json(
     const cai_response_create_params *params, lonejson_spooled *out,
     cai_response_spooled_reader_context *reader_context, int siwc,
-    cai_error *error) {
+    int add_clock, cai_error *error) {
   lonejson_writer writer;
   lonejson_error json_error;
   lonejson_status status;
@@ -3837,7 +3841,7 @@ static int cai_response_create_params_build_tools_json(
   int writer_initialized;
   int namespaced = 0;
 
-  if (params == NULL || params->tools.count == 0U) {
+  if (params == NULL || (!add_clock && params->tools.count == 0U)) {
     return cai_set_error(error, CAI_ERR_INVALID, "tools are required");
   }
   memset(&writer, 0, sizeof(writer));
@@ -3853,6 +3857,15 @@ static int cai_response_create_params_build_tools_json(
     status = writer.begin_array(&writer, &json_error);
   }
   tools = (struct cai_function_tool *)params->tools.items;
+  if (add_clock && status == LONEJSON_STATUS_OK) {
+    static const char clock_tool[] = "{\"type\":\"clock\"}";
+    for (i = 0U; !siwc && i < params->tools.count; i++)
+      if (tools[i].is_raw && cai_request_hosted_tool(tools[i].raw_json, 1))
+        break;
+    if (siwc || i == params->tools.count)
+      status = writer.json_value_buffer(&writer, clock_tool,
+                                        sizeof(clock_tool) - 1U, &json_error);
+  }
   if (siwc) {
     for (i = 0U; i < params->tools.count; i++)
       namespaced |= !tools[i].is_raw;
@@ -3991,7 +4004,7 @@ static int cai_response_create_params_build_tools_json(
     status = writer.end_object(&writer, &json_error);
   if (siwc) {
     for (i = 0U; status == LONEJSON_STATUS_OK && i < params->tools.count; i++)
-      if (tools[i].is_raw && cai_siwc_hosted_tool(tools[i].raw_json))
+      if (tools[i].is_raw && cai_request_hosted_tool(tools[i].raw_json, 0))
         status = writer.json_value_buffer(
             &writer, tools[i].raw_json, strlen(tools[i].raw_json), &json_error);
   }
@@ -4086,6 +4099,7 @@ int cai_response_create_params_spool_json(
 static void cai_response_request_state_init(cai_response_request_state *state) {
   memset(state, 0, sizeof(*state));
   CAI_LJ->json_value_init(CAI_LJ, &state->doc.text.format.schema);
+  CAI_LJ->json_value_init(CAI_LJ, &state->doc.reasoning.experimental);
   CAI_LJ->json_value_init(CAI_LJ, &state->doc.metadata);
   CAI_LJ->json_value_init(CAI_LJ, &state->doc.include);
   CAI_LJ->json_value_init(CAI_LJ, &state->doc.prompt);
@@ -4097,6 +4111,7 @@ static void cai_response_request_state_init(cai_response_request_state *state) {
 static void
 cai_response_request_state_cleanup(cai_response_request_state *state) {
   CAI_LJ->json_value_cleanup(CAI_LJ, &state->doc.text.format.schema);
+  CAI_LJ->json_value_cleanup(CAI_LJ, &state->doc.reasoning.experimental);
   CAI_LJ->json_value_cleanup(CAI_LJ, &state->doc.metadata);
   CAI_LJ->json_value_cleanup(CAI_LJ, &state->doc.include);
   CAI_LJ->json_value_cleanup(CAI_LJ, &state->doc.prompt);
@@ -4132,7 +4147,8 @@ static int cai_response_request_state_prepare(
     const char *event_type, cai_error *error) {
   lonejson_error json_error;
   int rc;
-  int siwc = (options & CAI_REQUEST_SIWC) != 0;
+  int siwc = options == CAI_REQUEST_SIWC;
+  int add_clock = 0;
 
   if (params == NULL || params->model == NULL ||
       (params->input.count == 0U && !params->has_raw_input_spooled &&
@@ -4230,7 +4246,7 @@ static int cai_response_request_state_prepare(
     cai_free_mem(NULL, choice_builder.data);
   }
   if (params->max_output_tokens > 0 &&
-      (options & (CAI_REQUEST_OMIT_OUTPUT_LIMIT | CAI_REQUEST_SIWC)) == 0) {
+      options != CAI_REQUEST_CODEX && !siwc) {
     state->doc.max_output_tokens = params->max_output_tokens;
     state->doc.has_max_output_tokens = 1;
   }
@@ -4251,6 +4267,25 @@ static int cai_response_request_state_prepare(
     state->doc.has_store = 1;
   }
   state->doc.reasoning.effort = params->reasoning_effort;
+  if (params->reasoning_effort != NULL &&
+      strcmp(params->reasoning_effort, CAI_REASONING_EFFORT_PERSISTENT) == 0) {
+    if (options == CAI_REQUEST_CODEX) {
+      /* Codex names the persistent selection "disabled" on the wire. */
+      state->doc.reasoning.effort = "disabled";
+    } else if (options == CAI_REQUEST_OPENAI || siwc) {
+      static const char deadline[] = "{\"persistent\":{\"deadline\":\"24h\"}}";
+      lonejson_json_value *experimental = &state->doc.reasoning.experimental;
+      lonejson_error_init(&json_error);
+      if (experimental->methods->set_buffer(experimental, deadline,
+                                            sizeof(deadline) - 1U,
+                                            &json_error) != LONEJSON_STATUS_OK)
+        return cai_set_error_detail(error, CAI_ERR_INVALID,
+                                    "failed to set persistent reasoning",
+                                    json_error.message);
+      state->doc.reasoning.effort = NULL;
+      add_clock = 1;
+    }
+  }
   state->doc.reasoning.mode = params->reasoning_mode;
   state->doc.reasoning.summary = params->reasoning_summary;
   state->doc.text.format.type = params->text_format_type;
@@ -4297,9 +4332,9 @@ static int cai_response_request_state_prepare(
                                 "failed to prepare input JSON",
                                 json_error.message);
   }
-  if (params->tools.count > 0U) {
+  if (params->tools.count > 0U || add_clock) {
     rc = cai_response_create_params_build_tools_json(
-        params, &state->tools_json, &state->tools_reader, siwc, error);
+        params, &state->tools_json, &state->tools_reader, siwc, add_clock, error);
     if (rc != CAI_OK) {
       return rc;
     }
@@ -4361,7 +4396,7 @@ int cai_response_create_params_write_json_sink(
 
 int cai_response_request_upload_open(
     const cai_response_create_params *params, int stream, int default_has_store,
-    int default_store, int omit_max_output_tokens, const char *event_type,
+    int default_store, int options, const char *event_type,
     cai_response_request_upload **out, cai_error *error) {
   cai_response_request_upload *upload;
   lonejson_error json_error;
@@ -4383,7 +4418,7 @@ int cai_response_request_upload_open(
     cai_response_request_state_init(&count_state);
     rc = cai_response_request_state_prepare(
         &count_state, params, stream, default_has_store, default_store,
-        omit_max_output_tokens, event_type, error);
+        options, event_type, error);
     if (rc == CAI_OK) {
       count_context.sink = cai_response_request_count_sink;
       count_context.sink_user = &request_size;
@@ -4414,7 +4449,7 @@ int cai_response_request_upload_open(
   cai_response_request_state_init(&upload->state);
   rc = cai_response_request_state_prepare(
       &upload->state, params, stream, default_has_store, default_store,
-      omit_max_output_tokens, event_type, error);
+      options, event_type, error);
   if (rc != CAI_OK) {
     cai_response_request_upload_close(upload);
     return rc;

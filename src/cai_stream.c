@@ -3099,7 +3099,7 @@ retry_request:
   }
   rc = cai_response_request_upload_open(
       params, 0, CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL, 0,
-      CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL, "response.create", &upload,
+      cai_client_request_profile(client), "response.create", &upload,
       error);
   if (rc == CAI_OK) {
     rc = cai_build_url(&CAI_CLIENT_IMPL(client)->allocator,
@@ -3489,12 +3489,7 @@ retry_request:
 
   rc = cai_response_request_upload_open(
       params, 1, CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL, 0,
-      cai_client_uses_siwc(client)
-          ? CAI_REQUEST_SIWC
-          : (CAI_CLIENT_IMPL(client)->chatgpt_auth != NULL
-                 ? CAI_REQUEST_OMIT_OUTPUT_LIMIT
-                 : 0),
-      NULL, &upload, error);
+      cai_client_request_profile(client), NULL, &upload, error);
   if (rc == CAI_OK) {
     rc = cai_build_url(&CAI_CLIENT_IMPL(client)->allocator,
                        CAI_CLIENT_IMPL(client)->base_url, "responses", &url,

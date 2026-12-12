@@ -227,9 +227,12 @@ CAI_AGENTS_STORE=incoming run --use receiver --import-login - --yes <"$root/siwc
 CAI_AGENTS_STORE=default run --agents-store incoming --use receiver --import-login "$root/siwc.pem" --yes; ok
 run --agents-store incoming --use receiver --provider siwc -Nni 'use imported login'; ok
 contains "$root/stdout" 'SIWC OK'
-run --use coder -Nni 'source login remains usable'; ok
+run --use coder -r persistent -Nni 'source login remains usable'; ok
 contains "$root/stdout" 'SIWC OK'
 jq -se 'length == 4' "$root/grants.jsonl" >/dev/null
+jq -se '.[-1].body | .reasoning.experimental.persistent.deadline == "24h"
+  and (.reasoning | has("effort") | not)
+  and ([.tools[] | select(.type == "clock")] | length) == 1' "$root/responses.jsonl" >/dev/null
 jq -se 'length == 6 and all(.[2:][]; .authorization == "Bearer renewed-access")' \
   "$root/responses.jsonl" >/dev/null
 

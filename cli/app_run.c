@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 
+#include "../src/cai_reasoning_efforts.h"
 #include "agent_package.h"
 #include "agents.h"
 #include "app_internal.h"
@@ -3597,8 +3598,7 @@ static int cli_pump(cli_state *state, long timeout, cai_error *error) {
     rc = cli_sync_status(state, error);
   return rc;
 }
-static const char *const cli_reasoning_efforts[] = {
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"};
+static const char *const cli_reasoning_efforts[] = {CAI_EFFORT_VALUES};
 
 static int cli_effort_known(const char *value) {
   size_t i;

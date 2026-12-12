@@ -1,3 +1,4 @@
+#include "cai_reasoning_efforts.h"
 #include <cai/agent_runtime.h>
 #include <cai/auth.h>
 #include <cai/dtg.h>
@@ -9288,20 +9289,15 @@ static int cai_runtime_apply_pending_settings(cai_agent_runtime *runtime,
   return rc;
 }
 
+static int cai_reasoning_rank(const char *effort);
+
 static int cai_runtime_settings_value_valid(unsigned int field,
                                             const char *value) {
   if (value == NULL || value[0] == '\0') {
     return 0;
   }
   if (field == CAI_AGENT_RUNTIME_SETTING_REASONING_EFFORT) {
-    return strcmp(value, CAI_REASONING_EFFORT_NONE) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_MINIMAL) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_LOW) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_MEDIUM) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_HIGH) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_XHIGH) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_MAX) == 0 ||
-           strcmp(value, CAI_REASONING_EFFORT_ULTRA) == 0;
+    return cai_reasoning_rank(value) >= 0;
   }
   if (field == CAI_AGENT_RUNTIME_SETTING_REASONING_SUMMARY) {
     return strcmp(value, CAI_REASONING_SUMMARY_NONE) == 0 ||

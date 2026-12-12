@@ -1,3 +1,4 @@
+#include "../src/cai_reasoning_efforts.h"
 #include "options.h"
 #include "typing.h"
 #include <cai/app.h>
@@ -134,9 +135,7 @@ static int cli_read_options(int argc, char *const *argv,
                             const cai_cli_options *defaults,
                             cai_cli_options *options, size_t instruction_index,
                             const char **instruction) {
-  static const char *const efforts[] = {"none",   "minimal", "low",
-                                        "medium", "high",    "xhigh",
-                                        "max",    "ultra",   NULL};
+  static const char *const efforts[] = {CAI_EFFORT_VALUES, NULL};
   static const char *const summaries[] = {"none", "auto", "concise", "detailed",
                                           NULL};
   int i;

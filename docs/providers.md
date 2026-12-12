@@ -84,6 +84,9 @@ completed response into chunks does not count as streaming.
 When the backend reports safety buffering, CAI shows `buffering(safety)` in
 the default statusline. `/status` reports whether the latest inference request
 explicitly enabled or disabled safety buffering, or left it unreported.
+This reflects the backend’s `x-codex-safety-buffering-enabled` signal. It
+doesn’t measure delay or imply that the entire response was held back.
+Deltas can still arrive word by word.
 
 ## Credential storage
 

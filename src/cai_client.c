@@ -461,6 +461,16 @@ int cai_client_usage(const cai_client *client, cai_usage_accounting *out,
   return CAI_OK;
 }
 
+int cai_client_request_profile(const cai_client *client) {
+  const cai_client_impl *impl = CAI_CLIENT_IMPL(client);
+  if (cai_client_uses_siwc(client))
+    return CAI_REQUEST_SIWC;
+  if (impl->chatgpt_auth != NULL)
+    return CAI_REQUEST_CODEX;
+  return strcmp(impl->metadata_provider, "openai") == 0 ? CAI_REQUEST_OPENAI
+                                                       : CAI_REQUEST_COMPATIBLE;
+}
+
 int cai_client_uses_siwc(const cai_client *client) {
   const cai_client_impl *impl = client != NULL ? CAI_CLIENT_IMPL(client) : NULL;
   return impl != NULL && impl->metadata_provider != NULL &&
