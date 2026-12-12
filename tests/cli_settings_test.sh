@@ -116,7 +116,7 @@ base=("$cli" -p chatgpt --auth-json "$root/.codex/auth.json" --no-terminal --no-
 terminal_start -N; send '/model\r'; expect future-account-only-model; expect catalog-model-69; expect gpt-6.1-sol
 absent "$term/text" 'Showing 50'
 catalog='{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"low"},{"effort":"persistent"}]}]}'
-settings_plan '[{"tool":"curr_time","arguments":{}},"ASTRA DONE","NORMAL DONE"]'
+settings_plan '[{"tool":"curr_time","arguments":{}},"ASTRA DONE"]'
 send '/model gpt-6.3-astra\r'; expect 'Model changed to gpt-6.3-astra'
 send '/reasoning\r'; expect persistent
 send '/reasoning persistent\r'; expect 'Reasoning effort changed to persistent'
@@ -132,6 +132,59 @@ tail -2 "$root/peer/requests.jsonl" | jq -se 'length == 2 and
   ([.[].instructions | capture("Current time is (?<start>[^.]+). The task deadline is (?<end>[^.]+)")] |
     length == 2 and (map(.end) | unique | length == 1) and
     ((.[0].end | fromdateiso8601) - (.[0].start | fromdateiso8601) == 86400))' >/dev/null
+# No terminal or hosted clock is available. The runtime must sleep locally.
+sleep_started() {
+  logs
+  jq -se --arg id "$1" 'any(.[]; .event=="tool_call_started" and .tool_call_id==$id)' "$root/logs.jsonl" >/dev/null
+}
+settings_plan '[{"tool":"sleep","arguments":{"duration_ms":25},"call_id":"short_wait"},"SLEPT"]'
+prompt 'short pause' SLEPT
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+json "$root/request" 'any(.tools[]; .type=="function" and .name=="sleep") and
+  any(.input[]; .type=="function_call_output" and .call_id=="short_wait" and
+    (.output | fromjson | .elapsed_ms>=25 and .interrupted==false))'
+settings_plan '[{"tool_calls":[
+  {"tool":"sleep","arguments":{"duration_ms":0}},
+  {"tool":"sleep","arguments":{"duration_ms":43200001}},
+  {"tool":"sleep","arguments":{}},
+  {"tool":"sleep","arguments":{"duration_ms":1.5}}]},"INVALID WAITS"]'
+prompt 'invalid pauses' 'INVALID WAITS'
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+json "$root/request" '[.input[] | select(.type=="function_call_output" and (.output|contains("duration_ms must be")))] | length==4'
+settings_plan '[{"tool":"sleep","arguments":{"duration_ms":43200000},"call_id":"steer_wait"},"AWAKE"]'
+count=$(requests)
+send 'long pause\r'; wait_for sleep_started steer_wait
+[[ $(requests) == "$((count+1))" ]]
+send 'RESUME_NOW\033\r'; expect AWAKE
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+contains "$root/request" RESUME_NOW
+json "$root/request" 'any(.input[]; .type=="function_call_output" and .call_id=="steer_wait" and
+    (.output | fromjson | .interrupted==true and .elapsed_ms<10000))'
+# Steering already accepted during sampling must wake the subsequent sleep.
+settings_plan '[{"pause":true,"pause_gate":"pre_sleep","pause_text":"BEFORE SLEEP\n\n","tool":"sleep","arguments":{"duration_ms":43200000},"call_id":"pre_wait"},"PREWAKE"]'
+send 'pause before wait\r'; expect 'BEFORE SLEEP'
+send 'PENDING_STEER\033\r'; expect 'S 1. PENDING_STEER'
+touch "$root/peer/pre_sleep"
+expect PREWAKE
+tail -1 "$root/peer/requests.jsonl" >"$root/request"
+contains "$root/request" PENDING_STEER
+json "$root/request" 'any(.input[]; .type=="function_call_output" and .call_id=="pre_wait" and
+    (.output | fromjson | .interrupted==true))'
+# Ordinary Enter remains a queued turn and must not wake the current one.
+settings_plan '[{"tool":"sleep","arguments":{"duration_ms":350},"call_id":"queue_wait"},"FIRST DONE","QUEUED DONE"]'
+send 'wait with queued input\r'; wait_for sleep_started queue_wait
+send 'QUEUE_AFTER_SLEEP\r'; expect 'QUEUED DONE'
+tail -2 "$root/peer/requests.jsonl" | jq -se '
+  any(.[0].input[]; .type=="function_call_output" and .call_id=="queue_wait" and
+    (.output | fromjson | .interrupted==false and .elapsed_ms>=350)) and
+  (.[0].input | tostring | contains("QUEUE_AFTER_SLEEP") | not) and
+  (.[1].input | tostring | contains("QUEUE_AFTER_SLEEP"))' >/dev/null
+settings_plan '[{"tool":"sleep","arguments":{"duration_ms":43200000},"call_id":"cancel_wait"},"UNEXPECTED REQUEST"]'
+count=$(requests)
+send 'cancel pause\r'; wait_for sleep_started cancel_wait
+send '\033'; expect 'WARN: Turn stopped.'
+[[ $(requests) == "$((count+1))" ]]
+settings_plan '["NORMAL DONE"]'
 send '/reasoning low\r'; expect 'Reasoning effort changed to low'
 prompt 'Normal request' 'NORMAL DONE'
 tail -1 "$root/peer/requests.jsonl" >"$root/request"

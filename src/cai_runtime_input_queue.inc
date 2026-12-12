@@ -171,6 +171,9 @@ static int cai_runtime_queue_persist(void *context,
     rc = cai_runtime_append_journal_event_locked(
         runtime, dispatch != NULL ? "input_queue_claim" : "input_queue",
         dispatch != NULL ? payload.data : json, position, error);
+  if (rc == CAI_OK && runtime->sleep_waiting &&
+      record->type == CAI_INPUT_RECORD_REQUEST)
+    cai_runtime_wakeup_notify_locked(runtime);
   if (rc == CAI_OK && dispatch != NULL) {
     dispatch->sequence = *position != 0U ? *position : record->after_revision;
     cai_runtime_dispatch_add_locked(runtime, dispatch);

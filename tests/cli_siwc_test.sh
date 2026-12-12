@@ -236,6 +236,8 @@ jq -se 'length == 7 and all(.[2:][]; .authorization == "Bearer renewed-access")
   and all(.[-2:][].body;
     .reasoning.effort == "disabled" and (.reasoning | has("experimental") | not)
     and (.instructions | contains("The task deadline is "))
+    and any(.tools[]; .type=="namespace" and .name=="cai" and
+      any(.tools[]; .type=="function" and .name=="sleep"))
     and ([.tools[] | select(.type == "namespace" and .name == "cai")
           | .tools[] | select(.type == "function" and .name == "curr_time")] | length == 1))
   and (.[-1].body.input | any(.type == "function_call_output" and .call_id == "call_clock"

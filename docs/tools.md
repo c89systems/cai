@@ -5,6 +5,17 @@ MCP, provider-hosted capabilities and optional native or loadable tools.
 Use `/tools` to inspect the active inventory. Capabilities depend on the
 agent definition and provider. [MCP](mcp.md) · [Plugins](plugins.md) · [Patch tool](#apply-patch)
 
+## Local clock
+
+The Smith runtime provides `curr_time` and `sleep` with `chatgpt` and `siwc`.
+Both work with the terminal disabled. `sleep` takes an integer `duration_ms`
+from 1 through 43,200,000 (12 hours). It holds the current tool round without
+making inference requests and returns `elapsed_ms` and `interrupted`.
+
+Alt-Enter wakes the wait and steers the active turn. Enter queues a later
+turn. Esc cancels the active turn. A wait ends with its runtime and does
+not schedule future work.
+
 ## Tool policy
 
 The runtime's execution policy controls access for the built-in local tools.

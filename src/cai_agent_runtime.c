@@ -519,6 +519,7 @@ struct cai_agent_runtime {
   int stopping;
   int turn_cancel_requested;
   int turn_cancel_armed;
+  int sleep_waiting;
   int goal_paused_during_turn;
   int goal_turn_automatic;
   int goal_turn_has_activity;
@@ -6097,6 +6098,7 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
 }
 
 #include "cai_runtime_capacity.inc"
+#include "cai_runtime_sleep.inc"
 
 static void *cai_runtime_worker(void *context) {
   cai_agent_run_state final_state;
@@ -7846,6 +7848,9 @@ static int cai_agent_runtime_open_with_scratch(
     rc = cai_set_error(error, CAI_ERR_INVALID,
                        "agent preset does not enable image generation");
   }
+  if (rc == CAI_OK && !review_mode && cai_client_uses_local_clock(client) &&
+      strcmp(preset->name, CAI_SMITH_PRESET) == 0)
+    rc = cai_runtime_register_sleep(runtime, error);
   if (rc == CAI_OK && runtime->mcp_client_count > 0U)
     rc = cai_runtime_register_mcp_search(runtime, error);
   if (rc == CAI_OK)
@@ -13086,6 +13091,7 @@ int cai_agent_runtime_pump_bounded(cai_agent_runtime *runtime, long timeout_ms,
   if (runtime->event_head == NULL) {
     cai_runtime_wakeup_drain_locked(runtime);
   }
+  cai_runtime_wake_sleep_locked(runtime);
   if (runtime->event_head == NULL && timeout_ms > 0L && !runtime->stopping) {
     struct timespec deadline;
 
@@ -13160,6 +13166,8 @@ int cai_agent_runtime_pump_bounded(cai_agent_runtime *runtime, long timeout_ms,
   if (runtime->event_head == NULL) {
     cai_runtime_wakeup_drain_locked(runtime);
   }
+  /* A tool can start while the owner is dispatching an event. */
+  cai_runtime_wake_sleep_locked(runtime);
   runtime->pumping = 0;
   close_deferred = runtime->close_deferred;
   if (close_deferred) {

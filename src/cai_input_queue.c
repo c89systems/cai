@@ -190,6 +190,18 @@ static cai_input_entry exposed(const cai_input_queue *queue,
               !queue->uncertain;
   return out;
 }
+int cai_input_queue_has_steering(const cai_input_queue *queue) {
+  const input_node *node;
+  if (queue == NULL || queue->uncertain)
+    return 0;
+  for (node = queue->head; node != NULL; node = node->next) {
+    const cai_input_entry *entry = &node->value;
+    if (entry->intent == CAI_INPUT_STEERING && !entry->action &&
+        !entry->held && !entry->edit_held && !entry->stopped)
+      return 1;
+  }
+  return 0;
+}
 static void changed(cai_input_queue *queue, cai_input_change_type type,
                     size_t index, const input_node *node,
                     unsigned long long client, unsigned long long request) {
