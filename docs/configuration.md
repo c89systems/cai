@@ -29,7 +29,7 @@ encrypted Pouch. Login export and import follow that selection.
 liblockdc handles upgrades from supported Pouch layouts on open. Stop clients
 and back up the store with its original key before upgrading. Keep the same
 endpoint and key and allow room for a second copy beside the store.
-`disable_migration=true` defers migration. [Pouch upgrade and recovery](https://github.com/c89systems/liblockdc/blob/v0.34.0/docs/pouch-storage.md#upgrade-a-v0320-encrypted-container)
+`disable_migration=true` defers migration. [Pouch upgrade and recovery](https://github.com/c89systems/liblockdc/blob/v0.35.0/docs/pouch-storage.md#upgrade-a-v0320-encrypted-container)
 
 ## Workspace approval
 
