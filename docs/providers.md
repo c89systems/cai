@@ -10,6 +10,11 @@ agent uses Sign in with ChatGPT (`siwc`). CAI saves managed login credentials
 in the agent's encrypted Pouch store and refreshes them as needed. Sign in
 again after upgrading from an earlier file-backed SIWC build.
 
+The first SIWC sign-in creates a random installation UUID in the default
+local Pouch. Agents share that ID even when `agents_store` selects a
+separate repository. Login exports omit it. Importing a login leaves
+the destination installation's ID unchanged.
+
 When a saved login has an unexpired or opaque refresh token, CAI asks
 whether to sign in again on a terminal. The default is to keep the login.
 With non-terminal stdin CAI keeps it automatically. Use `--login --yes`

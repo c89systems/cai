@@ -51,6 +51,7 @@ int cai_cli_agent_configuration_select(cai_config *, const char *name,
                                        cai_config **, cai_error *);
 /** Retain the bootstrap logger so the store and runtime share one live sink. */
 cai_cli_log *cai_cli_agent_configuration_log(cai_config *, int interactive);
+int cai_cli_siwc_credential(cai_config *, const cai_cli_options *, cai_error *);
 int cai_cli_agent_configuration_has_login(cai_config *, const char *agent,
                                           const char *key, int *, cai_error *);
 /** End preflight storage ownership before an executable forks. Configuration

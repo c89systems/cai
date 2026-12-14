@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "login.h"
+#include "error.h"
 #include "log.h"
 #include <cai/auth.h>
 
@@ -428,20 +429,50 @@ static int login_confirm_replacement(const char *agent, const char *provider,
   return 0;
 }
 
+static int login_host_id(cai_cli_agent_auth *stored,
+                         const cai_cli_options *options, char id[46],
+                         pslog_logger *logger, cai_error *error) {
+  cai_cli_pouch *installation;
+  int rc;
+  if (strcmp(options->agents_store, "default") == 0)
+    return cai_cli_pouch_siwc_host_id(stored->pouch, id, error);
+  installation = calloc(1U, sizeof(*installation));
+  if (installation == NULL)
+    return cai_cli_error(error, CAI_ERR_NOMEM, "allocate installation Pouch");
+  rc = cai_cli_pouch_open_options(installation, options, logger, error);
+  if (rc == CAI_OK) {
+    rc = cai_cli_pouch_siwc_host_id(installation, id, error);
+    cai_cli_pouch_close(installation);
+  }
+  free(installation);
+  return rc;
+}
+
 int cai_cli_login(cai_cli_agent_auth *stored, const char *auth_json,
-                  const char *siwc_host, const char *agent, int force,
+                  const cai_cli_options *siwc, const char *agent, int force,
                   pslog_logger *logger, int stop_fd, cai_cli_login_stop_fn stop,
                   void *context, cai_environment *environment,
                   const char *directory) {
   const char *provider =
-      siwc_host != NULL ? "Sign in with ChatGPT" : "Codex-compatible ChatGPT";
+      siwc != NULL ? "Sign in with ChatGPT" : "Codex-compatible ChatGPT";
+  char host_id[46];
   cai_cli_login_scratch *scratch;
   int rc;
-  if (!force && login_has_credentials(stored, auth_json, siwc_host != NULL) &&
+  if (!force && login_has_credentials(stored, auth_json, siwc != NULL) &&
       !login_confirm_replacement(agent, provider, stop_fd, stop, context)) {
     if (stop == NULL || !stop(context))
       printf("Keeping the %s login for agent '%s'.\n", provider, agent);
     return 0;
+  }
+  if (siwc != NULL) {
+    cai_error error;
+    cai_error_init(&error);
+    rc = login_host_id(stored, siwc, host_id, logger, &error);
+    if (rc != CAI_OK)
+      cai_cli_log_error(logger, "load SIWC host identity", &error);
+    cai_error_cleanup(&error);
+    if (rc != CAI_OK)
+      return 1;
   }
   scratch = calloc(1U, sizeof(*scratch));
   if (scratch == NULL) {
@@ -453,9 +484,9 @@ int cai_cli_login(cai_cli_agent_auth *stored, const char *auth_json,
     cai_error_cleanup(&failure);
     return 1;
   }
-  rc = cai_cli_login_with_scratch(stored, auth_json, siwc_host, agent, logger,
-                                  stop_fd, stop, context, environment,
-                                  directory, scratch);
+  rc = cai_cli_login_with_scratch(stored, auth_json, siwc ? host_id : NULL,
+                                  agent, logger, stop_fd, stop, context,
+                                  environment, directory, scratch);
   free(scratch);
   return rc;
 }

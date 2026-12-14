@@ -1821,6 +1821,54 @@ static int latest_open(cai_cli_pouch *pouch, const char *scope, lc_lease **out,
 
 #include "pouch_approval.inc"
 
+typedef struct siwc_identity {
+  char id[46];
+} siwc_identity;
+static const lonejson_field siwc_identity_fields[] = {
+    LONEJSON_FIELD_STRING_FIXED_REQ(siwc_identity, id, "host_id",
+                                    LONEJSON_OVERFLOW_FAIL)};
+LONEJSON_MAP_DEFINE(siwc_identity_map, siwc_identity, siwc_identity_fields);
+
+/* Serialize first login across agents. Release the guard before browser I/O. */
+int cai_cli_pouch_siwc_host_id(cai_cli_pouch *pouch, char out[46],
+                               cai_error *error) {
+  siwc_identity identity = {{0}};
+  lc_lease *lease = NULL;
+  cai_source *source = NULL;
+  unsigned char b[16];
+  int rc;
+  if (!cai_cli_pouch_is_local(pouch))
+    return cai_cli_error(error, CAI_ERR_INVALID,
+                         "SIWC host identity requires a local default Pouch");
+  rc = acquire_ns(pouch, pouch->scopes_namespace, "siwc.host", &lease, error);
+  if (rc != CAI_OK)
+    return rc;
+  if (lease->state_etag != NULL && lease->state_etag[0] != '\0') {
+    rc = download_private(lease, NULL, &source, error);
+    if (rc == CAI_OK)
+      rc = parse_source_optional(source, &siwc_identity_map, &identity, NULL,
+                                 NULL, error);
+  } else if (RAND_bytes(b, sizeof(b)) != 1) {
+    rc = cai_cli_error(error, CAI_ERR_TRANSPORT, "generate SIWC host UUID");
+  } else {
+    b[6] = (b[6] & 15U) | 64U;
+    b[8] = (b[8] & 63U) | 128U;
+    snprintf(identity.id, sizeof(identity.id),
+             "urn:uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
+             b[11], b[12], b[13], b[14], b[15]);
+    rc = cai_cli_mapped_source(&siwc_identity_map, &identity, &source, error);
+    if (rc == CAI_OK)
+      rc = update(lease, source, error);
+  }
+  cai_source_close(source);
+  rc = release_mode(lease, rc != CAI_OK, rc, error);
+  if (rc == CAI_OK)
+    memcpy(out, identity.id, sizeof(identity.id));
+  return rc;
+}
+
 /** Per-invocation scratch belongs to the heap, including callback reentry. */
 typedef struct load_latest_mode_scratch {
   latest_index index;

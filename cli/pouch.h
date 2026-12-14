@@ -115,6 +115,7 @@ int cai_cli_pouch_open_at(cai_cli_pouch *pouch, const char *state_directory,
 void cai_cli_pouch_close(cai_cli_pouch *pouch);
 /* Exact canonical workspace or nearest approved canonical ancestor; empty
  * root means no approval. Public committed metadata only, no journal scan. */
+int cai_cli_pouch_siwc_host_id(cai_cli_pouch *, char out[46], cai_error *);
 int cai_cli_pouch_workspace_approval(cai_cli_pouch *pouch,
                                      const char *workspace, char *root,
                                      size_t capacity, cai_error *error);

@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 typedef struct login_blob {
@@ -89,7 +88,8 @@ static int login(const cai_chatgpt_login_config *config, const char *host,
 
   assert(cai_siwc_login_start(config, host, &flow, &url, error) == CAI_OK);
   assert(strstr(url, "/api/accounts/authorize?") != NULL);
-  assert(strstr(url, "ext_agent_host_id=urn%3Auuid%3A") != NULL);
+  assert(strstr(url, "ext_agent_host_id=urn%3Auuid%3A"
+                     "01234567-89ab-4cde-8123-456789abcdef") != NULL);
   assert(strstr(url, returning ? "client_id=oaiapp_fixture"
                                : "client_id=dynamic_agent_client") != NULL);
   assert((strstr(url, "agent_name_hint=CAI") != NULL) == !returning);
@@ -159,10 +159,12 @@ int main(int argc, char **argv) {
   cai_chatgpt_auth_config auth_config;
   cai_chatgpt_auth *auth = NULL, *second = NULL;
   cai_error error;
-  struct stat status;
+  const char *host = "urn:uuid:01234567-89ab-4cde-8123-456789abcdef";
+  cai_chatgpt_login *flow = NULL;
+  char *url = NULL;
   login_blob blob = {0};
   cai_blob_store storage = {load_login, replace_login, NULL};
-  char credential[1024], host[1024], *token = NULL;
+  char credential[1024], *token = NULL;
   size_t i;
   static const struct {
     const char *kind, *message, *detail;
@@ -183,13 +185,19 @@ int main(int argc, char **argv) {
   storage.context = &blob;
   assert(snprintf(credential, sizeof(credential), "%s/siwc.json", argv[2]) <
          (int)sizeof(credential));
-  assert(snprintf(host, sizeof(host), "%s/host-id", argv[2]) <
-         (int)sizeof(host));
   cai_error_init(&error);
   cai_chatgpt_login_config_init(&config);
   config.storage = &storage;
   config.issuer = argv[1];
   config.redirect_uri = "http://127.0.0.1:1455/auth/callback";
+  assert(cai_siwc_login_start(&config, credential, &flow, &url, &error) ==
+         CAI_ERR_INVALID);
+  assert(access(credential, F_OK) != 0);
+  cai_error_cleanup(&error);
+  assert(cai_siwc_login_start(&config,
+                              "urn:uuid:01234567X89ab-4cde-8123-456789abcdef",
+                              &flow, &url, &error) == CAI_ERR_INVALID);
+  cai_error_cleanup(&error);
   assert(login(&config, host, "state", 0, &error) == CAI_OK);
   assert(blob.bytes == NULL);
   for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
@@ -204,7 +212,6 @@ int main(int argc, char **argv) {
   }
   assert(login(&config, host, "valid", 0, &error) == CAI_OK);
   assert(blob.bytes != NULL && access(credential, F_OK) != 0);
-  assert(stat(host, &status) == 0 && (status.st_mode & 0777U) == 0600U);
   assert(login(&config, host, "account", 1, &error) != CAI_OK);
   assert(strcmp(error.message, "SIWC sign-in returned a different account") ==
          0);

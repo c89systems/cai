@@ -151,7 +151,7 @@ cai_cli_shell_plain
 cai_cli_shell_pump
 cai_cli_shell_start
 cai_cli_siwc_credential
-cai_cli_siwc_host_path
+cai_cli_pouch_siwc_host_id
 cai_cli_skills_markdown
 cai_cli_startup_next
 cai_cli_status_build

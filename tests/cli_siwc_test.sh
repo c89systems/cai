@@ -38,6 +38,11 @@ login() {
   contains "$root/stdout" "Signing in for agent 'coder' using Sign in with ChatGPT."
   url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
   authorize=$(sed -n "s|^$CAI_TEST_SIWC_ISSUER/||p" "$root/stdout")
+  host_id=${authorize#*'&ext_agent_host_id='}
+  host_id=${host_id%%&*}
+  [[ "$host_id" == urn%3Auuid%3A* ]]
+  [[ "$host_id" == "${installation:-$host_id}" ]]
+  installation=$host_id
   [[ "$authorize" == *"&client_id=$client&"* || "$authorize" == *"?client_id=$client&"* ]]
   state=${authorize#*'&state='}; state=${state%%&*}
   nonce=${authorize#*'&nonce='}; nonce=${nonce%%&*}
@@ -52,7 +57,7 @@ login() {
 
 login dynamic_agent_client '&client_id=oaiapp_fixture' -u coder
 [[ -s "$XDG_STATE_HOME/cai/pouch" ]]
-[[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
+[[ ! -e "$XDG_STATE_HOME/cai/siwc" ]]
 # A normal publication preserves the private SIWC slot.
 "$cli" --make "$root/coder" --yes
 run -ni 'first prompt'; ok
@@ -97,7 +102,7 @@ run --use default -Nni 'start with the default agent'; bad
 contains "$root/stderr" 'selected agent has no native credentials'
 jq -se 'length == 2' "$root/responses.jsonl" >/dev/null
 login_code=short-lived login oaiapp_fixture '' --force
-[[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
+[[ ! -e "$XDG_STATE_HOME/cai/siwc" ]]
 run -ni 'resume after workspace login'; ok
 contains "$root/stdout" 'SIWC OK'
 run -ni 'resume with refreshed login'; ok

@@ -9,7 +9,6 @@
 #include "identity.h"
 #include "process.h"
 #include "run_frontend.h"
-#include "siwc_path.h"
 #include "spawn.h"
 #include "stores.h"
 #include "theme.h"

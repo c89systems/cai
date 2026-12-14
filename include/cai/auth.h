@@ -229,13 +229,13 @@ int cai_chatgpt_login_open_browser_with_config(
 int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
                             cai_chatgpt_login **out, char **out_authorize_url,
                             cai_error *error);
-/** Start Sign in with ChatGPT using a stable identifier saved at host_id_path.
+/** Start Sign in with ChatGPT using the installation's stable UUID URN.
  * Set storage and leave auth_json_path unset. The default storage key is
  * "siwc". Serialize callbacks that can persist credentials with refreshes of
- * the same registration. host_id_path is absolute and holds only the host ID.
+ * the same registration. The caller persists host_id across agent logins.
  */
 int cai_siwc_login_start(const cai_chatgpt_login_config *config,
-                         const char *host_id_path, cai_chatgpt_login **out,
+                         const char *host_id, cai_chatgpt_login **out,
                          char **out_authorize_url, cai_error *error);
 /** Handle one HTTP callback request and persist credentials on success. */
 int cai_chatgpt_login_handle_callback(cai_chatgpt_login *login,

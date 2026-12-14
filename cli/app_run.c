@@ -32,7 +32,6 @@
 #include "runtime_options.h"
 #include "session_commands.h"
 #include "shell.h"
-#include "siwc_path.h"
 #include "skills.h"
 #include "status.h"
 #include "stores.h"

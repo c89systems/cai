@@ -10,7 +10,6 @@
 #include "messages.h"
 #include "network_registry.h"
 #include "session_commands.h"
-#include "siwc_path.h"
 #include "skills.h"
 #include "stores.h"
 #include "theme.h"
@@ -387,18 +386,14 @@ static int dispatch(utility_run *u) {
     return rc;
   if (u->options.login) {
     const char *file = siwc ? NULL : u->options.auth_json;
-    char *host = NULL;
     u->operation = "login";
     if (file == NULL)
       rc = cai_cli_agent_auth_init(&u->agent_auth, &u->pouch, agent, &u->error);
-    if (rc == CAI_OK && siwc)
-      rc = cai_cli_siwc_host_path(u->options.state_dir, &host, &u->error);
     if (rc == CAI_OK)
-      rc = cai_cli_login(file == NULL ? &u->agent_auth : NULL, file, host,
-                         agent, u->options.force, u->log->logger, u->bridge->fd,
-                         cai_app_bridge_cleanup_stop, u->bridge, u->environment,
-                         u->workspace);
-    free(host);
+      rc = cai_cli_login(
+          file == NULL ? &u->agent_auth : NULL, file, siwc ? &u->options : NULL,
+          agent, u->options.force, u->log->logger, u->bridge->fd,
+          cai_app_bridge_cleanup_stop, u->bridge, u->environment, u->workspace);
     return rc;
   }
   if (cai_cli_options_login_utility(&u->options))

@@ -8,7 +8,6 @@
 #include "form_ui.h"
 #include "frontend.h"
 #include "log.h"
-#include "siwc_path.h"
 #include "stores.h"
 #include "theme.h"
 #include <errno.h>

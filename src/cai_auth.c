@@ -13,7 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -396,8 +395,7 @@ int cai_chatgpt_auth_default_path(char **out, cai_error *error) {
   return rc;
 }
 
-static int cai_auth_read_file(const char *path, int private_file, char **out,
-                              cai_error *error) {
+static int cai_auth_read_file(const char *path, char **out, cai_error *error) {
   FILE *fp;
   char *data;
   long size;
@@ -408,22 +406,7 @@ static int cai_auth_read_file(const char *path, int private_file, char **out,
                          "auth JSON path and output are required");
   }
   *out = NULL;
-  if (private_file) {
-    struct stat info;
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return cai_set_error(error, CAI_ERR_TRANSPORT, "cannot open SIWC state");
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-        info.st_uid != geteuid() || (info.st_mode & 077U) != 0U) {
-      close(fd);
-      return cai_set_error(error, CAI_ERR_INVALID,
-                           "SIWC host ID requires a private, owned file");
-    }
-    fp = fdopen(fd, "rb");
-    if (fp == NULL)
-      close(fd);
-  } else
-    fp = fopen(path, "rb");
+  fp = fopen(path, "rb");
   if (fp == NULL) {
     return cai_set_error(error, CAI_ERR_TRANSPORT, "failed to open auth JSON");
   }
@@ -455,25 +438,6 @@ static int cai_auth_read_file(const char *path, int private_file, char **out,
   data[read_count] = '\0';
   *out = data;
   return CAI_OK;
-}
-
-static int cai_siwc_check_host_id_file(const char *path, int *exists,
-                                       cai_error *error) {
-  struct stat info;
-
-  *exists = 0;
-  if (lstat(path, &info) == 0) {
-    if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
-        (info.st_mode & 077U) != 0U)
-      return cai_set_error(error, CAI_ERR_INVALID,
-                           "SIWC host ID requires a private, owned file");
-    *exists = 1;
-    return CAI_OK;
-  }
-  return errno == ENOENT ? CAI_OK
-                         : cai_set_error_detail(error, CAI_ERR_TRANSPORT,
-                                                "inspect SIWC host ID file",
-                                                strerror(errno));
 }
 
 static int cai_siwc_has_plan_scope(const char *scope) {
@@ -1076,7 +1040,7 @@ static int cai_chatgpt_auth_parse_file(cai_chatgpt_auth_impl *auth,
   rc = auth->has_storage
            ? cai_auth_read_storage(&auth->storage, auth->storage_key, &json,
                                    error)
-           : cai_auth_read_file(auth->auth_json_path, auth->siwc, &json, error);
+           : cai_auth_read_file(auth->auth_json_path, &json, error);
   if (rc != CAI_OK) {
     return rc;
   }
@@ -1743,42 +1707,6 @@ static int cai_chatgpt_auth_save(cai_chatgpt_auth_impl *auth,
 static int cai_auth_append_form_param(cai_auth_buffer *, const char *,
                                       const char *, int *, cai_error *);
 
-static int cai_siwc_lock_host_id(const char *path, int *out, cai_error *error) {
-  char *lock_path;
-  struct stat info;
-  int fd, rc;
-
-  *out = -1;
-  rc = cai_auth_mkdirs_for_file(path, error);
-  if (rc != CAI_OK)
-    return rc;
-  lock_path = cai_alloc(NULL, strlen(path) + sizeof(".lock"));
-  if (lock_path == NULL)
-    return cai_set_error(error, CAI_ERR_NOMEM, "allocate SIWC lock path");
-  strcpy(lock_path, path);
-  strcat(lock_path, ".lock");
-  fd = open(lock_path, O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_RDWR, 0600);
-  cai_free_mem(NULL, lock_path);
-  if (fd < 0)
-    return cai_set_error_detail(error, CAI_ERR_TRANSPORT, "open SIWC lock",
-                                strerror(errno));
-  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-      info.st_uid != geteuid() || (info.st_mode & 077U) != 0U) {
-    close(fd);
-    return cai_set_error(error, CAI_ERR_INVALID,
-                         "SIWC lock must be private and owned");
-  }
-  do {
-    rc = flock(fd, LOCK_EX);
-  } while (rc != 0 && errno == EINTR);
-  if (rc != 0) {
-    close(fd);
-    return cai_set_error(error, CAI_ERR_TRANSPORT, "acquire SIWC host ID lock");
-  }
-  *out = fd;
-  return CAI_OK;
-}
-
 static int cai_siwc_token_response(const char *json, const char *prior_scope,
                                    cai_auth_tokens_doc *token, long long *exp,
                                    cai_error *error) {
@@ -2326,55 +2254,13 @@ static int cai_chatgpt_login_build_authorize_url(cai_chatgpt_login_impl *login,
   return CAI_OK;
 }
 
-static int cai_siwc_load_host_id(const char *path, char **out,
-                                 cai_error *error) {
-  unsigned char bytes[16];
-  char id[46];
-  int fd, exists, rc;
-
-  *out = NULL;
-  rc = cai_siwc_lock_host_id(path, &fd, error);
-  if (rc != CAI_OK)
-    return rc;
-  rc = cai_siwc_check_host_id_file(path, &exists, error);
-  if (rc == CAI_OK && !exists) {
-    rc = cai_auth_random_bytes(bytes, sizeof(bytes), error);
-    if (rc == CAI_OK) {
-      bytes[6] = (unsigned char)((bytes[6] & 15U) | 64U);
-      bytes[8] = (unsigned char)((bytes[8] & 63U) | 128U);
-      snprintf(id, sizeof(id),
-               "urn:uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%"
-               "02x%02x%02x%02x",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
-               bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
-               bytes[12], bytes[13], bytes[14], bytes[15]);
-      rc = cai_auth_write_file(path, id, error);
-    }
-  }
-  if (rc == CAI_OK)
-    rc = cai_auth_read_file(path, 1, out, error);
-  if (rc == CAI_OK &&
-      (strlen(*out) != sizeof(id) - 1U || strncmp(*out, "urn:uuid:", 9U) != 0 ||
-       strspn(*out + 9U, "0123456789abcdef-") != sizeof(id) - 10U)) {
-    cai_free_mem(NULL, *out);
-    *out = NULL;
-    rc = cai_set_error(error, CAI_ERR_PROTOCOL,
-                       "invalid saved SIWC host identifier");
-  }
-  close(fd);
-  return rc;
-}
-
-static int cai_siwc_login_seed(cai_chatgpt_login_impl *login, const char *path,
+static int cai_siwc_login_seed(cai_chatgpt_login_impl *login, const char *host,
                                cai_error *error) {
   cai_auth_file_doc doc = {0};
   cai_chatgpt_auth_impl view = {0};
-  char *host = NULL, *nonce = NULL;
+  char *nonce = NULL;
   int exists;
-  int rc = cai_siwc_load_host_id(path, &host, error);
-
-  if (rc == CAI_OK)
-    rc = cai_auth_random_b64(32U, &nonce, error);
+  int rc = cai_auth_random_b64(32U, &nonce, error);
   if (rc == CAI_OK) {
     view.siwc = 1;
     view.has_storage = 1;
@@ -2398,14 +2284,13 @@ static int cai_siwc_login_seed(cai_chatgpt_login_impl *login, const char *path,
   if (rc == CAI_OK)
     rc =
         cai_auth_replace_secret(&login->allocator, &login->nonce, nonce, error);
-  cai_free_mem(NULL, host);
   cai_auth_free_secret(NULL, nonce);
   CAI_LJ->cleanup(CAI_LJ, &cai_auth_file_map, &doc, NULL);
   return rc;
 }
 
 static int cai_login_start(const cai_chatgpt_login_config *config,
-                           const char *host_id_path, cai_chatgpt_login **out,
+                           const char *host_id, cai_chatgpt_login **out,
                            char **out_authorize_url, cai_error *error) {
   cai_chatgpt_login_config defaults;
   const cai_chatgpt_login_config *effective;
@@ -2434,12 +2319,10 @@ static int cai_login_start(const cai_chatgpt_login_config *config,
                          "custom allocator requires malloc, realloc, and free");
   }
   auth_json_path = effective->auth_json_path;
-  if (host_id_path != NULL &&
-      (effective->storage == NULL || effective->storage->load == NULL ||
-       host_id_path[0] != '/'))
-    return cai_set_error(
-        error, CAI_ERR_INVALID,
-        "SIWC requires credential storage and an absolute host ID path");
+  if (host_id != NULL &&
+      (effective->storage == NULL || effective->storage->load == NULL))
+    return cai_set_error(error, CAI_ERR_INVALID,
+                         "SIWC requires credential storage");
   if (effective->storage != NULL && auth_json_path != NULL &&
       auth_json_path[0] != '\0') {
     return cai_set_error(error, CAI_ERR_INVALID,
@@ -2483,7 +2366,7 @@ static int cai_login_start(const cai_chatgpt_login_config *config,
   memset(impl, 0, sizeof(*impl));
   login->impl = impl;
   impl->allocator = effective->allocator;
-  impl->siwc = host_id_path != NULL;
+  impl->siwc = host_id != NULL;
   rc = CAI_OK;
   if (effective->state == NULL) {
     rc = cai_auth_random_b64(24U, &generated_state, error);
@@ -2499,8 +2382,8 @@ static int cai_login_start(const cai_chatgpt_login_config *config,
           &impl->allocator,
           effective->storage_key != NULL && effective->storage_key[0] != '\0'
               ? effective->storage_key
-          : host_id_path != NULL ? CAI_SIWC_STORAGE_KEY_DEFAULT
-                                 : CAI_AUTH_STORAGE_KEY_DEFAULT);
+          : host_id != NULL ? CAI_SIWC_STORAGE_KEY_DEFAULT
+                            : CAI_AUTH_STORAGE_KEY_DEFAULT);
     } else {
       impl->auth_json_path = cai_strdup(&impl->allocator, auth_json_path);
     }
@@ -2556,7 +2439,7 @@ static int cai_login_start(const cai_chatgpt_login_config *config,
   cai_free_mem(NULL, generated_verifier);
   cai_free_mem(NULL, generated_state);
   if (rc == CAI_OK && impl->siwc)
-    rc = cai_siwc_login_seed(impl, host_id_path, error);
+    rc = cai_siwc_login_seed(impl, host_id, error);
   if (rc == CAI_OK) {
     rc = cai_chatgpt_login_build_authorize_url(impl, &impl->authorize_url,
                                                error);
@@ -2582,11 +2465,19 @@ int cai_chatgpt_login_start(const cai_chatgpt_login_config *config,
 }
 
 int cai_siwc_login_start(const cai_chatgpt_login_config *config,
-                         const char *host_id_path, cai_chatgpt_login **out,
+                         const char *host_id, cai_chatgpt_login **out,
                          char **out_authorize_url, cai_error *error) {
-  if (host_id_path == NULL)
-    return cai_set_error(error, CAI_ERR_INVALID, "SIWC host path is required");
-  return cai_login_start(config, host_id_path, out, out_authorize_url, error);
+  size_t i;
+  if (host_id == NULL || strlen(host_id) != 45U ||
+      strncmp(host_id, "urn:uuid:", 9U) != 0)
+    return cai_set_error(error, CAI_ERR_INVALID, "SIWC requires a UUID URN");
+  for (i = 9U; i < 45U; ++i) {
+    int dash = i == 17U || i == 22U || i == 27U || i == 32U;
+    if (dash ? host_id[i] != '-'
+             : strchr("0123456789abcdefABCDEF", host_id[i]) == NULL)
+      return cai_set_error(error, CAI_ERR_INVALID, "invalid SIWC host UUID");
+  }
+  return cai_login_start(config, host_id, out, out_authorize_url, error);
 }
 
 static int cai_chatgpt_login_target_matches(cai_chatgpt_login_impl *login,

@@ -28,7 +28,7 @@ siwc_login() {
   local url authorize state rc=0
   "$cli" "$@" --login >"$root/stdout" 2>"$root/stderr" & peer_pid=$!
   wait_for has "$root/stdout" 'Waiting for OAuth callback'
-  contains "$root/stdout" "Signing in for agent 'default' using Sign in with ChatGPT."
+  contains "$root/stdout" "Signing in for agent '${expected_agent:-default}' using Sign in with ChatGPT."
   url=$(sed -n 's/^Waiting for OAuth callback on //p' "$root/stdout")
   authorize=$(sed -n '/^https:/p' "$root/stdout")
   [[ "$url" == http://127.0.0.1:*/auth/callback ]]
@@ -42,11 +42,28 @@ siwc_login() {
   wait "$peer_pid" || rc=$?
   peer_pid=
   [[ "$rc" == 1 ]]
-  [[ -s "$XDG_STATE_HOME/cai/siwc/host-id" ]]
-  [[ -z $(find "$XDG_STATE_HOME/cai/siwc" -name '*.json' -print -quit) ]]
+  [[ ! -e "$XDG_STATE_HOME/cai/siwc" ]]
+  host_id=${authorize#*'&ext_agent_host_id='}
+  host_id=${host_id%%&*}
+  [[ "$host_id" =~ ^urn%3Auuid%3A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
 }
 cd "$work"
 siwc_login
+installation=$host_id
+"$cli" --build "$root/another"
+"$cli" --make "$root/another"
+expected_agent=another siwc_login --use another
+[[ "$installation" == "$host_id" ]]
+mkdir -p "$XDG_CONFIG_HOME/cai"
+mkdir -m 700 "$root/alternate"
+cat >"$XDG_CONFIG_HOME/cai/config.ini" <<INI
+[store.alternate]
+endpoint = "pouch://$root/alternate/pouch"
+key_file = "$root/alternate/pouch.key"
+INI
+"$cli" --agents-store alternate --make "$root/another"
+expected_agent=another siwc_login --agents-store alternate --use another
+[[ "$installation" == "$host_id" ]]
 
 # Follow the startup diagnostic with the same agent and a retained Codex path.
 export XDG_STATE_HOME="$root/state-siwc-configured"
@@ -73,6 +90,7 @@ unset CAI_TEST_TERMINAL_EVENT_FD
 
 printf '\n[ui]\ntemporary = true\n' >>"$XDG_CONFIG_HOME/cai/config.ini"
 siwc_login
+[[ "$installation" != "$host_id" ]]
 cmp "$root/codex-before.json" "$root/codex.json"
 
 base=("$cli" --login)
