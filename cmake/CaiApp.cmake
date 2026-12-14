@@ -449,7 +449,7 @@ if(CAI_INSTALL)
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cai_app-dependencies.json.in"
     "${CMAKE_CURRENT_BINARY_DIR}/app-dependencies.json" @ONLY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/app-dependencies.json"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/cai_app" RENAME dependencies.json COMPONENT cai-app)
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cai_app" RENAME dependencies.json COMPONENT cai-app)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cai_app-config.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/cai_app-config-version.cmake"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cai_app" COMPONENT cai-app)
@@ -459,8 +459,8 @@ if(CAI_INSTALL)
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-messaging.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/kanban.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app" COMPONENT cai-app)
+    DESTINATION "${CAI_DOCROOT}/libcai_app" COMPONENT cai-app)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/examples/app.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/app.lua"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app/examples" COMPONENT cai-app)
+    DESTINATION "${CAI_DOCROOT}/libcai_app/examples" COMPONENT cai-app)
 endif()

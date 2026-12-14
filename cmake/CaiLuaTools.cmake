@@ -44,14 +44,14 @@ if(CAI_INSTALL)
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cai_lua_tools-dependencies.json.in"
     "${CMAKE_CURRENT_BINARY_DIR}/lua-tools-dependencies.json" @ONLY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lua-tools-dependencies.json"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/cai_lua_tools" RENAME dependencies.json COMPONENT cai-lua-tools)
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cai_lua_tools" RENAME dependencies.json COMPONENT cai-lua-tools)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cai_lua_tools-config.cmake" "${CMAKE_CURRENT_BINARY_DIR}/cai_lua_tools-config-version.cmake" DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cai_lua_tools" COMPONENT cai-lua-tools)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cai-lua-tools.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT cai-lua-tools)
   install(FILES "${CAI_PUBLIC_INCLUDE_DIR}/cai/lua_tools.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cai" COMPONENT cai-lua-tools)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/plugins.md"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_lua_tools" COMPONENT cai-lua-tools)
+    DESTINATION "${CAI_DOCROOT}/libcai_lua_tools" COMPONENT cai-lua-tools)
   install(FILES "${CAI_CPKT_PREFIX}/share/doc/cpkt/core/third_party/lua/LICENSE"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_lua_tools/third_party/lua" COMPONENT cai-lua-tools)
+    DESTINATION "${CAI_DOCROOT}/libcai_lua_tools/third_party/lua" COMPONENT cai-lua-tools)
 endif()
 if(CAI_BUILD_TESTS AND TARGET cai_lua_tools_static)
   if(TARGET cai_lua_tools_shared)

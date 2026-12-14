@@ -10,15 +10,17 @@ in progress. [Streaming requirement](docs/providers.md#streaming-requirement)
 
 ## Build and run
 
-From a checkout on a supported Linux development host:
+On x86_64 Linux, install the Release CLI and SDK under `~/.local`.
 
 ```sh
-make build-cli
-build/debug/cai --help
+make install
+~/.local/bin/cai --help
 ```
 
-Use `cai` from your PATH or substitute the built executable in the commands
-below. Log in with Sign in with ChatGPT (SIWC), the default provider for
+Use `PREFIX=/usr/local make install` to choose another prefix. See
+[installation options](docs/development.md#sdk-installation-and-release)
+for staging and directory overrides. Add `~/.local/bin` to your PATH to
+run `cai` by name. Log in with Sign in with ChatGPT (SIWC), the default provider for
 eligible ChatGPT plans, or configure an API-key provider.
 Approve the project directory on first use and start an interactive session.
 
@@ -88,11 +90,10 @@ CMake consumers can use `find_package(cai CONFIG REQUIRED)` and link
 describe the dependency requirements. The SDK's `share/cai/dependencies.json`
 records the versions and checksums used for its build.
 
-To install from the checkout after `make build-cli`:
+To install the Release SDK and CLI inside the checkout, run
 
 ```sh
-cmake --build --preset debug
-cmake --install build/debug --prefix "$PWD/build/sdk"
+make install PREFIX="$PWD/build/sdk"
 ```
 
 For this local build, the SDK is under `build/sdk` and CMake prepares the

@@ -106,7 +106,7 @@ if(CAI_INSTALL)
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cai_app_server-dependencies.json.in"
     "${CMAKE_CURRENT_BINARY_DIR}/server-dependencies.json" @ONLY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/server-dependencies.json"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/cai_app_server" RENAME dependencies.json COMPONENT cai-app-server)
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cai_app_server" RENAME dependencies.json COMPONENT cai-app-server)
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cai-app-server.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/cai-app-server.pc" @ONLY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cai_app_server-config.cmake"
@@ -119,7 +119,7 @@ if(CAI_INSTALL)
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cai" COMPONENT cai-app-server)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/embedding.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app_server" COMPONENT cai-app-server)
+    DESTINATION "${CAI_DOCROOT}/libcai_app_server" COMPONENT cai-app-server)
 endif()
 if(CAI_BUILD_TESTS)
   add_test(NAME cai_app_server_boundary COMMAND "${CMAKE_COMMAND}"

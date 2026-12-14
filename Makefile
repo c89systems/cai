@@ -36,12 +36,33 @@ LUA_PSLOG_ROCK_STAMP := $(LUA_ROCK_TREE)/lib/luarocks/rocks-5.5/lua-pslog/$(CAI_
 
 .PHONY: help build build-debug build-cli build-host build-release deps-debug deps-release deps-cross cross-build cross-test test-cross test test-debug test-cli test-host test-release test-all test-e2e test-offline test-integration integration-build test-install-tree valgrind asan test-asan fuzz fuzz-smoke fuzz-long coverage test-coverage lua-rock lua-runner lua-env lua-test format format-check finalize-slice clangd-check prerelease prerelease-live prerelease-hardening release-pipeline release release-matrix lifecycle-version-contract require-clean-worktree package package-source package-source-smoke package-checksums package-verify verify-release-archives verify-release-privacy release-lua-artifacts print-release-version chatgpt-login test-lua-smith-e2e test-smith-goal-e2e example-smoke-local clean clean-dist devenv-check dev-up dev-down dev-reset dev-ps dev-logs searxng-pull searxng-up searxng-wait searxng-down searxng-logs searxng-test mcp-everything-up mcp-everything-wait mcp-everything-down mcp-everything-logs mcp-everything-test mcp-everything-live-test mcp-inspector-e2e
 help:
+	@printf '%s\n' 'make install            Install Release CLI and SDK under ~/.local (PREFIX, DESTDIR, BINDIR, LIBDIR, INCLUDEDIR, DATADIR, DOCDIR, MANDIR).'
 	@printf '%s\n' 'make benchmark          Opt-in musl Release codec/socket/UI measurements; BENCH_ARGS customizes workload.'
 	@printf '%s\n' 'make build / test       Native debug library and unit feedback.' 'make build-cli / test-cli Native CLI and fixtures; no cross builds.' 'make test-all           Native tests once per scope, Lua, memory, fuzz and local e2e.' 'make format / format-check Source formatting only; no configure or build.' 'make prerelease         Native development/hardening checks plus the artifact matrix.' 'make release-matrix     Incremental target builds, Release/CLI tests and artifact verification.' 'make release            Clean signed, tagged final artifact gate; no publish or ref mutation.' 'make package            Warm binary matrix packaging.' 'make package-source / package-source-smoke Explicit source shipment and reconstruction.' 'make package-verify     Verify existing final bytes, without rebuilding producers.' 'make valgrind / asan / fuzz-smoke / fuzz-long / test-coverage Hardening.' 'make lua-rock / lua-test / lua-env Native Lua facade and source rock.' 'make test-offline / test-integration Local fixtures / opt-in credentialed tests.' 'make dev-up / dev-down / dev-reset / dev-ps / dev-logs Rootless Podman Kube services.' 'make clean / clean-dist Remove owned generated state / dist only.' 'See README and scripts for focused installed-SDK, service and model checks.'
 
 .PHONY: benchmark
 benchmark:
 	@bash scripts/benchmark.sh $(BENCH_ARGS)
+
+.PHONY: install
+PREFIX ?= $(or $(prefix),$(if $(HOME),$(HOME)/.local))
+EXEC_PREFIX ?= $(or $(exec_prefix),$(PREFIX))
+BINDIR ?= $(or $(bindir),$(EXEC_PREFIX)/bin)
+LIBDIR ?= $(or $(libdir),$(EXEC_PREFIX)/lib)
+INCLUDEDIR ?= $(or $(includedir),$(PREFIX)/include)
+DATAROOTDIR ?= $(or $(datarootdir),$(PREFIX)/share)
+DATADIR ?= $(or $(datadir),$(DATAROOTDIR))
+DOCDIR ?= $(or $(docdir),$(DATAROOTDIR)/doc)
+MANDIR ?= $(or $(mandir),$(DATAROOTDIR)/man)
+install: export CAI_INSTALL_PREFIX := $(PREFIX)
+install: export CAI_INSTALL_BINDIR := $(BINDIR)
+install: export CAI_INSTALL_LIBDIR := $(LIBDIR)
+install: export CAI_INSTALL_INCLUDEDIR := $(INCLUDEDIR)
+install: export CAI_INSTALL_DATADIR := $(DATADIR)
+install: export CAI_INSTALL_DOCDIR := $(DOCDIR)
+install: export CAI_INSTALL_MANDIR := $(MANDIR)
+install:
+	bash scripts/install.sh
 
 build: build-debug
 build-debug:

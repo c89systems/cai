@@ -37,6 +37,24 @@ dependencies that meet CMake's version and ABI checks.
 
 ## SDK installation and release
 
+On x86_64 Linux, `make install` builds the static musl Release CLI and
+the Release SDK for the host libc. The default prefix is `$HOME/.local`.
+The CLI goes in `bin`, shared and static libraries in `lib`, headers in
+`include`, and documentation and the manual page in `share`.
+
+```sh
+make install
+PREFIX=/usr/local make install
+make install PREFIX=/usr LIBDIR=lib64 DESTDIR="$PWD/build/stage"
+```
+
+Set `PREFIX`, `EXEC_PREFIX`, `BINDIR`, `LIBDIR`, `INCLUDEDIR`, `DATAROOTDIR`,
+`DATADIR`, `DOCDIR` or `MANDIR` in the environment or on the Make command
+line. Lowercase GNU spellings also work. Use an absolute prefix. Relative
+directories resolve under that prefix. `DESTDIR` stages the installation
+without changing the intended paths in the SDK metadata. Applications
+linking the SDK also need its dependencies available to the loader.
+
 Use `cmake --install` on a configured build with the intended SDK components.
 Consumers use the installed CMake or pkg-config metadata. Use
 `make package-verify` to check existing artifacts and the release targets

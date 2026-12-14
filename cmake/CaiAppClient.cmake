@@ -74,7 +74,7 @@ if(CAI_INSTALL)
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cai" COMPONENT cai-app-client)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/embedding.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai_app_client" COMPONENT cai-app-client)
+    DESTINATION "${CAI_DOCROOT}/libcai_app_client" COMPONENT cai-app-client)
 endif()
 if(CAI_BUILD_TESTS)
   if(CAI_INSTALL)

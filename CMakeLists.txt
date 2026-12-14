@@ -30,6 +30,25 @@ project(cai VERSION ${CAI_CMAKE_PROJECT_VERSION} LANGUAGES C)
 include(CMakePackageConfigHelpers)
 include(CTest)
 include(GNUInstallDirs)
+set(CAI_DOCROOT "${CMAKE_INSTALL_DATAROOTDIR}/doc")
+# Keep make install overrides out of the release presets' persistent cache.
+if(DEFINED ENV{CAI_INSTALL_PREFIX})
+  set(CMAKE_INSTALL_PREFIX "$ENV{CAI_INSTALL_PREFIX}")
+  foreach(dir BINDIR LIBDIR INCLUDEDIR DATADIR DOCDIR MANDIR)
+    set(path "$ENV{CAI_INSTALL_${dir}}")
+    if(path STREQUAL "")
+      message(FATAL_ERROR "make install requires a nonempty ${dir}")
+    endif()
+    cmake_path(ABSOLUTE_PATH path BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}" NORMALIZE)
+    file(RELATIVE_PATH relative "${CMAKE_INSTALL_PREFIX}" "${path}")
+    if(relative STREQUAL "")
+      set(relative ".")
+    endif()
+    set(CMAKE_INSTALL_${dir} "${relative}")
+  endforeach()
+  set(CAI_DOCROOT "${CMAKE_INSTALL_DOCDIR}")
+  set(CAI_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/cai")
+endif()
 include(cai-pkgconfig)
 cai_pkgconfig_prefix_from_libdir("${CMAKE_INSTALL_LIBDIR}"
   CAI_PC_PREFIX_FROM_PKGCONFIG)
@@ -1051,7 +1070,7 @@ if(CAI_BUILD_CLI)
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
       "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai"
+      DESTINATION "${CAI_DOCROOT}/libcai"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/man/cai.1"
       DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
@@ -1059,17 +1078,17 @@ if(CAI_BUILD_CLI)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/LICENSE"
       "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/NOTICE"
       "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/README.md"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/codex"
+      DESTINATION "${CAI_DOCROOT}/libcai/third_party/codex"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     install(FILES "${CAI_LIBYAML_LICENSE}"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libyaml"
+      DESTINATION "${CAI_DOCROOT}/libcai/third_party/libyaml"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs/"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/docs"
+      DESTINATION "${CAI_DOCROOT}/libcai/docs"
       COMPONENT cai-cli EXCLUDE_FROM_ALL FILES_MATCHING PATTERN "*.md")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/examples/app.c"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/app.lua"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/examples"
+      DESTINATION "${CAI_DOCROOT}/libcai/examples"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     foreach(_cai_cli_dep_doc
         "${CAI_DEPS_DIR}/libpslog-${CAI_PSLOG_VERSION}-${CAI_TARGET_ID}/share/doc/libpslog"
@@ -1080,29 +1099,29 @@ if(CAI_BUILD_CLI)
         "${CAI_DEPS_DIR}/libmdf-${CAI_LIBMDF_VERSION}-${CAI_TARGET_ID}/share/doc/libmdf")
       get_filename_component(_cai_cli_dep_name "${_cai_cli_dep_doc}" NAME)
       install(FILES "${_cai_cli_dep_doc}/LICENSE"
-        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/${_cai_cli_dep_name}"
+        DESTINATION "${CAI_DOCROOT}/libcai/third_party/${_cai_cli_dep_name}"
         COMPONENT cai-cli EXCLUDE_FROM_ALL)
     endforeach()
     install(FILES "${CAI_CBOR_PREFIX}/share/doc/C89Cbor/LICENSE"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libcbor"
+      DESTINATION "${CAI_DOCROOT}/libcai/third_party/libcbor"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     install(DIRECTORY "${CAI_KNURL_PREFIX}/share/licenses/knurl/"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libknurl"
+      DESTINATION "${CAI_DOCROOT}/libcai/third_party/libknurl"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     foreach(_cai_cli_core_dep curl openssl zlib nghttp2 libssh2 libxml2)
       install(FILES
         "${CAI_CPKT_PREFIX}/share/doc/cpkt/core/third_party/${_cai_cli_core_dep}/LICENSE"
-        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/${_cai_cli_core_dep}"
+        DESTINATION "${CAI_DOCROOT}/libcai/third_party/${_cai_cli_core_dep}"
         COMPONENT cai-cli EXCLUDE_FROM_ALL)
     endforeach()
     if(CAI_BUILD_LUA_TOOLS)
       install(FILES "${CAI_CPKT_PREFIX}/share/doc/cpkt/core/third_party/lua/LICENSE"
-        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/lua"
+        DESTINATION "${CAI_DOCROOT}/libcai/third_party/lua"
         COMPONENT cai-cli EXCLUDE_FROM_ALL)
     endif()
     install(DIRECTORY
       "${CAI_DEPS_DIR}/softline-${CAI_SOFTLINE_VERSION}-${CAI_TARGET_ID}/share/softline/licenses/"
-      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/softline/licenses"
+      DESTINATION "${CAI_DOCROOT}/libcai/third_party/softline/licenses"
       COMPONENT cai-cli EXCLUDE_FROM_ALL)
     if(CAI_TARGET_ID MATCHES "-linux-musl$")
       add_custom_target(cai_package_cli
@@ -1717,9 +1736,10 @@ add_custom_target(format-check
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/format.sh" check VERBATIM)
 
 if(CAI_INSTALL)
-  set(CAI_INSTALL_CMAKEDIR
-      "${CMAKE_INSTALL_LIBDIR}/cmake/cai"
-      CACHE STRING "Install path for cai CMake package files.")
+  if(NOT DEFINED CAI_INSTALL_CMAKEDIR)
+    set(CAI_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/cai"
+        CACHE STRING "Install path for cai CMake package files.")
+  endif()
   set(CAI_CPKT_URL_FOR_PACKAGE "host")
   set(CAI_CPKT_ARCHIVE_NAME_FOR_PACKAGE "host")
   if(CAI_RESOLVED_DEPENDENCY_MODE STREQUAL "cpkt")
@@ -1780,7 +1800,7 @@ if(CAI_INSTALL)
     PATTERN "lua_tools.h" EXCLUDE PATTERN "context.h" EXCLUDE)
   install(DIRECTORY "${CAI_GENERATED_INCLUDE_DIR}/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   install(FILES "${CAI_LIBYAML_LICENSE}"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/libyaml")
+    DESTINATION "${CAI_DOCROOT}/libcai/third_party/libyaml")
   if(TARGET cai_static)
     install(TARGETS cai_static EXPORT caiTargets
       ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -1807,16 +1827,16 @@ if(CAI_INSTALL)
   install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai")
+    DESTINATION "${CAI_DOCROOT}/libcai")
   install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs/"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/docs"
+    DESTINATION "${CAI_DOCROOT}/libcai/docs"
     FILES_MATCHING PATTERN "*.md")
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/dependencies.json"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/cai")
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cai")
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/NOTICE"
     "${CMAKE_CURRENT_SOURCE_DIR}/prompts/goal/README.md"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/libcai/third_party/codex")
+    DESTINATION "${CAI_DOCROOT}/libcai/third_party/codex")
 
   set(_cai_package_deps "")
   if(TARGET cai_static)
@@ -1826,12 +1846,15 @@ if(CAI_INSTALL)
     list(APPEND _cai_package_deps cai_shared)
   endif()
   foreach(_cai_product_target IN ITEMS cai_app_static cai_app_shared
+      cai_app_client_static cai_app_client_shared
+      cai_app_server_static cai_app_server_shared
       cai_context_static cai_context_shared
       cai_lua_tools_static cai_lua_tools_shared)
     if(TARGET ${_cai_product_target})
       list(APPEND _cai_package_deps ${_cai_product_target})
     endif()
   endforeach()
+  add_custom_target(cai_sdk DEPENDS ${_cai_package_deps})
   add_custom_target(cai_package_archive
     COMMAND "${CMAKE_COMMAND}"
       "-DCAI_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
