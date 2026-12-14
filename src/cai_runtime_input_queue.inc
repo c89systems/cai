@@ -121,6 +121,14 @@ static void cai_runtime_dispatch_remove_locked(cai_agent_runtime *runtime,
     }
   }
 }
+static cai_agent_runtime *
+cai_runtime_steering_child_locked(cai_agent_runtime *runtime) {
+  if (runtime->disable_subagent_steering || runtime->child_finishing)
+    return NULL;
+  return runtime->active_subagent != NULL ? runtime->active_subagent
+                                          : runtime->active_review;
+}
+
 static int cai_runtime_queue_persist(void *context,
                                      const cai_input_record *record,
                                      unsigned long long *position,
@@ -140,10 +148,8 @@ static int cai_runtime_queue_persist(void *context,
     cai_runtime_input_kind delivery = record->entry.intent == CAI_INPUT_STEERING
                                           ? CAI_RUNTIME_INPUT_INTERACTIVE
                                           : CAI_RUNTIME_INPUT_QUEUED_TURN;
-    if (record->entry.intent == CAI_INPUT_STEERING &&
-        !runtime->disable_subagent_steering && !runtime->child_finishing)
-      child = runtime->active_subagent != NULL ? runtime->active_subagent
-                                               : runtime->active_review;
+    if (record->entry.intent == CAI_INPUT_STEERING)
+      child = cai_runtime_steering_child_locked(runtime);
     dispatch = cai_runtime_dispatch_new(
         record->entry.text,
         child != NULL ? child->session_id : runtime->session_id, delivery,
@@ -171,7 +177,8 @@ static int cai_runtime_queue_persist(void *context,
     rc = cai_runtime_append_journal_event_locked(
         runtime, dispatch != NULL ? "input_queue_claim" : "input_queue",
         dispatch != NULL ? payload.data : json, position, error);
-  if (rc == CAI_OK && runtime->sleep_waiting &&
+  if (rc == CAI_OK && (runtime->sleep_waiting ||
+                       cai_runtime_steering_child_locked(runtime) != NULL) &&
       record->type == CAI_INPUT_RECORD_REQUEST)
     cai_runtime_wakeup_notify_locked(runtime);
   if (rc == CAI_OK && dispatch != NULL) {

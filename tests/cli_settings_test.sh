@@ -191,3 +191,27 @@ tail -1 "$root/peer/requests.jsonl" >"$root/request"
 json "$root/request" '.reasoning.effort == "low" and (.instructions | contains("<persistent_mode>") | not)'
 terminal_close
 contains "$root/peer/gets" 'client_version=0.170.0'
+
+export CAI_TEST_SLEEP_WORKER=1
+terminal_start -N --subagent-steering
+settings_plan '[{"tool":"run_worker","arguments":{"instructions":"Wait for direction"}},
+  {"tool":"sleep","arguments":{"duration_ms":43200000},"call_id":"worker_wait"},
+  "WORKER AWAKE","PARENT DONE"]'
+send 'Delegate a pause\r'; wait_for sleep_started worker_wait
+send 'WAKE_THE_WORKER\033\r'; expect 'PARENT DONE'
+tail -2 "$root/peer/requests.jsonl" | jq -se '
+  any(.[0].input[]; .type=="function_call_output" and .call_id=="worker_wait" and
+    (.output | fromjson | .interrupted==true and .elapsed_ms<10000)) and
+  (.[0].input | tostring | contains("WAKE_THE_WORKER"))' >/dev/null
+settings_plan '[{"tool":"run_worker","arguments":{"instructions":"Wait again"}},
+  {"pause":true,"pause_gate":"pre_worker","pause_text":"WORKER SAMPLING\n\n",
+   "tool":"sleep","arguments":{"duration_ms":43200000},"call_id":"early_wait"},
+  "EARLY WAKE","EARLY DONE"]'
+send 'Delegate another pause\r'; expect 'WORKER SAMPLING'
+send 'EARLY_DIRECTION\033\r'; expect 'S 1. EARLY_DIRECTION'
+touch "$root/peer/pre_worker"; expect 'EARLY DONE'
+tail -2 "$root/peer/requests.jsonl" | jq -se '
+  any(.[0].input[]; .type=="function_call_output" and .call_id=="early_wait" and
+    (.output | fromjson | .interrupted==true)) and
+  (.[0].input | tostring | contains("EARLY_DIRECTION"))' >/dev/null
+terminal_close

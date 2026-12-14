@@ -520,6 +520,7 @@ struct cai_agent_runtime {
   int turn_cancel_requested;
   int turn_cancel_armed;
   int sleep_waiting;
+  int sleep_parent_notified;
   int goal_paused_during_turn;
   int goal_turn_automatic;
   int goal_turn_has_activity;
@@ -6097,6 +6098,44 @@ static void cai_runtime_policy_diagnostic(cai_agent_runtime *runtime,
   cai_error_cleanup(&error);
 }
 
+/* All timed waits on this condition share one monotonic time base. */
+static int cai_runtime_condition_init(pthread_cond_t *condition) {
+#ifdef __APPLE__
+  return pthread_cond_init(condition, NULL);
+#else
+  pthread_condattr_t attr;
+  int rc = pthread_condattr_init(&attr);
+  if (rc != 0)
+    return rc;
+  rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+  if (rc == 0)
+    rc = pthread_cond_init(condition, &attr);
+  pthread_condattr_destroy(&attr);
+  return rc;
+#endif
+}
+
+static int cai_runtime_wait_until(cai_agent_runtime *runtime,
+                                  const struct timespec *deadline) {
+#ifdef __APPLE__
+  struct timespec now, delay;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    return EIO;
+  delay.tv_sec = deadline->tv_sec - now.tv_sec;
+  delay.tv_nsec = deadline->tv_nsec - now.tv_nsec;
+  if (delay.tv_nsec < 0) {
+    --delay.tv_sec;
+    delay.tv_nsec += 1000000000L;
+  }
+  if (delay.tv_sec < 0)
+    return ETIMEDOUT;
+  return pthread_cond_timedwait_relative_np(&runtime->condition,
+                                            &runtime->lock, &delay);
+#else
+  return pthread_cond_timedwait(&runtime->condition, &runtime->lock, deadline);
+#endif
+}
+
 #include "cai_runtime_capacity.inc"
 #include "cai_runtime_sleep.inc"
 
@@ -7755,7 +7794,7 @@ static int cai_agent_runtime_open_with_scratch(
     return cai_set_error(error, CAI_ERR_TRANSPORT,
                          "failed to initialize agent runtime synchronization");
   }
-  if (pthread_cond_init(&runtime->condition, NULL) != 0) {
+  if (cai_runtime_condition_init(&runtime->condition) != 0) {
     pthread_mutex_destroy(&runtime->lock);
     cai_free_mem(NULL, runtime);
     return cai_set_error(error, CAI_ERR_TRANSPORT,
@@ -11240,6 +11279,22 @@ static int cai_runtime_run_subagent(void *context, const void *params,
       rc = cai_agent_runtime_pump(child, 250L, error);
     if (rc != CAI_OK)
       break;
+    /* A steer may have arrived before the child started waiting. Ask the
+     * owner to recheck its queue once, even for an event-driven host. */
+    if (!parent->disable_subagent_steering && !review) {
+      int notify;
+      pthread_mutex_lock(&child->lock);
+      notify = child->sleep_waiting && !child->sleep_parent_notified;
+      if (notify)
+        child->sleep_parent_notified = 1;
+      pthread_mutex_unlock(&child->lock);
+      if (notify) {
+        pthread_mutex_lock(&parent->lock);
+        cai_runtime_wakeup_notify_locked(parent);
+        pthread_cond_broadcast(&parent->condition);
+        pthread_mutex_unlock(&parent->lock);
+      }
+    }
     rc = cai_runtime_child_terminal(parent, child, &child_state, error);
     terminal = rc == CAI_OK;
     if (rc == CAI_ERR_INVALID)
@@ -13095,15 +13150,14 @@ int cai_agent_runtime_pump_bounded(cai_agent_runtime *runtime, long timeout_ms,
   if (runtime->event_head == NULL && timeout_ms > 0L && !runtime->stopping) {
     struct timespec deadline;
 
-    clock_gettime(CLOCK_REALTIME, &deadline);
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
     deadline.tv_sec += timeout_ms / 1000L;
     deadline.tv_nsec += (timeout_ms % 1000L) * 1000000L;
     if (deadline.tv_nsec >= 1000000000L) {
       deadline.tv_sec++;
       deadline.tv_nsec -= 1000000000L;
     }
-    (void)pthread_cond_timedwait(&runtime->condition, &runtime->lock,
-                                 &deadline);
+    (void)cai_runtime_wait_until(runtime, &deadline);
   }
   while (max_events != 0U && (node = runtime->event_head) != NULL) {
     max_events--;

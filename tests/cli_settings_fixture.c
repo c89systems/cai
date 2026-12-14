@@ -1,11 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #include "../src/cai_internal.h"
+#include <cai/agent_runtime.h>
+#include <cai/smith.h>
 #include <softline/softline.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-/* Substitute only the transport endpoint/protocol and its catalog policy.
+/* Substitute the transport endpoint/protocol and catalog policy.
  * The runtime, encrypted storage, settings controls and UI are production. */
 static int fixture_client_open(const cai_client_config *config,
                                cai_client **out, cai_error *error) {
@@ -27,8 +29,32 @@ static int fixture_client_open(const cai_client_config *config,
     CAI_CLIENT_IMPL(*out)->catalog_policy_origin = CAI_CHATGPT_CODEX_BASE_URL;
   return rc;
 }
+static int fixture_runtime_open(cai_client *client,
+                                const cai_agent_runtime_config *config,
+                                const char *name, const char *revision,
+                                const char *provider, cai_agent_runtime **out,
+                                cai_error *error) {
+  cai_agent_runtime_config selected = *config;
+  cai_agent_preset worker;
+  cai_agent_subagent_profile profile = {0};
+  if (getenv("CAI_TEST_SLEEP_WORKER") != NULL) {
+    cai_agent_preset_from_smith(&worker);
+    worker.developer_instructions = "Wait for user direction.";
+    profile.name = "worker";
+    profile.description = "Delegate to a Smith worker.";
+    profile.preset = &worker;
+    profile.expose_instructions = 1;
+    profile.instruction_template = "Perform {{instructions}}.";
+    selected.subagents = &profile;
+    selected.subagent_count = 1U;
+  }
+  return cai_agent_runtime_open_agent_provider(client, &selected, name,
+                                               revision, provider, out, error);
+}
+#define cai_agent_runtime_open_agent_provider fixture_runtime_open
 #define cai_client_open fixture_client_open
 #include "../cli/app_run.c"
 #undef cai_client_open
+#undef cai_agent_runtime_open_agent_provider
 
 int main(int argc, char **argv) { return cai_cli_app_main(argc, argv, NULL); }

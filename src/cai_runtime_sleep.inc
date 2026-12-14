@@ -10,11 +10,19 @@ LONEJSON_MAP_DEFINE(cai_sleep_map, cai_sleep_args, cai_sleep_fields);
 static void cai_runtime_wake_sleep_locked(cai_agent_runtime *runtime) {
   /* Steering is claimed only after the tool result is durable. Wake sleep
    * here so the worker can reach that boundary without claiming it early. */
-  if (runtime->sleep_waiting &&
-      cai_input_queue_has_steering(runtime->input_queue)) {
-    runtime->sleep_waiting = 0;
-    pthread_cond_broadcast(&runtime->condition);
+  cai_agent_runtime *child = cai_runtime_steering_child_locked(runtime);
+  cai_agent_runtime *target = child != NULL ? child : runtime;
+  if ((child == NULL && !runtime->sleep_waiting) ||
+      !cai_input_queue_has_steering(runtime->input_queue))
+    return;
+  if (child != NULL)
+    pthread_mutex_lock(&child->lock);
+  if (target->sleep_waiting) {
+    target->sleep_waiting = 0;
+    pthread_cond_broadcast(&target->condition);
   }
+  if (child != NULL)
+    pthread_mutex_unlock(&child->lock);
 }
 
 static int cai_runtime_sleep_tool(void *context, const char *arguments,
@@ -24,7 +32,6 @@ static int cai_runtime_sleep_tool(void *context, const char *arguments,
   lonejson_error json_error;
   struct timespec start, now, deadline;
   unsigned long long elapsed = 0;
-  long remaining;
   char result[96];
   int rc = 0, cancelled, interrupted, length;
 
@@ -36,8 +43,16 @@ static int cai_runtime_sleep_tool(void *context, const char *arguments,
   if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
     return cai_set_error(error, CAI_ERR_TRANSPORT, "read sleep clock");
 
+  deadline = start;
+  deadline.tv_sec += args.duration_ms / 1000L;
+  deadline.tv_nsec += args.duration_ms % 1000L * 1000000L;
+  if (deadline.tv_nsec >= 1000000000L) {
+    ++deadline.tv_sec;
+    deadline.tv_nsec -= 1000000000L;
+  }
   pthread_mutex_lock(&runtime->lock);
   runtime->sleep_waiting = 1;
+  runtime->sleep_parent_notified = 0;
   cai_runtime_wakeup_notify_locked(runtime);
   pthread_cond_broadcast(&runtime->condition);
   for (;;) {
@@ -51,22 +66,7 @@ static int cai_runtime_sleep_tool(void *context, const char *arguments,
     if (cancelled || interrupted ||
         elapsed >= (unsigned long long)args.duration_ms)
       break;
-    /* The shared condition uses realtime. Recheck elapsed monotonic time
-     * after wakeups and bound each timeout to limit clock adjustments. */
-    remaining = (long)args.duration_ms - (long)elapsed;
-    if (remaining > 60000L)
-      remaining = 60000L;
-    if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
-      rc = EIO;
-      break;
-    }
-    deadline.tv_sec += remaining / 1000L;
-    deadline.tv_nsec += remaining % 1000L * 1000000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-      ++deadline.tv_sec;
-      deadline.tv_nsec -= 1000000000L;
-    }
-    rc = pthread_cond_timedwait(&runtime->condition, &runtime->lock, &deadline);
+    rc = cai_runtime_wait_until(runtime, &deadline);
     if (rc != 0 && rc != ETIMEDOUT)
       break;
     rc = 0;

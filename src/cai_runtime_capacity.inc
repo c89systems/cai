@@ -16,7 +16,7 @@ static int cai_runtime_capacity_wait(cai_agent_runtime *runtime, long delay_ms,
   if (cai_capacity_wait_test != NULL)
     return cai_capacity_wait_test(runtime, delay_ms, error);
 #endif
-  if (clock_gettime(CLOCK_REALTIME, &deadline) != 0)
+  if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0)
     return cai_set_error(error, CAI_ERR_TRANSPORT, "read capacity retry clock");
   deadline.tv_sec += delay_ms / 1000L;
   deadline.tv_nsec += (delay_ms % 1000L) * 1000000L;
@@ -26,7 +26,7 @@ static int cai_runtime_capacity_wait(cai_agent_runtime *runtime, long delay_ms,
   }
   pthread_mutex_lock(&runtime->lock);
   while (!runtime->stopping && !runtime->turn_cancel_requested && rc == 0)
-    rc = pthread_cond_timedwait(&runtime->condition, &runtime->lock, &deadline);
+    rc = cai_runtime_wait_until(runtime, &deadline);
   cancelled = runtime->stopping || runtime->turn_cancel_requested;
   pthread_mutex_unlock(&runtime->lock);
   if (cancelled)
