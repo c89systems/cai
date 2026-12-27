@@ -23,7 +23,8 @@ contains "$root/lua.out" 'LUA OWNERS PASSED'
 absent "$root/peer/requests.jsonl" 'MUTATED AFTER START'
 contains "$root/peer/requests.jsonl" 'left=right'
 contains "$root/peer/requests.jsonl" 'second'
-CAI_REPLAY_TURNS=invalid-must-not-inherit "$lua" "$script" "$endpoint" "$root" "$runtime_root" empty >"$root/empty.out" 2>"$root/empty.err"
+LOG_OUTPUT="$root/host.log" LOG_LEVEL=info "$lua" "$script" "$endpoint" "$root" "$runtime_root" empty >"$root/empty.out" 2>"$root/empty.err"
 contains "$root/empty.out" 'EMPTY ENVIRONMENT PASSED'
+contains "$root/host.log" 'cai.client.opened'
 [[ $(requests) == 4 ]]
 [[ -z $(find "$runtime_root" -name 'ws-*.info' -o -name 'ws-*.sock') ]]

@@ -186,8 +186,8 @@ assert(raw_bytes > 8192 and tool_bytes > 8192 and multi_chunk,
   ('streamed raw=%d execution=%d multichunk=%s'):format(raw_bytes, tool_bytes, tostring(multi_chunk)))
 assert(not initial_view.metrics.has_last_turn)
 
--- A second client is an observer until explicit takeover. Failed callbacks
--- and stale generations never modify the first client's accepted work.
+-- Observers can submit ordinary prompts, but only the controller can
+-- offer held prompts. Exercise that restriction with both request IDs.
 local observer_receipts = {}
 local observer = assert(app.client(config {on_event = function(event)
   if event.type == 1 then
@@ -198,10 +198,10 @@ connected(observer)
 bound(observer)
 local other = observer:get_state()
 assert(other.transport.controller ~= other.transport.attachment)
-assert(observer:request {operation = 'offer', request_id = '1', conversation = other.conversation, generation = other.transport.generation, text = 'MUST NOT RUN'})
+assert(observer:request {operation = 'offer', request_id = '1', conversation = other.conversation, generation = other.transport.generation, enabled = true, text = 'MUST NOT RUN'})
 drive(observer, function() return observer_receipts['1'] end)
 assert(observer_receipts['1'].outcome == 1)
-assert(observer:request {operation = 'offer', request_id = '18446744073709551615', conversation = other.conversation, generation = other.transport.generation, text = 'MAX ID MUST NOT RUN'})
+assert(observer:request {operation = 'offer', request_id = '18446744073709551615', conversation = other.conversation, generation = other.transport.generation, enabled = true, text = 'MAX ID MUST NOT RUN'})
 drive(observer, function() return observer_receipts['18446744073709551615'] end)
 assert(observer_receipts['18446744073709551615'].outcome == 1)
 local pinned = assert(app.client(config {expected_instance = other.transport.instance}))
@@ -231,13 +231,12 @@ drive(c, function() return c:get_state().transport.controller ~= c:get_state().t
 assert(c:request {operation = 'offer', request_id = '5', conversation = s.conversation, generation = s.transport.generation, text = 'STALE MUST NOT RUN'})
 drive(c, function() return receipts['5'] end)
 assert(receipts['5'].outcome == 1)
-assert(observer:cancel {request_id = '2', generation = observer:get_state().transport.generation})
+local takeover_generation = observer:get_state().transport.generation
+assert(observer:cancel {request_id = '2', generation = takeover_generation})
 detached(observer)
--- Detachment changes the authority generation. Observe that change before
--- selecting an explicit fresh scope; the adapter must never refresh it.
-drive(c, function() return c:get_state().transport.controller == '0' end)
-assert(c:takeover {request_id = '1', generation = c:get_state().transport.generation})
+-- The remaining attachment receives control with a fresh generation.
 drive(c, function() local t = c:get_state().transport; return t.controller == t.attachment end)
+assert(c:get_state().transport.generation ~= takeover_generation)
 
 -- Cursor-based catch-up preserves the same collection, with no model input.
 local cursor = c:get_state().transcript

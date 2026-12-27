@@ -43,16 +43,16 @@ end
 if arg[4] == 'empty' then
   local explicit = new_owner()
   assert(explicit:start(arguments(), {directory = root .. '/third', environment = {}}))
-  local s = until_status(explicit, function(s) return s.runtime_ready or not s.running end)
-  assert(not (s.error.message or ''):find('CAI_REPLAY_TURNS', 1, true))
-  if s.running then assert(explicit:control('stop')) end
-  stopped(explicit); assert(type(explicit:join()) == 'number'); explicit:close()
+  ready(explicit)
+  assert(explicit:control('stop')); stopped(explicit)
+  assert(explicit:join() == 0); explicit:close()
+  assert(not io.open(assert(os.getenv('LOG_OUTPUT')), 'r'), 'empty environment inherited LOG_OUTPUT')
   local captured = new_owner()
   -- No context arguments: native startup must capture the actual caller view.
   assert(captured:start(arguments()))
-  local failed = stopped(captured)
-  assert(failed.outcome == 'failed' and failed.error.message:find('CAI_REPLAY_TURNS', 1, true))
-  assert(captured:join() ~= 0); captured:close()
+  ready(captured)
+  assert(captured:control('stop')); stopped(captured)
+  assert(captured:join() == 0); captured:close()
   host_unchanged()
   print('EMPTY ENVIRONMENT PASSED')
   return
