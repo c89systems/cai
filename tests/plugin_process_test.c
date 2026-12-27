@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #define PAYLOAD (2U * 1024U * 1024U)
+#define CALL_TIMEOUT_MS 5000L
 typedef struct transfer {
   size_t read, written;
   int cancellation, fail_sink;
@@ -114,6 +115,8 @@ static void closed_stdio(cai_plugins *p, cai_plugin_call *call) {
   int mask, fd, saved[3], flags[3];
   for (mask = 0; mask < 8; mask++) {
     transfer t;
+    int rc;
+    fprintf(stderr, "Testing plugin with closed stdio mask %d\n", mask);
     for (fd = 0; fd < 3; fd++) {
       saved[fd] = -1;
       flags[fd] = fcntl(fd, F_GETFD);
@@ -125,8 +128,7 @@ static void closed_stdio(cai_plugins *p, cai_plugin_call *call) {
       }
     }
     memset(&t, 0, sizeof(t));
-    assert(invoke(p, call, &t) == CAI_OK && t.read == PAYLOAD &&
-           t.written == PAYLOAD + 3U);
+    rc = invoke(p, call, &t);
     for (fd = 0; fd < 3; fd++) {
       if (saved[fd] >= 0 || flags[fd] < 0)
         assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
@@ -136,6 +138,7 @@ static void closed_stdio(cai_plugins *p, cai_plugin_call *call) {
         assert(close(saved[fd]) == 0);
       }
     }
+    assert(rc == CAI_OK && t.read == PAYLOAD && t.written == PAYLOAD + 3U);
   }
 }
 static void package(const char *manifest, const char *executable,
@@ -185,6 +188,7 @@ static void *exercise(void *context) {
   cai_error_init(&error);
   cai_plugins_config_init(&config);
   cai_plugin_call_init(&call);
+  call.timeout_ms = CALL_TIMEOUT_MS;
   roots[0] = paths->root;
   config.directories = roots;
   config.directory_count = 1U;
@@ -209,7 +213,7 @@ static void *exercise(void *context) {
   call.timeout_ms = 2L;
   memset(&t, 0, sizeof(t));
   assert(invoke(p, &call, &t) == CAI_ERR_LIMIT);
-  call.timeout_ms = 120000L;
+  call.timeout_ms = CALL_TIMEOUT_MS;
   call.cancelled = cancelled;
   call.cancel_context = &t;
   memset(&t, 0, sizeof(t));

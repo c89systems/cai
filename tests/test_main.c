@@ -47109,7 +47109,9 @@ static void test_chat_connection_failure(test_state *state) {
     config.api_key = "fixture-key";
     config.base_url = url;
     config.http_2_disabled = 1;
-    config.timeout_ms = 500L;
+    /* Darwin can consume the full timeout on every loopback attempt.
+     * Bound all ten attempts to one second of connection waits in total. */
+    config.timeout_ms = 100L;
     memset(&output, 0, sizeof(output));
     memset(&callbacks, 0, sizeof(callbacks));
     callbacks.write = test_write;

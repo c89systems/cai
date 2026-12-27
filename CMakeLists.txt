@@ -1319,7 +1319,9 @@ if(CAI_BUILD_TESTS)
   cai_configure_c_target(cai_plugin_process_test)
   target_compile_options(cai_plugin_process_test PRIVATE -UNDEBUG)
   add_test(NAME cai_plugin_process COMMAND cai_plugin_process_test "${CMAKE_CURRENT_BINARY_DIR}")
-  set_tests_properties(cai_plugin_process PROPERTIES LABELS "unit;local;offline" TIMEOUT 5)
+  # Thirteen child launches, including eight full-duplex 2 MiB transfers.
+  # The fixture bounds each invocation separately.
+  set_tests_properties(cai_plugin_process PROPERTIES LABELS "unit;local;offline" TIMEOUT 30)
   target_link_libraries(cai_plugins_test PRIVATE ${_cai_internal_link_target})
   cai_configure_c_target(cai_plugins_test)
   target_compile_options(cai_plugins_test PRIVATE -UNDEBUG)
