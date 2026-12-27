@@ -138,6 +138,10 @@ static void closed_stdio(cai_plugins *p, cai_plugin_call *call) {
         assert(close(saved[fd]) == 0);
       }
     }
+    if (rc != CAI_OK || t.read != PAYLOAD || t.written != PAYLOAD + 3U)
+      fprintf(stderr,
+              "Plugin mask %d returned %d after %lu input, %lu output bytes\n",
+              mask, rc, (unsigned long)t.read, (unsigned long)t.written);
     assert(rc == CAI_OK && t.read == PAYLOAD && t.written == PAYLOAD + 3U);
   }
 }

@@ -169,6 +169,7 @@ static int process_run(void *context, cai_source *arguments, cai_sink *output,
     }
   }
   while (rc == CAI_OK && (!reaped || fds[1].fd >= 0 || fds[2].fd >= 0)) {
+    int progress = 0;
     if (call->cancelled != NULL && call->cancelled(call->cancel_context)) {
       rc = cai_set_error(error, CAI_ERR_CANCELLED,
                          "plugin invocation cancelled");
@@ -194,30 +195,28 @@ static int process_run(void *context, cai_source *arguments, cai_sink *output,
       (void)shutdown(fds[0].fd, SHUT_WR);
       fds[0].fd = -1;
     }
-    fds[0].events = POLLOUT;
-    fds[1].events = fds[2].events = POLLIN;
-    if (poll(fds, 3U, 20) < 0) {
-      if (errno == EINTR)
-        continue;
-      rc = cai_set_error(error, CAI_ERR_TRANSPORT, "poll plugin streams");
-      break;
-    }
-    if (fds[0].fd >= 0 && fds[0].revents != 0 && offset < available) {
+    /* A readiness notification can lag a short nonblocking read or write.
+     * Give each stream one bounded transfer per pass and wait only if all
+     * three would block. Recheck even after a poll timeout. */
+    if (fds[0].fd >= 0 && offset < available) {
 #ifdef MSG_NOSIGNAL
       count = send(fds[0].fd, buffers->input + offset, available - offset,
                    MSG_NOSIGNAL);
 #else
       count = send(fds[0].fd, buffers->input + offset, available - offset, 0);
 #endif
-      if (count > 0)
+      if (count > 0) {
         offset += (size_t)count;
-      else if (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
-               errno != EINTR)
+        progress = 1;
+      } else if (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                 errno != EINTR)
         fds[0].fd = -1;
     }
     for (i = 1; rc == CAI_OK && i < 3; i++)
-      if (fds[i].fd >= 0 && fds[i].revents != 0) {
+      if (fds[i].fd >= 0) {
         count = read(fds[i].fd, buffers->bytes, sizeof(buffers->bytes));
+        if (count > 0)
+          progress = 1;
         if (count == 0)
           fds[i].fd = -1;
         else if (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
@@ -248,6 +247,13 @@ static int process_run(void *context, cai_source *arguments, cai_sink *output,
         rc = cai_set_error(error, CAI_ERR_TRANSPORT, "wait for plugin");
         break;
       }
+    }
+    if (rc == CAI_OK && !progress &&
+        (!reaped || fds[1].fd >= 0 || fds[2].fd >= 0)) {
+      fds[0].events = POLLOUT;
+      fds[1].events = fds[2].events = POLLIN;
+      if (poll(fds, 3U, 20) < 0 && errno != EINTR)
+        rc = cai_set_error(error, CAI_ERR_TRANSPORT, "poll plugin streams");
     }
   }
   if (rc != CAI_OK)
