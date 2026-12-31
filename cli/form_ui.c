@@ -163,11 +163,17 @@ int cai_cli_open_startup_provider_form(
   form->request.source = "Change provider";
   form->request.message = form->message;
   confirmation_actions(&form->request);
-  return sl_form_open(editor, &form->request, callback, NULL, context,
-                      &form->native) == SL_OK
-             ? CAI_OK
-             : cai_cli_error(error, CAI_ERR_TRANSPORT,
-                             "show startup provider confirmation");
+  if (sl_form_open(editor, &form->request, callback, NULL, context,
+                   &form->native) != SL_OK)
+    return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "open startup provider confirmation");
+  if (sl_form_focus(form->native) != SL_OK) {
+    sl_form_close(form->native);
+    form->native = NULL;
+    return cai_cli_error(error, CAI_ERR_TRANSPORT,
+                         "focus startup provider confirmation");
+  }
+  return CAI_OK;
 }
 
 void cai_cli_record_provider_approval(const cai_cli_options *options,

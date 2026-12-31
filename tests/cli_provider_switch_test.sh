@@ -126,7 +126,7 @@ reopen_without_approval() {
   expect "Provider $provider is active."
   terminal_close
   absent "$term/text" 'Alt+A review'
-  absent "$term/text" 'Alt+A to review provider change'
+  absent "$term/text" 'Waiting for provider confirmation.'
 }
 
 base[0]=$standalone
@@ -176,11 +176,8 @@ contains "$root/stderr" 'Provider change requires terminal approval or --yes'
 
 open_startup_approval() {
   local unreplayed=${2:-Cold workspace prompt}
-  wait_for has "$term/text" 'Alt+A to review provider change before replay.'
-  absent "$term/feed" "$unreplayed"
-  send '\033a'
-  expect "$1"
-  expect 'Continuation IDs'
+  wait_for has "$term/text" "$1"
+  wait_for has "$term/text" 'Continuation IDs'
   absent "$term/feed" "$unreplayed"
 }
 

@@ -641,7 +641,7 @@ static int status(frontend *f) {
     busy = 1;
   } else if (f->startup_provider_form.native != NULL)
     snprintf(message, sizeof(message),
-             "Alt+A to review provider change before replay.");
+             "Waiting for provider confirmation.");
   else if (!f->ready)
     snprintf(message, sizeof(message), "Connecting to workspace server...");
   else if (f->state.transport.controller != f->state.transport.attachment)
